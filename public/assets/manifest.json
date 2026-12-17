@@ -1,0 +1,109 @@
+{
+  "manifestVersion": "0.2.0",
+  "models": [
+    {
+      "key": "hero_base",
+      "scope": "global",
+      "category": "hero",
+      "glbUrl": "/assets/models/hero/hero_boy_sword_shield.glb",
+      "externalEnabled": false,
+      "proceduralFallbackKey": "procedural_hero_boy",
+      "scale": 1.0,
+      "maxTrianglesBudget": 10000,
+      "maxTextureSizeBudget": 1024
+    },
+    {
+      "key": "enemy_lake_bubble_sprite",
+      "scope": "lake_secret",
+      "category": "enemy",
+      "glbUrl": "/assets/models/lake_secret/lake_bubble_sprite.glb",
+      "externalEnabled": false,
+      "proceduralFallbackKey": "procedural_lake_bubble_sprite",
+      "scale": 1.0,
+      "maxTrianglesBudget": 4500,
+      "maxTextureSizeBudget": 512
+    },
+    {
+      "key": "boss_deep_lake_croc",
+      "scope": "lake_secret",
+      "category": "boss",
+      "glbUrl": "/assets/models/lake_secret/deep_lake_croc.glb",
+      "externalEnabled": false,
+      "proceduralFallbackKey": "procedural_deep_lake_croc",
+      "scale": 1.0,
+      "maxTrianglesBudget": 16000,
+      "maxTextureSizeBudget": 1024
+    },
+    {
+      "key": "prop_lake_wooden_bridge",
+      "scope": "lake_secret",
+      "category": "prop",
+      "glbUrl": "/assets/models/lake_secret/wooden_bridge.glb",
+      "externalEnabled": false,
+      "proceduralFallbackKey": "procedural_wooden_bridge",
+      "scale": 1.0,
+      "maxTrianglesBudget": 3000,
+      "maxTextureSizeBudget": 1024
+    },
+    {
+      "key": "prop_fairy_tree",
+      "scope": "lake_secret",
+      "category": "environment",
+      "glbUrl": "/assets/models/lake_secret/fairy_tree.glb",
+      "externalEnabled": false,
+      "proceduralFallbackKey": "procedural_fairy_tree",
+      "scale": 1.0,
+      "maxTrianglesBudget": 2500,
+      "maxTextureSizeBudget": 512
+    },
+    {
+      "key": "prop_realm_portal",
+      "scope": "global",
+      "category": "prop",
+      "glbUrl": "/assets/models/common/realm_portal.glb",
+      "externalEnabled": false,
+      "proceduralFallbackKey": "procedural_realm_portal",
+      "scale": 1.0,
+      "maxTrianglesBudget": 3500,
+      "maxTextureSizeBudget": 1024
+    }
+  ],
+  "audio": [
+    {
+      "key": "bgm_lake_secret",
+      "scope": "lake_secret",
+      "category": "bgm",
+      "url": "/assets/audio/bgm/lake_secret.ogg",
+      "externalEnabled": false,
+      "proceduralSynthKey": "synth_bgm_lake_secret",
+      "loop": true
+    },
+    {
+      "key": "bgm_boss_deep_lake_croc",
+      "scope": "lake_secret",
+      "category": "boss_bgm",
+      "url": "/assets/audio/bgm/boss_deep_lake_croc.ogg",
+      "externalEnabled": false,
+      "proceduralSynthKey": "synth_bgm_boss_deep_lake_croc",
+      "loop": true
+    },
+    {
+      "key": "sfx_sword_swing",
+      "scope": "global",
+      "category": "sfx",
+      "url": "/assets/audio/sfx/sword_swing.ogg",
+      "externalEnabled": false,
+      "proceduralSynthKey": "synth_sfx_sword_swing",
+      "loop": false
+    },
+    {
+      "key": "sfx_shield_block",
+      "scope": "global",
+      "category": "sfx",
+      "url": "/assets/audio/sfx/shield_block.ogg",
+      "externalEnabled": false,
+      "proceduralSynthKey": "synth_sfx_shield_block",
+      "loop": false
+    }
+  ]
+}

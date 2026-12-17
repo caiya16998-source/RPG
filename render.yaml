@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: dreamland-journey
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: GAME_APP_VERSION
+        value: "0.3.0"
+      - key: GAME_MIN_CLIENT_VERSION
+        value: "0.2.0"
+      - key: GAME_MAINTENANCE_MODE
+        value: "false"

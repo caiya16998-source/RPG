@@ -1,0 +1,6 @@
+{
+  "name": "幻境之旅",
+  "description": "Q版3D梦幻童话动作冒险RPG，穿越十个梦幻区域，从湖泊秘境启程，最终抵达天空之境。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

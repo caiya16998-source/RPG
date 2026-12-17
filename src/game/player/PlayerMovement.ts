@@ -5,6 +5,7 @@ import type {
   MovementResolution,
   SurfaceType,
 } from '../../engine/collision/types.ts';
+import type { PlayerCombatModifiers } from '../combat/CombatTypes.ts';
 import type { PlayerMoveCommand } from './types.ts';
 
 export interface PlayerMovementConfig {
@@ -152,9 +153,15 @@ export class PlayerMovement {
     command: PlayerMoveCommand,
     cameraYaw: number,
     collisionWorld: CollisionWorld,
+    combatModifiers?: PlayerCombatModifiers,
   ): PlayerMovementStepResult {
     const dt = Math.min(Math.max(dtSec, 0), 0.05);
     const cfg = this.config;
+    const speedMul = combatModifiers ? combatModifiers.moveSpeedMultiplier : 1;
+    const allowJump = combatModifiers ? combatModifiers.allowJump : true;
+    const allowDodge = combatModifiers ? combatModifiers.allowDodge : true;
+    const allowTurn = combatModifiers ? combatModifiers.allowTurn : true;
+    const lungeSpeed = combatModifiers ? combatModifiers.forwardLungeSpeed : 0;
 
     if (this.dodgeCooldown > 0) {
       this.dodgeCooldown = Math.max(0, this.dodgeCooldown - dt);
@@ -189,8 +196,8 @@ export class PlayerMovement {
     let justJumped = false;
     let justLanded = false;
 
-    // 2. 闪避触发（无精力消耗、无无敌帧；有冷却且禁止连发叠加）
-    if (command.dodgeRequested && !this.isDodging && this.dodgeCooldown <= 0) {
+    // 2. 闪避触发（无精力消耗、无无敌帧；受 combatModifiers.allowDodge 约束，防止错误覆盖格挡或重攻前摇）
+    if (command.dodgeRequested && allowDodge && !this.isDodging && this.dodgeCooldown <= 0) {
       this.isDodging = true;
       this.dodgeElapsed = 0;
       this.dodgeCooldown = cfg.dodgeDurationSec + cfg.dodgeCooldownSec;
@@ -208,7 +215,7 @@ export class PlayerMovement {
     }
 
     // 3. 一段跳与空中二段跳（必须先离地或起跳，空中最多触发 1 次二段跳，落地清零）
-    if (command.jumpRequested && !this.isDodging) {
+    if (command.jumpRequested && allowJump && !this.isDodging) {
       if (this.grounded) {
         this.grounded = false;
         this.jumpsUsed = 1;
@@ -227,14 +234,14 @@ export class PlayerMovement {
       }
     }
 
-    // 4. 水平速度更新（闪避冲刺 / 常规地面加减速 / 空中适度微调）
+    // 4. 水平速度更新（闪避冲刺 / 常规地面加减速 / 攻击轻踏步 / 空中适度微调）
     if (this.isDodging) {
       this.dodgeElapsed += dt;
       const progress = Math.min(1, this.dodgeElapsed / cfg.dodgeDurationSec);
       // 前 65% 全速位移，尾段平顺收势，手感干脆不漂移
-      const speedMul = progress < 0.65 ? 1.0 : Math.max(0.28, 1 - (progress - 0.65) * 2.0);
-      this.vel.x = this.dodgeDir.x * cfg.dodgeSpeed * speedMul;
-      this.vel.z = this.dodgeDir.z * cfg.dodgeSpeed * speedMul;
+      const dodgeSpeedMul = progress < 0.65 ? 1.0 : Math.max(0.28, 1 - (progress - 0.65) * 2.0);
+      this.vel.x = this.dodgeDir.x * cfg.dodgeSpeed * dodgeSpeedMul;
+      this.vel.z = this.dodgeDir.z * cfg.dodgeSpeed * dodgeSpeedMul;
 
       if (this.dodgeElapsed >= cfg.dodgeDurationSec) {
         this.isDodging = false;
@@ -242,10 +249,17 @@ export class PlayerMovement {
         this.vel.x *= 0.45;
         this.vel.z *= 0.45;
       }
+    } else if (lungeSpeed > 0.01 && this.grounded) {
+      // 挥砍有效阶段的轻柔前踏步（仍然受 CollisionWorld 严格阻挡，不穿墙不入深水）
+      this.vel.x = Math.sin(this.facingYaw) * lungeSpeed;
+      this.vel.z = Math.cos(this.facingYaw) * lungeSpeed;
     } else {
       const wantWalk = command.walkOnly || inputStrength < 0.56;
-      const maxSpeed = wantWalk ? cfg.walkSpeed : cfg.runSpeed;
-      const targetSpeed = inputStrength > 0.04 ? maxSpeed * Math.min(1, inputStrength / (wantWalk ? 0.56 : 1)) : 0;
+      const maxSpeed = (wantWalk ? cfg.walkSpeed : cfg.runSpeed) * speedMul;
+      const targetSpeed =
+        inputStrength > 0.04
+          ? maxSpeed * Math.min(1, inputStrength / (wantWalk ? 0.56 : 1))
+          : 0;
       const targetVx = wishDirX * targetSpeed;
       const targetVz = wishDirZ * targetSpeed;
 
@@ -279,8 +293,8 @@ export class PlayerMovement {
         }
       }
 
-      // 平滑朝向转向并计算急转角差（供 Turn 动画触发）
-      if (inputStrength > 0.06) {
+      // 平滑朝向转向并计算急转角差（攻击过程中禁止瞬间转向）
+      if (allowTurn && inputStrength > 0.06) {
         const desiredYaw = Math.atan2(wishDirX, wishDirZ);
         turnAngleDelta = normalizeAngleRad(desiredYaw - this.facingYaw);
         const turnRate = this.grounded ? cfg.turnSmoothSpeed : cfg.turnSmoothSpeed * 0.55;

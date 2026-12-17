@@ -1,8 +1,13 @@
 import * as THREE from 'three';
 import {
+  COMBAT_ANIMATION_RULES,
+  type AnyAnimationRule,
+  type CombatAnimationOverride,
+  type UnifiedPlayerAnimationState,
+} from '../combat/CombatTypes.ts';
+import {
   PLAYER_ANIMATION_RULES,
   type HeroRigJoints,
-  type PlayerAnimationState,
 } from './types.ts';
 
 export interface PlayerAnimationContext {
@@ -16,7 +21,14 @@ export interface PlayerAnimationContext {
   justLanded: boolean;
   turnAngleDelta: number; // signed rad (-PI..PI)
   heightAboveGround: number;
+  /** PHASE 04-B 可选战斗状态覆写（为空时完全沿用原 8 大基础移动动画） */
+  combatOverride?: CombatAnimationOverride | null;
 }
+
+const UNIFIED_ANIMATION_RULES: Readonly<Record<UnifiedPlayerAnimationState, AnyAnimationRule>> = {
+  ...PLAYER_ANIMATION_RULES,
+  ...COMBAT_ANIMATION_RULES,
+};
 
 interface PoseTarget {
   hipsY: number;
@@ -77,19 +89,19 @@ function createZeroPose(): PoseTarget {
 }
 
 /**
- * 统一角色动画状态机与混合控制器：
- * - 完整管理 8 大状态（Idle / Walk / Run / Jump / Fall / Land / Dodge / Turn）；
- * - 统一优先级、迟滞防抖阈值、混合过渡时间与打断规则；
- * - 步频严格绑定真实位移速度，避免脚底滑动；
- * - 零每帧对象分配；预留正式 GLB AnimationMixer 与未来战斗动作覆写扩展口。
+ * 统一角色动画状态机与混合控制器（PHASE 04-A 基础 8 状态 + PHASE 04-B 战斗 6 状态）：
+ * - 完整保留 Idle / Walk / Run / Jump / Fall / Land / Dodge / Turn；
+ * - 增量扩展 Attack_1 / Attack_2 / Attack_3 / HeavyAttack / Block / HitReact；
+ * - 优先使用正式 GLB AnimationClip，未提供正式剪辑时使用明确标注的临时程序化骨骼动作；
+ * - 零每帧对象分配，保持武器挂点自然防穿模。
  */
 export class PlayerAnimationController {
   private readonly joints: HeroRigJoints;
   private readonly mixer: THREE.AnimationMixer | null;
-  private readonly glbActions = new Map<PlayerAnimationState, THREE.AnimationAction>();
+  private readonly glbActions = new Map<UnifiedPlayerAnimationState, THREE.AnimationAction>();
 
-  private currentState: PlayerAnimationState = 'Idle';
-  private previousState: PlayerAnimationState = 'Idle';
+  private currentState: UnifiedPlayerAnimationState = 'Idle';
+  private previousState: UnifiedPlayerAnimationState = 'Idle';
   private stateTime = 0;
   private stridePhase = 0;
   private breathPhase = 0;
@@ -110,7 +122,7 @@ export class PlayerAnimationController {
 
     if (clips.length > 0) {
       this.mixer = new THREE.AnimationMixer(root);
-      const stateNames: PlayerAnimationState[] = [
+      const stateNames: UnifiedPlayerAnimationState[] = [
         'Idle',
         'Walk',
         'Run',
@@ -119,6 +131,12 @@ export class PlayerAnimationController {
         'Land',
         'Dodge',
         'Turn',
+        'Attack_1',
+        'Attack_2',
+        'Attack_3',
+        'HeavyAttack',
+        'Block',
+        'HitReact',
       ];
       for (const state of stateNames) {
         const lower = state.toLowerCase();
@@ -133,11 +151,11 @@ export class PlayerAnimationController {
     }
   }
 
-  getState(): PlayerAnimationState {
+  getState(): UnifiedPlayerAnimationState {
     return this.currentState;
   }
 
-  getPreviousState(): PlayerAnimationState {
+  getPreviousState(): UnifiedPlayerAnimationState {
     return this.previousState;
   }
 
@@ -154,9 +172,11 @@ export class PlayerAnimationController {
     this.turnTimer = 0;
     this.turnSign = 0;
     this.lastJumpCount = 0;
+    Object.assign(this.currentPose, createZeroPose());
+    Object.assign(this.targetPose, createZeroPose());
   }
 
-  update(dt: number, ctx: PlayerAnimationContext): PlayerAnimationState {
+  update(dt: number, ctx: PlayerAnimationContext): UnifiedPlayerAnimationState {
     const safeDt = Math.min(Math.max(dt, 0), 0.05);
     this.stateTime += safeDt;
     this.breathPhase += safeDt;
@@ -171,24 +191,41 @@ export class PlayerAnimationController {
     if (ctx.justLanded) {
       this.landTimer = 0.16;
     }
-    if (ctx.grounded && Math.abs(ctx.turnAngleDelta) > 0.85 && ctx.horizontalSpeed > 0.6) {
+    if (
+      ctx.grounded &&
+      !ctx.combatOverride &&
+      Math.abs(ctx.turnAngleDelta) > 0.85 &&
+      ctx.horizontalSpeed > 0.6
+    ) {
       this.turnTimer = 0.18;
       this.turnSign = Math.sign(ctx.turnAngleDelta);
     }
 
     const desiredState = this.resolveNextState(ctx);
-    if (desiredState !== this.currentState || (ctx.justJumped && ctx.jumpsUsed !== this.lastJumpCount)) {
-      this.transitionTo(desiredState);
+    const prevStillActive = this.isCurrentStateStillActive(ctx);
+    const forceRetrigger =
+      (ctx.justJumped && ctx.jumpsUsed !== this.lastJumpCount) ||
+      (ctx.combatOverride !== undefined &&
+        ctx.combatOverride !== null &&
+        desiredState !== this.currentState);
+
+    if (desiredState !== this.currentState || forceRetrigger) {
+      this.transitionTo(
+        desiredState,
+        !prevStillActive || (ctx.combatOverride !== undefined && ctx.combatOverride !== null),
+      );
     }
     this.lastJumpCount = ctx.jumpsUsed;
 
-    // 步频与真实水平速度严格挂钩，彻底杜绝脚底滑动
-    if (ctx.grounded && ctx.horizontalSpeed > 0.18) {
+    if (ctx.grounded && ctx.horizontalSpeed > 0.12 && Number.isFinite(ctx.horizontalSpeed)) {
       const strideRate = this.currentState === 'Run' ? 2.15 : 2.45;
-      this.stridePhase = (this.stridePhase + ctx.horizontalSpeed * strideRate * safeDt) % (Math.PI * 2);
+      this.stridePhase =
+        (this.stridePhase + ctx.horizontalSpeed * strideRate * safeDt) % (Math.PI * 2);
+      if (!Number.isFinite(this.stridePhase)) {
+        this.stridePhase = 0;
+      }
     }
 
-    // 若正式 GLB 提供了当前状态骨骼动画则优先使用 AnimationMixer，否则运行精致程序化骨骼驱动
     if (this.mixer && this.glbActions.has(this.currentState)) {
       this.mixer.update(safeDt);
     } else {
@@ -200,13 +237,50 @@ export class PlayerAnimationController {
     return this.currentState;
   }
 
-  private resolveNextState(ctx: PlayerAnimationContext): PlayerAnimationState {
-    // 1. 最高优先级：闪避位移（无无敌帧）
+  /**
+   * 判断当前动画状态是否仍处于“尚未自然结束”的进行期：
+   * 只有当高优先级动作仍在执行中时，才应用 interruptibleBy 打断守卫；
+   * 一旦 Dodge/Fall/Jump/Land/Turn/战斗动作自然结束，必须立即允许平滑切回真实运动态（Walk/Run/Idle），
+   * 彻底根治“位移继续但动画状态锁死导致双腿冻结”问题。
+   */
+  private isCurrentStateStillActive(ctx: PlayerAnimationContext): boolean {
+    switch (this.currentState) {
+      case 'Dodge':
+        return ctx.isDodging;
+      case 'Jump':
+      case 'Fall':
+        return !ctx.grounded;
+      case 'Land':
+        return this.landTimer > 0 && ctx.horizontalSpeed < 4.5;
+      case 'Turn':
+        return this.turnTimer > 0 && ctx.horizontalSpeed > 0.6;
+      case 'Attack_1':
+      case 'Attack_2':
+      case 'Attack_3':
+      case 'HeavyAttack':
+      case 'Block':
+      case 'HitReact':
+        return ctx.combatOverride?.state === this.currentState;
+      case 'Idle':
+      case 'Walk':
+      case 'Run':
+      default:
+        return false;
+    }
+  }
+
+  private resolveNextState(ctx: PlayerAnimationContext): UnifiedPlayerAnimationState {
+    // 0. 战斗受击硬直（最高优先级，短促结束绝不锁死）
+    if (ctx.combatOverride?.state === 'HitReact') {
+      return 'HitReact';
+    }
+
+    // 1. 闪避位移（优先级高于常规攻防，但格挡态已由 CombatController 禁止闪避误覆写）
     if (ctx.isDodging) {
       return 'Dodge';
     }
 
-    // 2. 空中状态：起跳 / 二段跳 / 下落
+    // 2. 空中状态（空中严禁攻击与格挡，始终回到 Jump / Fall）
     if (!ctx.grounded) {
       if (ctx.justJumped || ctx.verticalVelocity > 0.55) {
         return 'Jump';
@@ -214,17 +288,22 @@ export class PlayerAnimationController {
       return 'Fall';
     }
 
-    // 3. 落地缓冲（若玩家立即大幅加速奔跑或起跳可自然打断）
+    // 3. 地面战斗状态（三段普攻、重攻击、举盾格挡）
+    if (ctx.combatOverride) {
+      return ctx.combatOverride.state;
+    }
+
+    // 4. 落地缓冲（高速奔跑落地直接衔接奔跑，避免打断连贯步伐）
     if (this.landTimer > 0 && ctx.horizontalSpeed < 4.5) {
       return 'Land';
     }
 
-    // 4. 急转过渡
+    // 5. 急转过渡
     if (this.turnTimer > 0 && ctx.horizontalSpeed > 0.8) {
       return 'Turn';
     }
 
-    // 5. 带迟滞阈值的站立 / 行走 / 奔跑判定（防止速度临界点动画闪烁）
+    // 6. 带迟滞阈值的站立 / 行走 / 奔跑判定（完全结合实际水平速度与地面状态）
     const speed = ctx.horizontalSpeed;
     if (this.currentState === 'Run') {
       if (speed < 0.25) return 'Idle';
@@ -238,20 +317,24 @@ export class PlayerAnimationController {
     }
 
     if (speed > 4.2) return 'Run';
-    if (speed > 0.32) return 'Walk';
+    if (speed > 0.28) return 'Walk';
     return 'Idle';
   }
 
-  private transitionTo(next: PlayerAnimationState): void {
+  private transitionTo(next: UnifiedPlayerAnimationState, bypassPriorityLock = false): void {
     const prev = this.currentState;
-    const rule = PLAYER_ANIMATION_RULES[prev];
-    const nextRule = PLAYER_ANIMATION_RULES[next];
+    const rule = UNIFIED_ANIMATION_RULES[prev];
+    const nextRule = UNIFIED_ANIMATION_RULES[next];
 
-    // 检查优先级与允许打断列表（同状态如二段跳重触发 Jump 允许刷新）
+    const leavingCombatToLocomotion =
+      prev in COMBAT_ANIMATION_RULES && !(next in COMBAT_ANIMATION_RULES);
+
     if (
+      !bypassPriorityLock &&
+      !leavingCombatToLocomotion &&
       next !== prev &&
       nextRule.priority < rule.priority &&
-      !rule.interruptibleBy.includes(next)
+      !rule.interruptibleBy.includes(next as never)
     ) {
       return;
     }
@@ -264,6 +347,9 @@ export class PlayerAnimationController {
       const prevAction = this.glbActions.get(prev);
       const nextAction = this.glbActions.get(next);
       if (nextAction) {
+        nextAction.enabled = true;
+        nextAction.setEffectiveTimeScale(1);
+        nextAction.setEffectiveWeight(1);
         nextAction.reset().fadeIn(nextRule.blendSec).play();
         if (prevAction && prevAction !== nextAction) {
           prevAction.fadeOut(nextRule.blendSec);
@@ -276,6 +362,8 @@ export class PlayerAnimationController {
     const t = this.targetPose;
     const b = this.breathPhase;
     const s = this.stridePhase;
+    const combatProgress = ctx.combatOverride?.progress ?? 0;
+    const combatPhase = ctx.combatOverride?.phase ?? 'idle';
 
     // 默认复位至柔和自然站姿
     t.hipsY = BASE_HIPS_Y;
@@ -332,13 +420,11 @@ export class PlayerAnimationController {
         t.capeRotX = 0.24 + lift * 0.08;
         t.capeRotZ = -swing * 0.06;
 
-        // 双腿协调迈步
         t.hipLX = swing * 0.56;
         t.kneeLX = Math.max(0.05, -Math.cos(s) * 0.52);
         t.hipRX = -swing * 0.56;
         t.kneeRX = Math.max(0.05, Math.cos(s) * 0.52);
 
-        // 双臂反向自然摆动（左手盾稳护侧前、右手剑自然回摆不穿身）
         t.shoulderLX = -swing * 0.34 + 0.18;
         t.shoulderLZ = 0.2;
         t.elbowLX = -0.48;
@@ -365,7 +451,6 @@ export class PlayerAnimationController {
         t.hipRX = -swing * 0.92;
         t.kneeRX = Math.max(0.1, Math.cos(s) * 0.92 + 0.18);
 
-        // 奔跑持盾与持剑姿态（清晰童话冒险感，无穿模）
         t.shoulderLX = -swing * 0.44 + 0.34;
         t.shoulderLY = 0.16;
         t.shoulderLZ = 0.22;
@@ -389,9 +474,9 @@ export class PlayerAnimationController {
         t.capeRotZ = -bank * 1.45;
 
         t.hipLX = swing * 0.62;
-        t.kneeLX = 0.32;
+        t.kneeLX = Math.max(0.12, -Math.cos(s) * 0.54 + 0.16);
         t.hipRX = -swing * 0.62;
-        t.kneeRX = 0.32;
+        t.kneeRX = Math.max(0.12, Math.cos(s) * 0.54 + 0.16);
 
         t.shoulderLX = 0.26;
         t.shoulderLZ = 0.3;
@@ -410,7 +495,6 @@ export class PlayerAnimationController {
         t.headRotX = -0.1;
         t.capeRotX = 0.34;
 
-        // 舒展起跳姿态（二段跳更紧凑灵动）
         t.hipLX = isDouble ? -0.82 : -0.56;
         t.kneeLX = isDouble ? 1.05 : 0.72;
         t.hipRX = isDouble ? -0.34 : 0.38;
@@ -467,7 +551,6 @@ export class PlayerAnimationController {
       }
 
       case 'Dodge': {
-        // 疾速低姿前冲闪避（左盾前置引路、右剑后拉、披风完全向后拉直）
         const dashArc = Math.sin(Math.min(1, ctx.dodgeProgress) * Math.PI);
         t.hipsY = BASE_HIPS_Y - 0.11 * dashArc;
         t.hipsRotX = 0.32 * dashArc;
@@ -491,12 +574,169 @@ export class PlayerAnimationController {
         t.elbowRX = -0.35;
         break;
       }
+
+      // === PHASE 04-B 临时程序化战斗动作（严格防武器穿身，正式 GLB 剪辑就绪后自动替换） ===
+      case 'Attack_1': {
+        // 一段快速横向斩击：右拉蓄势 -> 向左前利落横挥
+        const slashT = combatPhase === 'windup' ? -0.9 : combatPhase === 'active' ? 1.0 : 0.75;
+        t.hipsY = BASE_HIPS_Y - 0.045;
+        t.spineRotX = 0.16;
+        t.chestRotY = slashT * 0.58;
+        t.headRotY = -slashT * 0.28;
+        t.capeRotX = 0.45;
+        t.capeRotZ = -slashT * 0.32;
+
+        t.hipLX = -0.34;
+        t.kneeLX = 0.42;
+        t.hipRX = 0.28;
+        t.kneeRX = 0.28;
+
+        // 左盾收护于外侧防穿模
+        t.shoulderLX = -0.18;
+        t.shoulderLY = 0.18;
+        t.shoulderLZ = 0.42;
+        t.elbowLX = -0.74;
+
+        // 右剑向外展弧横斩
+        t.shoulderRX = combatPhase === 'windup' ? -0.45 : -1.18;
+        t.shoulderRY = slashT * 0.75;
+        t.shoulderRZ = -0.52;
+        t.elbowRX = combatPhase === 'windup' ? -0.65 : -0.22;
+        break;
+      }
+
+      case 'Attack_2': {
+        // 二段反向连斩：承接一段向左转体，反向自左向右斜上挥斩
+        const sweepT = combatPhase === 'windup' ? 0.85 : combatPhase === 'active' ? -1.0 : -0.68;
+        t.hipsY = BASE_HIPS_Y - 0.05;
+        t.spineRotX = 0.18;
+        t.chestRotY = sweepT * 0.62;
+        t.headRotY = -sweepT * 0.3;
+        t.capeRotX = 0.54;
+        t.capeRotZ = -sweepT * 0.38;
+
+        t.hipLX = 0.32;
+        t.kneeLX = 0.3;
+        t.hipRX = -0.38;
+        t.kneeRX = 0.46;
+
+        t.shoulderLX = 0.12;
+        t.shoulderLZ = 0.48;
+        t.elbowLX = -0.7;
+
+        t.shoulderRX = combatPhase === 'windup' ? -0.95 : -1.32;
+        t.shoulderRY = sweepT * 0.85;
+        t.shoulderRZ = -0.66;
+        t.elbowRX = -0.28;
+        break;
+      }
+
+      case 'Attack_3': {
+        // 三段终结重斩：高举过顶蓄势 -> 强力斜劈收势，披风大弧扬起
+        const isWindup = combatPhase === 'windup';
+        t.hipsY = BASE_HIPS_Y - (isWindup ? 0.02 : 0.09);
+        t.spineRotX = isWindup ? -0.12 : 0.32;
+        t.chestRotY = isWindup ? -0.42 : 0.68;
+        t.headRotX = isWindup ? -0.1 : -0.14;
+        t.headRotY = isWindup ? 0.2 : -0.34;
+        t.capeRotX = isWindup ? 0.25 : 0.92;
+        t.capeRotZ = isWindup ? 0.15 : -0.35;
+
+        t.hipLX = isWindup ? -0.2 : -0.58;
+        t.kneeLX = isWindup ? 0.24 : 0.68;
+        t.hipRX = isWindup ? 0.18 : 0.52;
+        t.kneeRX = 0.38;
+
+        t.shoulderLX = -0.24;
+        t.shoulderLZ = 0.52;
+        t.elbowLX = -0.82;
+
+        t.shoulderRX = isWindup ? -2.35 : -0.52;
+        t.shoulderRY = isWindup ? -0.28 : 0.72;
+        t.shoulderRZ = isWindup ? -0.38 : -0.45;
+        t.elbowRX = isWindup ? -0.55 : -0.16;
+        break;
+      }
+
+      case 'HeavyAttack': {
+        // 长按重攻击：明显深蹲蓄势拉剑 -> 霸气宽幅重劈 -> 稳重收势
+        const isWindup = combatPhase === 'windup';
+        const isActive = combatPhase === 'active';
+        t.hipsY = BASE_HIPS_Y - (isWindup ? 0.1 : isActive ? 0.07 : 0.05);
+        t.spineRotX = isWindup ? 0.14 : 0.36;
+        t.chestRotY = isWindup ? -0.78 : 0.82;
+        t.headRotY = isWindup ? 0.38 : -0.38;
+        t.capeRotX = isWindup ? 0.42 : 1.05;
+        t.capeRotZ = isWindup ? 0.28 : -0.42;
+
+        t.hipLX = isWindup ? -0.42 : -0.62;
+        t.kneeLX = isWindup ? 0.65 : 0.72;
+        t.hipRX = isWindup ? 0.44 : 0.58;
+        t.kneeRX = 0.52;
+
+        t.shoulderLX = isWindup ? 0.28 : -0.32;
+        t.shoulderLY = 0.22;
+        t.shoulderLZ = 0.46;
+        t.elbowLX = -0.88;
+
+        t.shoulderRX = isWindup ? -2.1 : -0.88;
+        t.shoulderRY = isWindup ? -0.68 : 0.92;
+        t.shoulderRZ = -0.58;
+        t.elbowRX = isWindup ? -0.72 : -0.14;
+        break;
+      }
+
+      case 'Block': {
+        // 左手盾牌正面防御姿态：稳重心、左盾横护胸前、右剑后撤戒备，移动时保留小碎步
+        const moveWalk = ctx.horizontalSpeed > 0.25 ? Math.sin(s) * 0.34 : 0;
+        t.hipsY = BASE_HIPS_Y - 0.065;
+        t.spineRotX = 0.14;
+        t.chestRotY = -0.32;
+        t.headRotY = 0.28;
+        t.capeRotX = 0.22;
+
+        t.hipLX = -0.22 + moveWalk;
+        t.kneeLX = 0.42 + Math.abs(moveWalk) * 0.25;
+        t.hipRX = 0.22 - moveWalk;
+        t.kneeRX = 0.38 + Math.abs(moveWalk) * 0.25;
+
+        // 左臂前举横盾护住正面（不穿胸腔）
+        t.shoulderLX = -0.92;
+        t.shoulderLY = -0.58;
+        t.shoulderLZ = 0.16;
+        t.elbowLX = -0.72;
+
+        // 右剑微撤于侧后，清晰突出盾牌防御轮廓
+        t.shoulderRX = 0.34;
+        t.shoulderRY = -0.22;
+        t.shoulderRZ = -0.34;
+        t.elbowRX = -0.56;
+        break;
+      }
+
+      case 'HitReact': {
+        // 短促受击后仰反馈，按进度自然弹回
+        const recoil = Math.sin(Math.min(1, combatProgress) * Math.PI);
+        t.hipsY = BASE_HIPS_Y - 0.05 * recoil;
+        t.spineRotX = -0.28 * recoil;
+        t.chestRotX = -0.18 * recoil;
+        t.headRotX = -0.22 * recoil;
+        t.capeRotX = 0.18 + recoil * 0.55;
+
+        t.shoulderLX = -0.25 * recoil;
+        t.shoulderLZ = 0.45 * recoil + 0.18;
+        t.elbowLX = -0.5;
+        t.shoulderRX = -0.22 * recoil;
+        t.shoulderRZ = -0.45 * recoil - 0.2;
+        t.elbowRX = -0.45;
+        break;
+      }
     }
   }
 
   private blendPose(dt: number): void {
-    const rule = PLAYER_ANIMATION_RULES[this.currentState];
-    const lambda = 1 / Math.max(0.035, rule.blendSec * 0.62);
+    const rule = UNIFIED_ANIMATION_RULES[this.currentState];
+    const lambda = 1 / Math.max(0.028, rule.blendSec * 0.58);
     const c = this.currentPose;
     const t = this.targetPose;
 
@@ -550,7 +790,6 @@ export class PlayerAnimationController {
     j.hipR.rotation.set(c.hipRX, 0, 0);
     j.kneeR.rotation.set(c.kneeRX, 0, 0);
 
-    // 贴地阴影始终位于脚下地面高度，随腾空高度柔和缩放与淡出
     if (j.groundShadow) {
       const airH = Math.max(0, ctx.heightAboveGround);
       j.groundShadow.position.y = -airH + 0.03;

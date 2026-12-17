@@ -1,29 +1,45 @@
+import type { CombatInput } from '../combat/CombatInput.ts';
 import type { PlayerInput } from './PlayerInput.ts';
 
 export interface DesktopInputCallbacks {
   onToggleHud?: () => void;
   onResetToSpawn?: () => void;
+  onResetDummies?: () => void;
+  onTriggerDummyStrike?: () => void;
 }
+
+const DRAG_THRESHOLD_PX = 8;
 
 /**
  * PC 键鼠输入适配器（DesktopInput）：
- * - W/A/S/D 与方向键控制移动，Alt 键切换慢走；
- * - Space 跳跃与空中二段跳（严格过滤 keydown repeat，防止按住空格误连跳）；
- * - Shift 闪避（无精力条、无无敌帧）；
- * - 鼠标拖拽 360° 旋转视角、滚轮平滑缩放视距；
- * - 窗口失焦时自动释放全部按键，彻底避免卡键。
+ * - 完整保留 PHASE 04-A 移动/跳跃/二段跳/闪避/拖拽旋转/滚轮缩放；
+ * - PHASE 04-B 增量接入可选 CombatInput：
+ *   - 鼠标左键短按（<240ms）普通攻击 / 长按（>=240ms）重攻击，拖动超过 8px 自动平滑转为旋转镜头避免误砍；
+ *   - Q 键默认长按格挡，鼠标右键作为可配置备用格挡；
+ *   - 失焦 / 切页时自动清理全部按键与鼠标按压态，杜绝卡键。
  */
 export class DesktopInput {
   private readonly playerInput: PlayerInput;
   private readonly callbacks: DesktopInputCallbacks;
+  private readonly combatInput: CombatInput | null;
+
   private readonly pressedKeys = new Set<string>();
   private mouseDragPointerId: number | null = null;
+  private mouseButton = 0;
+  private downX = 0;
+  private downY = 0;
   private lastMouseX = 0;
   private lastMouseY = 0;
+  private isDraggingCamera = false;
 
-  constructor(playerInput: PlayerInput, callbacks: DesktopInputCallbacks = {}) {
+  constructor(
+    playerInput: PlayerInput,
+    callbacks: DesktopInputCallbacks = {},
+    combatInput: CombatInput | null = null,
+  ) {
     this.playerInput = playerInput;
     this.callbacks = callbacks;
+    this.combatInput = combatInput;
   }
 
   handleKeyDown(code: string, repeat: boolean): boolean {
@@ -33,6 +49,18 @@ export class DesktopInput {
     }
     if (code === 'KeyR' && !repeat) {
       this.callbacks.onResetToSpawn?.();
+      return true;
+    }
+    if (code === 'KeyT' && !repeat) {
+      this.callbacks.onResetDummies?.();
+      return true;
+    }
+    if (code === 'KeyG' && !repeat) {
+      this.callbacks.onTriggerDummyStrike?.();
+      return true;
+    }
+    if (code === 'KeyQ') {
+      this.combatInput?.setDesktopBlockKey(true);
       return true;
     }
     if (code === 'Space') {
@@ -69,19 +97,60 @@ export class DesktopInput {
   }
 
   handleKeyUp(code: string): void {
+    if (code === 'KeyQ') {
+      this.combatInput?.setDesktopBlockKey(false);
+      return;
+    }
     if (this.pressedKeys.delete(code)) {
       this.syncMoveAxes();
     }
   }
 
-  handlePointerDown(pointerId: number, clientX: number, clientY: number): void {
+  handlePointerDown(pointerId: number, clientX: number, clientY: number, button = 0): void {
     this.mouseDragPointerId = pointerId;
+    this.mouseButton = button;
+    this.downX = clientX;
+    this.downY = clientY;
     this.lastMouseX = clientX;
     this.lastMouseY = clientY;
+
+    if (!this.combatInput) {
+      // 未接入战斗系统时保持 PHASE 04-A 立即拖拽行为（完全兼容 stage4a.test.ts）
+      this.isDraggingCamera = true;
+      return;
+    }
+
+    if (button === 0) {
+      this.isDraggingCamera = false;
+      this.combatInput.beginAttackPress('desktop_left');
+    } else if (button === 2) {
+      this.isDraggingCamera = false;
+      if (this.combatInput.allowRightClickBlock) {
+        this.combatInput.setDesktopRightClickBlock(true);
+      }
+    } else {
+      // 中键直接拖拽旋转镜头
+      this.isDraggingCamera = true;
+    }
   }
 
   handlePointerMove(pointerId: number, clientX: number, clientY: number): void {
     if (this.mouseDragPointerId !== pointerId) return;
+
+    if (!this.isDraggingCamera) {
+      const moved = Math.hypot(clientX - this.downX, clientY - this.downY);
+      if (moved >= DRAG_THRESHOLD_PX) {
+        this.isDraggingCamera = true;
+        if (this.mouseButton === 0) {
+          // 鼠标拖动超过阈值，取消左键待发攻击，避免拖镜头时误挥剑
+          this.combatInput?.cancelAttackPress('desktop_left');
+        }
+        this.lastMouseX = clientX;
+        this.lastMouseY = clientY;
+      }
+      return;
+    }
+
     const dx = clientX - this.lastMouseX;
     const dy = clientY - this.lastMouseY;
     this.lastMouseX = clientX;
@@ -90,9 +159,21 @@ export class DesktopInput {
   }
 
   handlePointerUp(pointerId: number): void {
-    if (this.mouseDragPointerId === pointerId) {
-      this.mouseDragPointerId = null;
+    if (this.mouseDragPointerId !== pointerId) return;
+
+    if (this.combatInput) {
+      if (this.mouseButton === 0 && !this.isDraggingCamera) {
+        this.combatInput.endAttackPress('desktop_left');
+      } else if (this.mouseButton === 0) {
+        this.combatInput.cancelAttackPress('desktop_left');
+      }
+      if (this.mouseButton === 2) {
+        this.combatInput.setDesktopRightClickBlock(false);
+      }
     }
+
+    this.mouseDragPointerId = null;
+    this.isDraggingCamera = false;
   }
 
   handleWheel(deltaY: number): void {
@@ -102,6 +183,8 @@ export class DesktopInput {
   reset(): void {
     this.pressedKeys.clear();
     this.mouseDragPointerId = null;
+    this.isDraggingCamera = false;
+    this.combatInput?.reset();
     this.syncMoveAxes();
   }
 

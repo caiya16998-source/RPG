@@ -1,3 +1,4 @@
+import type { CombatInput } from '../combat/CombatInput.ts';
 import type { PlayerInput } from './PlayerInput.ts';
 
 export interface JoystickKnobState {
@@ -8,27 +9,39 @@ export interface JoystickKnobState {
 
 /**
  * 手机触控多点输入适配器（MobileInput）：
- * - 严格按 pointerId 隔离左下虚拟摇杆、右侧单指镜头旋转、双指捏合缩放与动作按钮触控，
- *   确保“边推摇杆移动 + 边旋转视角 + 随时点击跳跃/二段跳/闪避”零冲突；
- * - 轻推摇杆（幅度 < 0.56）自然过渡为慢走，推满进入奔跑。
+ * - 严格按 pointerId 隔离左下虚拟摇杆、普攻/长按重攻按钮、格挡按钮、右侧单指镜头旋转与双指捏合缩放；
+ * - 确保格挡与攻击互斥、摇杆不误触镜头、多指并发不卡死。
  */
 export class MobileInput {
   private readonly playerInput: PlayerInput;
+  private readonly combatInput: CombatInput | null;
 
   private stickPointerId: number | null = null;
   private stickOriginX = 0;
   private stickOriginY = 0;
   private stickMaxRadius = 44;
 
+  private attackPointerId: number | null = null;
+  private blockPointerId: number | null = null;
+
   private readonly cameraTouches = new Map<number, { x: number; y: number }>();
   private lastPinchDist: number | null = null;
 
-  constructor(playerInput: PlayerInput) {
+  constructor(playerInput: PlayerInput, combatInput: CombatInput | null = null) {
     this.playerInput = playerInput;
+    this.combatInput = combatInput;
   }
 
   getStickPointerId(): number | null {
     return this.stickPointerId;
+  }
+
+  getAttackPointerId(): number | null {
+    return this.attackPointerId;
+  }
+
+  getBlockPointerId(): number | null {
+    return this.blockPointerId;
   }
 
   getActiveCameraTouchCount(): number {
@@ -43,6 +56,9 @@ export class MobileInput {
     clientX: number,
     clientY: number,
   ): JoystickKnobState {
+    if (pointerId === this.attackPointerId || pointerId === this.blockPointerId) {
+      return { knobX: 0, knobY: 0, active: false };
+    }
     this.stickPointerId = pointerId;
     this.stickOriginX = centerX;
     this.stickOriginY = centerY;
@@ -63,7 +79,7 @@ export class MobileInput {
     const knobY = dist > 1 ? Math.sin(angle) * clamped : 0;
 
     const normRight = knobX / this.stickMaxRadius;
-    const normForward = -knobY / this.stickMaxRadius; // 向上推为前进
+    const normForward = -knobY / this.stickMaxRadius;
     const mag = Math.hypot(normRight, normForward);
     const deadzone = 0.08;
 
@@ -93,8 +109,66 @@ export class MobileInput {
     this.playerInput.requestDodge();
   }
 
+  /** 普攻 / 长按重攻击复用触控键（按住格挡期间忽略，确保格挡与攻击严格互斥） */
+  startAttackTouch(pointerId: number): boolean {
+    if (
+      this.attackPointerId !== null ||
+      this.blockPointerId !== null ||
+      pointerId === this.stickPointerId
+    ) {
+      return false;
+    }
+    this.attackPointerId = pointerId;
+    this.combatInput?.beginAttackPress('mobile_attack');
+    return true;
+  }
+
+  endAttackTouch(pointerId: number): 'light' | 'heavy' | 'none' {
+    if (this.attackPointerId !== pointerId) return 'none';
+    this.attackPointerId = null;
+    return this.combatInput ? this.combatInput.endAttackPress('mobile_attack') : 'none';
+  }
+
+  cancelAttackTouch(pointerId: number): void {
+    if (this.attackPointerId !== pointerId) return;
+    this.attackPointerId = null;
+    this.combatInput?.cancelAttackPress('mobile_attack');
+  }
+
+  /** 独立重攻击备用按钮（与普攻按压及格挡严格互斥，绝不重复触发） */
+  tapHeavyAttack(): boolean {
+    if (this.attackPointerId !== null || this.blockPointerId !== null) return false;
+    return this.combatInput ? this.combatInput.requestDedicatedHeavyAttack() : false;
+  }
+
+  /** 独立格挡触控键（按住举盾、松开立即解除） */
+  startBlockTouch(pointerId: number): boolean {
+    if (
+      this.blockPointerId !== null ||
+      this.attackPointerId !== null ||
+      pointerId === this.stickPointerId
+    ) {
+      return false;
+    }
+    this.blockPointerId = pointerId;
+    this.combatInput?.setMobileBlock(true);
+    return true;
+  }
+
+  endBlockTouch(pointerId: number): void {
+    if (this.blockPointerId !== pointerId) return;
+    this.blockPointerId = null;
+    this.combatInput?.setMobileBlock(false);
+  }
+
   handleCameraTouchStart(pointerId: number, clientX: number, clientY: number): void {
-    if (pointerId === this.stickPointerId) return;
+    if (
+      pointerId === this.stickPointerId ||
+      pointerId === this.attackPointerId ||
+      pointerId === this.blockPointerId
+    ) {
+      return;
+    }
     this.cameraTouches.set(pointerId, { x: clientX, y: clientY });
     if (this.cameraTouches.size === 2) {
       const pts = Array.from(this.cameraTouches.values());
@@ -105,7 +179,13 @@ export class MobileInput {
   }
 
   handleCameraTouchMove(pointerId: number, clientX: number, clientY: number): void {
-    if (pointerId === this.stickPointerId) return;
+    if (
+      pointerId === this.stickPointerId ||
+      pointerId === this.attackPointerId ||
+      pointerId === this.blockPointerId
+    ) {
+      return;
+    }
     const prev = this.cameraTouches.get(pointerId);
     if (!prev) return;
 
@@ -136,8 +216,11 @@ export class MobileInput {
 
   reset(): void {
     this.stickPointerId = null;
+    this.attackPointerId = null;
+    this.blockPointerId = null;
     this.cameraTouches.clear();
     this.lastPinchDist = null;
     this.playerInput.setMobileMove(0, 0, false);
+    this.combatInput?.reset();
   }
 }

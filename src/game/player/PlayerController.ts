@@ -1,6 +1,7 @@
 import type { QualityRuntimeInfo } from '../../engine/rendering/QualityManager.ts';
 import type { CollisionWorld } from '../../engine/collision/CollisionWorld.ts';
 import type { RealmId } from '../../data/types.ts';
+import type { CombatAnimationOverride, PlayerCombatModifiers } from '../combat/CombatTypes.ts';
 import { PlayerAnimationController } from './PlayerAnimationController.ts';
 import type { PlayerModelHandle } from './PlayerModel.ts';
 import { PlayerMovement, type PlayerMovementConfig } from './PlayerMovement.ts';
@@ -81,8 +82,10 @@ export class PlayerController {
     command: PlayerMoveCommand,
     cameraYaw: number,
     collisionWorld: CollisionWorld,
+    combatModifiers?: PlayerCombatModifiers,
+    combatOverride?: CombatAnimationOverride | null,
   ): PlayerRuntimeSnapshot {
-    const step = this.movement.step(dtSec, command, cameraYaw, collisionWorld);
+    const step = this.movement.step(dtSec, command, cameraYaw, collisionWorld, combatModifiers);
 
     this.model.root.position.set(step.position.x, step.position.y, step.position.z);
     this.model.root.rotation.y = step.facingYaw;
@@ -98,6 +101,7 @@ export class PlayerController {
       justLanded: step.justLanded,
       turnAngleDelta: step.turnAngleDelta,
       heightAboveGround: step.heightAboveGround,
+      combatOverride,
     });
 
     this.lastSnapshot = {

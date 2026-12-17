@@ -6,8 +6,12 @@ import {
   ChevronDown,
   ChevronUp,
   Eye,
+  Flame,
   RotateCcw,
+  Shield,
   SlidersHorizontal,
+  Sword,
+  Target,
   Wind,
 } from 'lucide-react';
 import { QUALITY_ORDER, QUALITY_PRESETS } from '../../data/quality.data.ts';
@@ -20,9 +24,9 @@ import {
   type WorldRuntimeTelemetry,
 } from '../../engine/rendering/SceneLifecycle.ts';
 import type { SceneDisposeStats } from '../../engine/rendering/SceneManager.ts';
+import type { UnifiedPlayerAnimationState } from '../../game/combat/CombatTypes.ts';
 import { DesktopInput } from '../../game/player/DesktopInput.ts';
 import { MobileInput } from '../../game/player/MobileInput.ts';
-import type { PlayerAnimationState } from '../../game/player/types.ts';
 import {
   LAKE_SECRET_CAMERA_PRESETS,
   createLakeSecretScene,
@@ -34,7 +38,7 @@ interface LakeExplorerViewProps {
   onExit: (report: { scene: SceneDisposeStats; assets: ReleaseScopeStats } | null) => void;
 }
 
-const ANIMATION_STATE_LABELS: Record<PlayerAnimationState, string> = {
+const ANIMATION_STATE_LABELS: Record<UnifiedPlayerAnimationState, string> = {
   Idle: '待机',
   Walk: '行走',
   Run: '奔跑',
@@ -43,6 +47,12 @@ const ANIMATION_STATE_LABELS: Record<PlayerAnimationState, string> = {
   Land: '落地',
   Dodge: '闪避',
   Turn: '转向',
+  Attack_1: '一段横斩',
+  Attack_2: '二段反斩',
+  Attack_3: '三段终结',
+  HeavyAttack: '重攻击',
+  Block: '盾牌格挡',
+  HitReact: '受击反馈',
 };
 
 export function LakeExplorerView({
@@ -82,11 +92,17 @@ export function LakeExplorerView({
       lifecycle = new SceneLifecycle(host, assetManagerRef.current);
       lifecycleRef.current = lifecycle;
 
-      desktopInputRef.current = new DesktopInput(lifecycle.playerInput, {
-        onToggleHud: () => setDockCollapsed((prev) => !prev),
-        onResetToSpawn: () => lifecycleRef.current?.resetExplorerToSpawn(),
-      });
-      mobileInputRef.current = new MobileInput(lifecycle.playerInput);
+      desktopInputRef.current = new DesktopInput(
+        lifecycle.playerInput,
+        {
+          onToggleHud: () => setDockCollapsed((prev) => !prev),
+          onResetToSpawn: () => lifecycleRef.current?.resetExplorerToSpawn(),
+          onResetDummies: () => lifecycleRef.current?.resetTrainingDummies(),
+          onTriggerDummyStrike: () => lifecycleRef.current?.triggerDummyTestStrike(),
+        },
+        lifecycle.combatInput,
+      );
+      mobileInputRef.current = new MobileInput(lifecycle.playerInput, lifecycle.combatInput);
 
       const unsubscribe = lifecycle.subscribeTelemetry((snap) => {
         if (!disposed) {
@@ -120,7 +136,7 @@ export function LakeExplorerView({
     }
   }, []);
 
-  // 手机端进入时默认收起底部工具栏，给左下摇杆与右下跳跃/闪避按钮留出完整舒适操作区
+  // 手机端进入时默认收起底部工具栏，给左下摇杆与右下战斗/跳跃按钮留出完整舒适操作区
   useEffect(() => {
     if (telemetry?.quality.device === 'mobile' && !hasAutoCollapsedMobileRef.current) {
       hasAutoCollapsedMobileRef.current = true;
@@ -142,7 +158,7 @@ export function LakeExplorerView({
     }
   }, [networkPaused]);
 
-  // PC 键盘控制（WASD / Space 跳跃与二段跳 / Shift 闪避 / Alt 慢走 / R 回观景台 / H 隐藏控制栏）
+  // PC 键盘控制（WASD / Space 跳跃 / Shift 闪避 / Q 格挡 / T 重置木桩 / G 试击测格挡 / Alt 慢走 / R 回观景台 / H 隐藏栏）
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (
@@ -161,27 +177,35 @@ export function LakeExplorerView({
       desktopInputRef.current?.handleKeyUp(e.code);
     };
 
-    const onBlur = () => {
+    const resetAllInputs = () => {
       desktopInputRef.current?.reset();
       mobileInputRef.current?.reset();
       setStickKnob({ x: 0, y: 0, active: false });
     };
 
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        resetAllInputs();
+      }
+    };
+
     window.addEventListener('keydown', onKeyDown, { passive: false });
     window.addEventListener('keyup', onKeyUp);
-    window.addEventListener('blur', onBlur);
+    window.addEventListener('blur', resetAllInputs);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
-      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('blur', resetAllInputs);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, []);
 
-  // Canvas 指针事件：按 pointerType 自动分流 PC 鼠标拖拽与手机单指旋转/双指捏合缩放
+  // Canvas 指针事件：按 pointerType 自动分流 PC 鼠标（左键轻点普攻/长按重击/拖拽视角，右键格挡）与手机滑屏/双指捏合
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
     if (e.pointerType === 'mouse') {
-      desktopInputRef.current?.handlePointerDown(e.pointerId, e.clientX, e.clientY);
+      desktopInputRef.current?.handlePointerDown(e.pointerId, e.clientX, e.clientY, e.button);
     } else {
       mobileInputRef.current?.handleCameraTouchStart(e.pointerId, e.clientX, e.clientY);
     }
@@ -216,21 +240,29 @@ export function LakeExplorerView({
   const isMobile = telemetry?.quality.device === 'mobile';
   const surfaceLabel = telemetry ? SURFACE_TYPE_LABELS[telemetry.surfaceType] : '加载中';
   const playerSnap = telemetry?.player ?? null;
+  const combatSnap = telemetry?.combat ?? null;
   const animLabel = playerSnap ? ANIMATION_STATE_LABELS[playerSnap.animationState] : '待机';
   const canDoubleJump = playerSnap?.canDoubleJump ?? false;
   const dodgeCoolingDown = (playerSnap?.dodgeCooldownRemaining ?? 0) > 0.05;
+  const isBlocking = combatSnap?.isBlocking ?? false;
+  const isChargingHeavy = combatSnap?.isChargingHeavy ?? false;
+  const heavyChargeRatio = combatSnap?.heavyChargeRatio ?? 0;
+  const heroHpPct = combatSnap
+    ? Math.max(0, Math.min(100, (combatSnap.heroHp / Math.max(1, combatSnap.heroMaxHp)) * 100))
+    : 100;
 
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-sky-200 select-none touch-none">
-      {/* 全屏 Three.js WebGL 容器（独立于 React 覆盖层，禁止页面滚动与默认手势冲突） */}
+      {/* 全屏 Three.js WebGL 容器（独立于 React 覆盖层，禁止默认右键菜单与手势冲突） */}
       <div
         ref={canvasHostRef}
         onPointerDown={handleCanvasPointerDown}
         onPointerMove={handleCanvasPointerMove}
         onPointerUp={handleCanvasPointerUp}
         onPointerCancel={handleCanvasPointerUp}
+        onContextMenu={(e) => e.preventDefault()}
         onWheel={handleCanvasWheel}
-        className="absolute inset-0 h-full w-full cursor-grab active:cursor-grabbing touch-none"
+        className="absolute inset-0 h-full w-full cursor-crosshair active:cursor-grabbing touch-none"
       />
 
       {/* WebGL 初始化失败兜底 */}
@@ -251,45 +283,171 @@ export function LakeExplorerView({
         </div>
       )}
 
-      {/* 顶部极简区域与主角状态栏（不遮挡中央 3D 视野，无 backdrop-blur） */}
-      <div className="pointer-events-none absolute top-3 left-3 right-3 z-10 flex items-start justify-between gap-3">
-        <div className="pointer-events-auto flex items-center gap-3 rounded-xl bg-slate-900/82 px-3.5 py-2 text-white shadow-sm border border-white/15">
-          <button
-            type="button"
-            onClick={handleExitClick}
-            className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-white/12 px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-white/22 cursor-pointer whitespace-nowrap"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-            退出场景
-          </button>
-          <div className="h-4 w-px bg-white/20" aria-hidden="true" />
-          <div className="text-xs sm:text-sm leading-tight">
-            <div className="font-semibold whitespace-nowrap">
-              湖泊秘境
-              {playerSnap && (
-                <span className="ml-2 text-[11px] font-normal text-sky-200">
-                  {playerSnap.costumeName}
+      {/* 3D 投影战斗反馈层：临时训练木桩生命条与飘字伤害（纯视觉覆盖，pointer-events-none） */}
+      {!initError && combatSnap && lifecycleRef.current && (
+        <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
+          {combatSnap.targets.map((target) => {
+            const proj = lifecycleRef.current?.projectWorldPoint(
+              target.position.x,
+              target.position.y + 2.02,
+              target.position.z,
+            );
+            if (!proj || !proj.visible) return null;
+            const hpPct = Math.max(0, Math.min(100, (target.hp / Math.max(1, target.maxHp)) * 100));
+            return (
+              <div
+                key={target.id}
+                style={{
+                  transform: `translate3d(${proj.x}px, ${proj.y}px, 0) translate(-50%, -100%)`,
+                }}
+                className="absolute top-0 left-0 flex flex-col items-center"
+              >
+                <div className="rounded-md bg-slate-900/82 px-2 py-0.5 text-[10px] font-semibold text-white border border-white/15 whitespace-nowrap shadow-sm">
+                  <span>{target.name}</span>
+                  <span className="ml-1.5 text-amber-200 tabular-nums">
+                    {target.defeated ? '已失效' : `${target.hp}/${target.maxHp}`}
+                  </span>
+                </div>
+                <div className="mt-0.5 h-1.5 w-24 overflow-hidden rounded-full bg-slate-900/80 border border-white/15">
+                  <div
+                    style={{ width: `${hpPct}%` }}
+                    className={`h-full transition-[width] duration-100 ${
+                      target.defeated ? 'bg-slate-500' : 'bg-rose-500'
+                    }`}
+                  />
+                </div>
+              </div>
+            );
+          })}
+
+          {combatSnap.popups.map((popup) => {
+            const proj = lifecycleRef.current?.projectWorldPoint(
+              popup.worldX,
+              popup.worldY,
+              popup.worldZ,
+            );
+            if (!proj || !proj.visible) return null;
+            const lifeProgress = Math.min(
+              1,
+              popup.ageSec / Math.max(0.01, popup.durationSec),
+            );
+            const remainingSec = Math.max(0, popup.durationSec - popup.ageSec);
+            const risePx = lifeProgress * 34;
+            const opacity = remainingSec < 0.25 ? remainingSec / 0.25 : 1;
+            const styleClass =
+              popup.kind === 'heavy'
+                ? 'text-amber-300 text-base font-extrabold'
+                : popup.kind === 'blocked'
+                  ? 'text-sky-200 text-sm font-bold'
+                  : popup.kind === 'player_hit'
+                    ? 'text-rose-300 text-sm font-bold'
+                    : 'text-white text-sm font-bold';
+            return (
+              <div
+                key={popup.id}
+                style={{
+                  transform: `translate3d(${proj.x}px, ${proj.y - risePx}px, 0) translate(-50%, -100%)`,
+                  opacity,
+                }}
+                className={`absolute top-0 left-0 whitespace-nowrap drop-shadow-[0_2px_2px_rgba(15,23,42,0.95)] tabular-nums ${styleClass}`}
+              >
+                {popup.text}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* 顶部极简区域与主角状态栏（不遮挡中央 3D 视野，无 backdrop-blur，无精力条） */}
+      <div className="pointer-events-none absolute top-3 left-3 right-3 z-20 flex items-start justify-between gap-3">
+        <div className="pointer-events-auto flex flex-col gap-1.5 rounded-xl bg-slate-900/84 px-3.5 py-2 text-white shadow-sm border border-white/15">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={handleExitClick}
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-white/12 px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-white/22 cursor-pointer whitespace-nowrap"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              退出场景
+            </button>
+            <div className="h-4 w-px bg-white/20" aria-hidden="true" />
+            <div className="text-xs sm:text-sm leading-tight">
+              <div className="font-semibold whitespace-nowrap">
+                湖泊秘境
+                {playerSnap && (
+                  <span className="ml-2 text-[11px] font-normal text-sky-200">
+                    {playerSnap.costumeName}
+                  </span>
+                )}
+              </div>
+              <div className="text-[11px] text-slate-300 whitespace-nowrap">
+                地表：{surfaceLabel} · 状态：{animLabel}
+                {combatSnap && combatSnap.comboStep > 0 && (
+                  <span className="ml-1.5 text-amber-300 font-semibold">
+                    连击 {combatSnap.comboStep}/3
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* 主角基础生命条（严格无精力条）与长按重击蓄力指示 */}
+          {combatSnap && (
+            <div className="flex items-center gap-2.5 text-[11px]">
+              <span className="font-semibold text-emerald-300 whitespace-nowrap tabular-nums">
+                HP {combatSnap.heroHp}/{combatSnap.heroMaxHp}
+              </span>
+              <div className="h-2 w-28 sm:w-36 overflow-hidden rounded-full bg-white/15">
+                <div
+                  style={{ width: `${heroHpPct}%` }}
+                  className="h-full bg-emerald-400 transition-[width] duration-150"
+                />
+              </div>
+              {isBlocking && (
+                <span className="inline-flex items-center gap-1 rounded bg-sky-500/85 px-1.5 py-0.5 text-[10px] font-semibold text-white whitespace-nowrap">
+                  <Shield className="h-3 w-3" aria-hidden="true" />
+                  格挡 -65%
                 </span>
               )}
+              {isChargingHeavy && (
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[10px] font-semibold text-amber-300 whitespace-nowrap">
+                    重击蓄力
+                  </span>
+                  <div className="h-1.5 w-14 overflow-hidden rounded-full bg-white/20">
+                    <div
+                      style={{ width: `${Math.round(heavyChargeRatio * 100)}%` }}
+                      className="h-full bg-amber-400"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
-            <div className="text-[11px] text-slate-300 whitespace-nowrap">
-              地表：{surfaceLabel} · 状态：{animLabel}
-            </div>
-          </div>
+          )}
         </div>
 
-        {/* 碰撞边界与深水禁入实时提示（仅在触发阻挡时显示） */}
-        {telemetry?.blockedReason && (
-          <div
-            role="status"
-            className="rounded-xl bg-amber-600/95 px-3.5 py-2 text-xs font-medium text-white shadow-sm"
-          >
-            {telemetry.blockedReason}
-          </div>
-        )}
+        {/* 右上状态提醒：碰撞边界/深水禁入 或 最近一次战斗命中/格挡反馈 */}
+        <div className="flex flex-col items-end gap-1.5">
+          {telemetry?.blockedReason && (
+            <div
+              role="status"
+              className="rounded-xl bg-amber-600/95 px-3.5 py-2 text-xs font-medium text-white shadow-sm"
+            >
+              {telemetry.blockedReason}
+            </div>
+          )}
+          {combatSnap?.lastEventMessage && (
+            <div
+              role="status"
+              className="rounded-xl bg-slate-900/88 border border-sky-300/35 px-3.5 py-1.5 text-xs font-medium text-sky-100 shadow-sm"
+            >
+              {combatSnap.lastEventMessage}
+            </div>
+          )}
+        </div>
       </div>
 
-      {/* 手机端双拇指专属操作布局：左下虚拟摇杆 + 右下跳跃/二段跳与闪避按钮（严格防多指冲突与安全区适配） */}
+      {/* 手机端双拇指专属操作布局：左下虚拟摇杆 + 右下战斗与移动动作弧形区（pointerId 严格隔离，安全区适配） */}
       {isMobile && !initError && (
         <>
           {/* 左下角虚拟摇杆 */}
@@ -340,43 +498,116 @@ export function LakeExplorerView({
             />
           </div>
 
-          {/* 右下角拇指弧形动作键区（跳跃/二段跳 + 闪避，无精力条） */}
-          <div className="absolute right-5 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-20 flex items-end gap-4 touch-none">
-            <button
-              type="button"
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                mobileInputRef.current?.tapDodge();
-              }}
-              aria-label="闪避"
-              className={`flex h-16 w-16 flex-col items-center justify-center rounded-full border-2 text-white shadow-lg transition-transform active:scale-95 touch-none ${
-                dodgeCoolingDown
-                  ? 'border-white/30 bg-slate-800/75 text-slate-300'
-                  : 'border-amber-200/80 bg-amber-500/90 text-slate-950'
-              }`}
-            >
-              <Wind className="h-5 w-5" aria-hidden="true" />
-              <span className="mt-0.5 text-[11px] font-bold leading-none">闪避</span>
-            </button>
+          {/* 右下角拇指弧形动作键区：攻击（轻点三连/长按重击）+ 重击辅助 + 格挡（按住）+ 跳跃/二段跳 + 闪避 */}
+          <div className="absolute right-4 bottom-[calc(4.2rem+env(safe-area-inset-bottom))] z-20 flex flex-col items-end gap-2.5 touch-none">
+            {/* 上排：重击辅助 + 跳跃/二段跳 */}
+            <div className="flex items-end gap-2.5 pr-1">
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  mobileInputRef.current?.tapHeavyAttack();
+                }}
+                aria-label="重攻击"
+                className="flex h-12 w-12 flex-col items-center justify-center rounded-full border-2 border-amber-200/85 bg-amber-600/90 text-white shadow-lg transition-transform active:scale-95 touch-none"
+              >
+                <Flame className="h-4 w-4" aria-hidden="true" />
+                <span className="text-[10px] font-bold leading-none">重击</span>
+              </button>
 
-            <button
-              type="button"
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                mobileInputRef.current?.tapJump();
-              }}
-              aria-label={canDoubleJump ? '二段跳' : '跳跃'}
-              className={`flex h-20 w-20 flex-col items-center justify-center rounded-full border-2 text-white shadow-lg transition-transform active:scale-95 touch-none ${
-                canDoubleJump
-                  ? 'border-cyan-200 bg-cyan-500/95'
-                  : 'border-sky-200/85 bg-sky-600/92'
-              }`}
-            >
-              <ArrowUp className="h-6 w-6" aria-hidden="true" />
-              <span className="mt-0.5 text-xs font-bold leading-none">
-                {canDoubleJump ? '二段跳' : '跳跃'}
-              </span>
-            </button>
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  mobileInputRef.current?.tapJump();
+                }}
+                aria-label={canDoubleJump ? '二段跳' : '跳跃'}
+                className={`flex h-16 w-16 flex-col items-center justify-center rounded-full border-2 text-white shadow-lg transition-transform active:scale-95 touch-none ${
+                  canDoubleJump
+                    ? 'border-cyan-200 bg-cyan-500/95'
+                    : 'border-sky-200/85 bg-sky-600/92'
+                }`}
+              >
+                <ArrowUp className="h-5 w-5" aria-hidden="true" />
+                <span className="mt-0.5 text-[11px] font-bold leading-none">
+                  {canDoubleJump ? '二段跳' : '跳跃'}
+                </span>
+              </button>
+            </div>
+
+            {/* 下排：闪避 + 按住格挡 + 主攻击（轻点连击/长按重击） */}
+            <div className="flex items-end gap-2.5">
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  mobileInputRef.current?.tapDodge();
+                }}
+                aria-label="闪避"
+                className={`flex h-14 w-14 flex-col items-center justify-center rounded-full border-2 shadow-lg transition-transform active:scale-95 touch-none ${
+                  dodgeCoolingDown
+                    ? 'border-white/30 bg-slate-800/75 text-slate-300'
+                    : 'border-amber-200/80 bg-amber-500/90 text-slate-950'
+                }`}
+              >
+                <Wind className="h-4 w-4" aria-hidden="true" />
+                <span className="mt-0.5 text-[10px] font-bold leading-none">闪避</span>
+              </button>
+
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  mobileInputRef.current?.startBlockTouch(e.pointerId);
+                }}
+                onPointerUp={(e) => {
+                  e.stopPropagation();
+                  mobileInputRef.current?.endBlockTouch(e.pointerId);
+                }}
+                onPointerCancel={(e) => {
+                  e.stopPropagation();
+                  mobileInputRef.current?.endBlockTouch(e.pointerId);
+                }}
+                aria-label="按住格挡"
+                className={`flex h-16 w-16 flex-col items-center justify-center rounded-full border-2 text-white shadow-lg transition-transform active:scale-95 touch-none ${
+                  isBlocking
+                    ? 'border-sky-100 bg-sky-500 ring-2 ring-sky-200'
+                    : 'border-sky-200/80 bg-indigo-600/90'
+                }`}
+              >
+                <Shield className="h-5 w-5" aria-hidden="true" />
+                <span className="mt-0.5 text-[11px] font-bold leading-none">格挡</span>
+              </button>
+
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  mobileInputRef.current?.startAttackTouch(e.pointerId);
+                }}
+                onPointerUp={(e) => {
+                  e.stopPropagation();
+                  mobileInputRef.current?.endAttackTouch(e.pointerId);
+                }}
+                onPointerCancel={(e) => {
+                  e.stopPropagation();
+                  mobileInputRef.current?.cancelAttackTouch(e.pointerId);
+                }}
+                aria-label="轻点攻击或长按重击"
+                className={`flex h-20 w-20 flex-col items-center justify-center rounded-full border-2 text-white shadow-lg transition-transform active:scale-95 touch-none ${
+                  isChargingHeavy
+                    ? 'border-amber-100 bg-amber-500 ring-2 ring-amber-200'
+                    : 'border-rose-200/90 bg-rose-600/92'
+                }`}
+              >
+                <Sword className="h-6 w-6" aria-hidden="true" />
+                <span className="mt-0.5 text-xs font-bold leading-none">
+                  {isChargingHeavy ? '蓄力中' : '攻击'}
+                </span>
+              </button>
+            </div>
           </div>
         </>
       )}
@@ -408,7 +639,7 @@ export function LakeExplorerView({
               </div>
             </div>
             <div className="rounded-lg bg-white/8 px-3 py-2">
-              <div className="text-slate-400">三角面数</div>
+              <div className="text-slate-400">三角面数（含阴影）</div>
               <div className="mt-0.5 text-base font-bold text-white">
                 {telemetry.renderer.triangles.toLocaleString()}
               </div>
@@ -439,7 +670,7 @@ export function LakeExplorerView({
       )}
 
       {/* 底部统一可折叠控制坞（Zero Viewport Occlusion + 手机端安全区适配） */}
-      <div className="pointer-events-none absolute bottom-[calc(0.75rem+env(safe-area-inset-bottom))] left-1/2 z-20 flex w-[min(94vw,860px)] -translate-x-1/2 flex-col items-center">
+      <div className="pointer-events-none absolute bottom-[calc(0.75rem+env(safe-area-inset-bottom))] left-1/2 z-20 flex w-[min(96vw,940px)] -translate-x-1/2 flex-col items-center">
         <button
           type="button"
           onClick={() => setDockCollapsed((prev) => !prev)}
@@ -459,7 +690,7 @@ export function LakeExplorerView({
         </button>
 
         {!dockCollapsed && (
-          <div className="pointer-events-auto flex w-full flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-white/15 bg-slate-900/86 px-3.5 py-2.5 text-xs text-white shadow-lg">
+          <div className="pointer-events-auto flex w-full flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/15 bg-slate-900/86 px-3.5 py-2.5 text-xs text-white shadow-lg">
             {/* 视角切换 */}
             <div className="flex items-center gap-1 overflow-x-auto">
               <Eye className="mr-1 h-3.5 w-3.5 shrink-0 text-sky-300" aria-hidden="true" />
@@ -507,8 +738,24 @@ export function LakeExplorerView({
               })}
             </div>
 
-            {/* 操作工具 */}
-            <div className="flex items-center gap-1.5">
+            {/* 操作与战斗测试工具 */}
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => lifecycleRef.current?.resetTrainingDummies()}
+                className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1 text-xs text-slate-100 hover:bg-white/18 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Target className="h-3.5 w-3.5 text-rose-300" aria-hidden="true" />
+                重置木桩
+              </button>
+              <button
+                type="button"
+                onClick={() => lifecycleRef.current?.triggerDummyTestStrike()}
+                className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1 text-xs text-slate-100 hover:bg-white/18 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Shield className="h-3.5 w-3.5 text-sky-300" aria-hidden="true" />
+                试击测格挡
+              </button>
               <button
                 type="button"
                 onClick={() => lifecycleRef.current?.resetExplorerToSpawn()}
@@ -535,8 +782,8 @@ export function LakeExplorerView({
             <div className="w-full border-t border-white/10 pt-1.5 text-[11px] text-slate-300 flex flex-wrap items-center justify-between gap-2">
               <span>
                 {isMobile
-                  ? '左摇杆移动 · 右侧跳跃/二段跳/闪避 · 滑屏旋转视角 · 双指捏合缩放'
-                  : 'WASD 移动 · Space 跳跃/二段跳 · Shift 闪避 · Alt 慢走 · 鼠标拖拽旋转 · 滚轮缩放 · R 回观景台'}
+                  ? '左摇杆移动 · 右下攻击(轻点连击/长按重击)/格挡/跳跃/闪避 · 滑屏转视角'
+                  : 'WASD 移动 · 左键轻点三连/长按重击 · Q/右键格挡 · Space 跳跃 · Shift 闪避 · T 重置木桩 · G 测格挡'}
               </span>
               {telemetry && (
                 <span className="tabular-nums text-sky-200">

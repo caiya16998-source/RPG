@@ -57,7 +57,7 @@ export const PLAYER_ANIMATION_RULES: Readonly<
     state: 'Land',
     priority: 30,
     blendSec: 0.09,
-    interruptibleBy: ['Jump', 'Dodge', 'Run', 'Walk'],
+    interruptibleBy: ['Idle', 'Jump', 'Dodge', 'Run', 'Walk'],
     description: '落地缓冲：屈膝承重，短暂停顿后回落待机或立即衔接移动/跳跃/闪避',
   },
   Fall: {
@@ -107,7 +107,7 @@ export interface PlayerRuntimeSnapshot {
   canDoubleJump: boolean;
   isDodging: boolean;
   dodgeCooldownRemaining: number;
-  animationState: PlayerAnimationState;
+  animationState: PlayerAnimationState | 'Attack_1' | 'Attack_2' | 'Attack_3' | 'HeavyAttack' | 'Block' | 'HitReact';
   surfaceType: SurfaceType;
   blockedBy: MovementResolution['blockedBy'];
   blockedReason: string | null;

@@ -21,8 +21,8 @@ function loadDiskManifest(): AssetManifest {
 
 describe('Stage 3: Lake Secret Terrain Geometry & Spatial Layout', () => {
   it('places overlook platform elevated above lake, smooth bridge landing, and flat open boss arena', () => {
-    const platform = sampleLakeSecretTerrain(0, 54);
-    expect(platform.height).toBeGreaterThan(3.0);
+    const platform = sampleLakeSecretTerrain(0, 102);
+    expect(platform.height).toBeGreaterThan(20.0);
     expect(platform.surfaceType).toBe('platform');
 
     // Bridge landings align smoothly with south shore & central island
@@ -76,14 +76,15 @@ describe('Stage 3: CollisionWorld, Bridge Safety & Deep Water Blocking', () => {
       sunDirection: new THREE.Vector3(0.4, 0.7, 0.4).normalize(),
     });
 
-    // 1. Walk along main route from Overlook Platform (z=54) across Wooden Bridge to Central Island (z=-6)
-    let pos = { ...sceneInstance.getSpawnPoint() };
-    const startGround = collisionWorld.sampleGround(pos.x, pos.z, pos.y);
-    pos.y = startGround.height;
+    // 1. Summit spawn stands on elevated overlook platform; walking from South Bridge Plaza (0, 31.4) crosses Bridge onto Island (z=-6)
+    const spawn = sceneInstance.getSpawnPoint();
+    const spawnGround = collisionWorld.sampleGround(spawn.x, spawn.z, spawn.y);
+    expect(spawnGround.surfaceType).toBe('platform');
 
+    let pos = { x: 0, y: collisionWorld.sampleGround(0, 31.4).height, z: 31.4 };
     let sawBridge = false;
     let sawIsland = false;
-    for (let step = 0; step < 65; step += 1) {
+    for (let step = 0; step < 45; step += 1) {
       const res = collisionWorld.resolveHorizontalMovement(pos, { x: 0, z: pos.z - 1.0 });
       pos = { x: res.x, y: res.y, z: res.z };
       if (res.surfaceType === 'bridge') {
@@ -127,13 +128,13 @@ describe('Stage 3: CollisionWorld, Bridge Safety & Deep Water Blocking', () => {
     expect(railingAttempt.x).toBeLessThan(LAKE_BRIDGE_SPEC.maxX);
     expect(railingAttempt.surfaceType).toBe('bridge');
 
-    // 4. Obstacle collision: cannot clip through overlook lantern post at (3.1, 48.2)
-    const postY = sampleLakeSecretTerrain(2.0, 48.2).height;
+    // 4. Obstacle collision: cannot clip through summit overlook exit lantern post at (7.4, 103.6)
+    const postY = collisionWorld.sampleGround(6.2, 103.6, 22.0).height;
     const postAttempt = collisionWorld.resolveHorizontalMovement(
-      { x: 2.0, y: postY, z: 48.2 },
-      { x: 3.1, z: 48.2 },
+      { x: 6.2, y: postY, z: 103.6 },
+      { x: 7.4, z: 103.6 },
     );
-    expect(Math.hypot(postAttempt.x - 3.1, postAttempt.z - 48.2)).toBeGreaterThanOrEqual(0.7);
+    expect(Math.hypot(postAttempt.x - 7.4, postAttempt.z - 103.6)).toBeGreaterThanOrEqual(0.7);
 
     // 5. Camera collision pullback prevents camera dipping below terrain or lake surface
     const camOut = new THREE.Vector3();

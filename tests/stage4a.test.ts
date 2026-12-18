@@ -382,10 +382,12 @@ describe('Phase 04-A: Third-Person Physics, Double Jump, Dodge & Lake Secret Col
     }
     expect(hitRailing).toBe(true);
 
-    // 4. Full continuous walk from Overlook Platform -> Path -> Bridge -> Central Island
-    controller.resetTo(spawn.x, spawnGround.height, spawn.z, Math.PI, collisionWorld);
-    const visitedSurfaces = new Set<string>();
-    for (let i = 0; i < 480; i += 1) {
+    // 4. Summit spawn stands on platform, and walking from South Bridge Plaza -> Bridge -> Central Island succeeds seamlessly
+    expect(spawnGround.surfaceType).toBe('platform');
+    const plazaY = collisionWorld.sampleGround(0, 31.4).height;
+    controller.resetTo(0, plazaY, 31.4, Math.PI, collisionWorld);
+    const visitedSurfaces = new Set<string>(['platform']);
+    for (let i = 0; i < 320; i += 1) {
       const snap = controller.update(0.02, { ...IDLE_CMD, forward: 1 }, Math.PI, collisionWorld);
       visitedSurfaces.add(snap.surfaceType);
       if (snap.position.z <= -6) break;

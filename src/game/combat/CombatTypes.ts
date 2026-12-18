@@ -99,13 +99,46 @@ export interface SwordAttackConfig {
   readonly arcHalfAngleRad: number;
   readonly verticalReach: number;
   readonly forwardLungeSpeed: number;
+  /** 单次挥砍允许的最大前冲位移上限（米），防止连续攻击无限向前漂移穿模 */
+  readonly maxLungeDistance: number;
   readonly moveSpeedFactor: number;
   readonly knockback: number;
   readonly isHeavy: boolean;
 }
 
 /**
+ * 集中式战斗软锁定（轻度自动索敌）配置表（PHASE 05-B-FIX）：
+ * - 仅在攻击发起与出招阶段自动辅助朝向与站位修正，绝不强制接管相机（保持 HERO_RULES.hasEnemyLockOn = false）；
+ * - 目标死亡、脱离距离、玩家闪避或主动跑离时自动解除，自由移动零束缚。
+ */
+export const SOFT_LOCK_ON_CONFIG = {
+  /** 普通敌人/训练目标最大软锁距离（米，按实体表面间距计算） */
+  maxSurfaceRange: 7.2,
+  /** 巨型 BOSS 最大软锁距离（米，按实体表面间距计算） */
+  bossMaxSurfaceRange: 9.2,
+  /** 脱离自动解除软锁距离（米，表面间距） */
+  disengageSurfaceRange: 10.5,
+  /** 前方索敌扇区半角（弧度，约 ±112°） */
+  frontConeHalfAngleRad: Math.PI * 0.62,
+  /** 近身全向兜底距离（米，表面间距内允许侧身微调索敌） */
+  closeAssistSurfaceRange: 2.4,
+  /** 攻击期平滑朝向修正角速度（rad/s） */
+  turnDampRate: 12.5,
+  /** 每秒最大转向角速度上限（rad/s，严禁瞬间 180° 甩头或瞬移） */
+  maxTurnSpeedRadPerSec: Math.PI * 2.8,
+  /** 主角自身水平碰撞半径（与 PlayerMovement.collider.radius 一致） */
+  heroBodyRadius: 0.45,
+  /** 距目标实体表面小于等于此间距时立即停止前冲，防止顶穿模型（普通目标/BOSS） */
+  stopLungeSurfaceGap: 0.45,
+  bossStopLungeSurfaceGap: 0.58,
+  /** 攻击中若玩家正面对目标且处于近战贴合间距内，抑制向前方向键漂移 */
+  suppressForwardDriftSurfaceGap: 0.85,
+} as const;
+
+/**
  * 集中式数据驱动剑术攻击配置表（杜绝散落硬编码）
+ * PHASE 05-B-FIX：大幅收敛普攻三连前冲位移并增加单段位移封顶，防止连续挥砍穿过怪物/BOSS 模型；
+ * 重攻击保留短促有力的前踏步但严格受 maxLungeDistance 与目标实体表面停距双重约束。
  */
 export const SWORD_ATTACK_CONFIGS: Readonly<Record<SwordAttackId, SwordAttackConfig>> = {
   Attack_1: {
@@ -122,8 +155,9 @@ export const SWORD_ATTACK_CONFIGS: Readonly<Record<SwordAttackId, SwordAttackCon
     range: 2.35,
     arcHalfAngleRad: 1.15,
     verticalReach: 1.6,
-    forwardLungeSpeed: 2.4,
-    moveSpeedFactor: 0.22,
+    forwardLungeSpeed: 0.55,
+    maxLungeDistance: 0.1,
+    moveSpeedFactor: 0.06,
     knockback: 0.35,
     isHeavy: false,
   },
@@ -141,8 +175,9 @@ export const SWORD_ATTACK_CONFIGS: Readonly<Record<SwordAttackId, SwordAttackCon
     range: 2.5,
     arcHalfAngleRad: 1.24,
     verticalReach: 1.65,
-    forwardLungeSpeed: 2.9,
-    moveSpeedFactor: 0.18,
+    forwardLungeSpeed: 0.65,
+    maxLungeDistance: 0.12,
+    moveSpeedFactor: 0.05,
     knockback: 0.45,
     isHeavy: false,
   },
@@ -160,8 +195,9 @@ export const SWORD_ATTACK_CONFIGS: Readonly<Record<SwordAttackId, SwordAttackCon
     range: 2.8,
     arcHalfAngleRad: 1.35,
     verticalReach: 1.75,
-    forwardLungeSpeed: 3.8,
-    moveSpeedFactor: 0.12,
+    forwardLungeSpeed: 0.9,
+    maxLungeDistance: 0.16,
+    moveSpeedFactor: 0.04,
     knockback: 0.72,
     isHeavy: false,
   },
@@ -179,8 +215,9 @@ export const SWORD_ATTACK_CONFIGS: Readonly<Record<SwordAttackId, SwordAttackCon
     range: 3.15,
     arcHalfAngleRad: 1.45,
     verticalReach: 1.85,
-    forwardLungeSpeed: 4.4,
-    moveSpeedFactor: 0.08,
+    forwardLungeSpeed: 2.05,
+    maxLungeDistance: 0.48,
+    moveSpeedFactor: 0.04,
     knockback: 0.96,
     isHeavy: true,
   },
@@ -222,11 +259,15 @@ export const COMBAT_RULES = {
 
 export interface CombatAnimationOverride {
   state: CombatAnimationState;
-  /** 当前攻击/受击进度 0..1 */
+  /** 当前攻击/受击总体进度 0..1 */
   progress: number;
   phase: AttackPhase;
+  /** 当前子阶段内归一化进度 0..1（供起手/挥砍/收势连续弧线插值使用） */
+  phaseProgress?: number;
   /** 长按重攻击蓄力提示 0..1 */
   heavyChargeRatio: number;
+  /** 正面盾牌成功格挡瞬间的受力回弹脉冲 0..1 */
+  blockImpactPulse?: number;
 }
 
 export interface PlayerCombatModifiers {
@@ -235,6 +276,12 @@ export interface PlayerCombatModifiers {
   allowDodge: boolean;
   allowTurn: boolean;
   forwardLungeSpeed: number;
+  /** 软锁定攻击朝向修正目标角（弧度；null 表示无软锁辅助，完全保持自由方向） */
+  softLockDesiredYaw?: number | null;
+  /** 软锁定转向最大角速度上限（rad/s） */
+  softLockMaxTurnSpeedRad?: number;
+  /** 当主角已在近战贴合间距内且朝向目标时，屏蔽向目标方向的移动漂移分量 */
+  blockForwardDirIntoTarget?: { x: number; z: number } | null;
 }
 
 export interface DamageCalculationInput {
@@ -294,8 +341,14 @@ export interface TrainingDummySnapshot {
   defeated: boolean;
   position: { x: number; y: number; z: number };
   lastDamage: number;
-  isTemporaryTestTarget: true;
+  isTemporaryTestTarget: boolean;
+  kind?: 'dummy' | 'normal_enemy' | 'boss';
+  aiState?: string;
+  telegraphProgress?: number;
+  hideHpBar?: boolean;
 }
+
+export type CombatTargetSnapshot = TrainingDummySnapshot;
 
 export interface CombatRuntimeSnapshot {
   heroHp: number;
@@ -312,7 +365,10 @@ export interface CombatRuntimeSnapshot {
   totalHitsLanded: number;
   totalBlocksSucceeded: number;
   lastEventMessage: string | null;
-  targets: readonly TrainingDummySnapshot[];
+  /** 当前轻度软锁定目标 ID（仅用于战斗辅助与遥测，不强制接管相机） */
+  softLockTargetId?: string | null;
+  softLockTargetName?: string | null;
+  targets: readonly CombatTargetSnapshot[];
   popups: readonly FloatingCombatPopup[];
 }
 

@@ -23,6 +23,8 @@ export interface CombatTelemetryInput {
   totalHitsLanded: number;
   totalBlocksSucceeded: number;
   lastEventMessage: string | null;
+  softLockTargetId?: string | null;
+  softLockTargetName?: string | null;
   targets: readonly TrainingDummySnapshot[];
   popups: readonly FloatingCombatPopup[];
 }
@@ -47,6 +49,8 @@ export class CombatTelemetry {
       totalHitsLanded: input.totalHitsLanded,
       totalBlocksSucceeded: input.totalBlocksSucceeded,
       lastEventMessage: input.lastEventMessage,
+      softLockTargetId: input.softLockTargetId ?? null,
+      softLockTargetName: input.softLockTargetName ?? null,
       targets: input.targets.map((t) => ({ ...t, position: { ...t.position } })),
       popups: input.popups.map((p) => ({ ...p })),
     };
@@ -64,11 +68,27 @@ export class CombatTelemetry {
       },
       {
         key: 'temp_combat_procedural_anims',
-        label: '主角临时程序化战斗动画（Attack_1~3 / Heavy / Block / HitReact）',
+        label: '主角临时程序化战斗动画（Attack_1~3 / Heavy / Block / HitReact / Dodge）',
         category: 'animation',
         replaceableByGlb: '/assets/models/hero/hero_boy_sword_shield.glb',
         instanced: false,
         instanceCount: 1,
+      },
+      {
+        key: 'temp_combat_vfx_pool',
+        label: '战斗视觉特效对象池（单 InstancedMesh · 含主角、普通怪与 BOSS 招式水浪）',
+        category: 'vfx',
+        replaceableByGlb: '/assets/vfx/combat_slash_atlas.png',
+        instanced: true,
+        instanceCount: 72,
+      },
+      {
+        key: 'temp_combat_audio_synth',
+        label: '战斗音效 15 槽位占位（含 8 项 BOSS 音效与终段预警提示 · Web Audio 程序化合成）',
+        category: 'audio',
+        replaceableByGlb: '/assets/audio/sfx/*.ogg',
+        instanced: false,
+        instanceCount: 15,
       },
     ];
   }

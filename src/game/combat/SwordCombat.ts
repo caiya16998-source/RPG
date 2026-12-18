@@ -20,8 +20,11 @@ export interface SwordCombatTickResult {
   attackInstanceId: number;
   phase: AttackPhase;
   progress: number;
+  phaseProgress: number;
   comboStep: number;
   justStartedAttack: SwordAttackId | null;
+  /** 本帧首次由起手进入有效判定窗口的攻击（用于精准同步剑光弧与挥砍释放音效） */
+  justEnteredActive: SwordAttackId | null;
   isHitWindowActive: boolean;
 }
 
@@ -44,6 +47,7 @@ export class SwordCombat {
   private readonly postAttackComboGraceSec = 0.28;
 
   private readonly hitTargetIds = new Set<string>();
+  private lungeDistanceUsed = 0;
 
   getCurrentAttack(): SwordAttackConfig | null {
     return this.currentAttackId ? SWORD_ATTACK_CONFIGS[this.currentAttackId] : null;
@@ -76,6 +80,24 @@ export class SwordCombat {
     return total > 0 ? Math.min(1, this.attackElapsedSec / total) : 1;
   }
 
+  /** 返回当前子阶段（windup / active / recovery）内的归一化进度 0..1 */
+  getPhaseProgress(): number {
+    if (!this.currentAttackId) return 0;
+    const cfg = SWORD_ATTACK_CONFIGS[this.currentAttackId];
+    if (this.attackElapsedSec < cfg.windupSec) {
+      return cfg.windupSec > 0 ? Math.min(1, this.attackElapsedSec / cfg.windupSec) : 1;
+    }
+    const activeEnd = cfg.windupSec + cfg.activeSec;
+    if (this.attackElapsedSec < activeEnd) {
+      return cfg.activeSec > 0
+        ? Math.min(1, (this.attackElapsedSec - cfg.windupSec) / cfg.activeSec)
+        : 1;
+    }
+    return cfg.recoverySec > 0
+      ? Math.min(1, (this.attackElapsedSec - activeEnd) / cfg.recoverySec)
+      : 1;
+  }
+
   /** 是否允许当前攻击被闪避打断（仅限达到 dodgeCancelFromSec 的收势期，不能无限取消起手与重击前摇） */
   canCancelWithDodge(): boolean {
     if (!this.currentAttackId) return true;
@@ -91,20 +113,33 @@ export class SwordCombat {
   getForwardLungeSpeed(): number {
     if (!this.currentAttackId) return 0;
     const cfg = SWORD_ATTACK_CONFIGS[this.currentAttackId];
-    // 仅在起手后半段与有效挥砍阶段提供轻柔前踏步，杜绝瞬移感
+    if (this.lungeDistanceUsed >= cfg.maxLungeDistance) return 0;
+    // 仅在起手后半段与有效挥砍前半段提供受控小步前移，严格受 maxLungeDistance 封顶
     if (
       this.attackElapsedSec >= cfg.windupSec * 0.45 &&
-      this.attackElapsedSec <= cfg.windupSec + cfg.activeSec * 0.85
+      this.attackElapsedSec <= cfg.windupSec + cfg.activeSec * 0.75
     ) {
       return cfg.forwardLungeSpeed;
     }
     return 0;
   }
 
+  getRemainingLungeBudget(): number {
+    if (!this.currentAttackId) return 0;
+    const cfg = SWORD_ATTACK_CONFIGS[this.currentAttackId];
+    return Math.max(0, cfg.maxLungeDistance - this.lungeDistanceUsed);
+  }
+
+  recordLungeDistance(meters: number): void {
+    if (!this.currentAttackId || meters <= 0) return;
+    this.lungeDistanceUsed += meters;
+  }
+
   cancelCurrentAttack(): void {
     this.currentAttackId = null;
     this.attackElapsedSec = 0;
     this.queuedNextCombo = false;
+    this.lungeDistanceUsed = 0;
     this.hitTargetIds.clear();
   }
 
@@ -117,6 +152,7 @@ export class SwordCombat {
   update(input: SwordCombatUpdateInput): SwordCombatTickResult {
     const dt = Math.min(Math.max(input.dtSec, 0), 0.05);
     let justStartedAttack: SwordAttackId | null = null;
+    let justEnteredActive: SwordAttackId | null = null;
 
     // 空中、闪避或受击时立即中止未完成的攻击，绝不留存死锁状态
     if (!input.grounded || input.isDodging || input.isHitReacting) {
@@ -125,13 +161,17 @@ export class SwordCombat {
       }
       this.pendingNextComboStep = 1;
       this.comboResetTimerSec = 0;
-      return this.buildResult(null);
+      return this.buildResult(null, null);
     }
 
     // 推进当前攻击时间轴
     if (this.currentAttackId !== null) {
       const cfg = SWORD_ATTACK_CONFIGS[this.currentAttackId];
+      const prevPhase = this.getCurrentPhase();
       this.attackElapsedSec += dt;
+      if (prevPhase === 'windup' && this.getCurrentPhase() === 'active') {
+        justEnteredActive = this.currentAttackId;
+      }
 
       // 在连击有效窗口内登记下一段普通攻击输入（重攻击不可在攻击中叠发，也不可用普攻无限连点跳过动画）
       if (
@@ -199,7 +239,7 @@ export class SwordCombat {
       }
     }
 
-    return this.buildResult(justStartedAttack);
+    return this.buildResult(justStartedAttack, justEnteredActive);
   }
 
   private startAttack(id: SwordAttackId): SwordAttackId {
@@ -208,11 +248,15 @@ export class SwordCombat {
     this.attackInstanceId += 1;
     this.queuedNextCombo = false;
     this.comboResetTimerSec = 0;
+    this.lungeDistanceUsed = 0;
     this.hitTargetIds.clear();
     return id;
   }
 
-  private buildResult(justStartedAttack: SwordAttackId | null): SwordCombatTickResult {
+  private buildResult(
+    justStartedAttack: SwordAttackId | null,
+    justEnteredActive: SwordAttackId | null,
+  ): SwordCombatTickResult {
     const activeAttack = this.getCurrentAttack();
     const phase = this.getCurrentPhase();
     return {
@@ -220,8 +264,10 @@ export class SwordCombat {
       attackInstanceId: this.attackInstanceId,
       phase,
       progress: this.getProgress(),
+      phaseProgress: this.getPhaseProgress(),
       comboStep: activeAttack ? activeAttack.comboStep : 0,
       justStartedAttack,
+      justEnteredActive,
       isHitWindowActive: phase === 'active',
     };
   }

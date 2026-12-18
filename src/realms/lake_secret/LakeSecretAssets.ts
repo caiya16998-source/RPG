@@ -2,7 +2,17 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { AssetManager } from '../../engine/AssetManager.ts';
 import type { TemporaryAssetRecord } from '../../engine/rendering/SceneLifecycle.ts';
-import { LAKE_BRIDGE_SPEC, getLakeBridgeDeckY, sampleLakeSecretTerrain } from './LakeSecretTerrain.ts';
+import {
+  LAKE_OVERLOOK_SPECS,
+  LAKE_WATERFALL_SPECS,
+  getLakeRoadSamples,
+} from './LakeSecretRoute.ts';
+import {
+  LAKE_BRIDGE_SPEC,
+  getLakeBridgeDeckY,
+  sampleLakeSecretTerrain,
+  sampleLakeSecretTerrainSlope,
+} from './LakeSecretTerrain.ts';
 import type { LakeSecretTextureBundle } from './LakeSecretTextures.ts';
 
 export interface SnowMountainPeakSpec {
@@ -19,23 +29,37 @@ export interface SnowMountainPeakSpec {
 }
 
 /**
- * 湖泊秘境远景雪山群峰真实空间坐标与形态参数：
- * 供 3D 远景雪山建模与 LakeSecretWater 湖面倒影着色器 100% 共享，确保倒影与真实山峰方位完全一致。
+ * 山顶观景台入口（往东下山盘山路入口）双灯柱碰撞与视觉共享坐标
+ */
+export const OVERLOOK_EXIT_POSTS: readonly { id: string; x: number; z: number }[] = [
+  { id: 'overlook_post_l', x: 7.4, z: 97.6 },
+  { id: 'overlook_post_r', x: 7.4, z: 103.6 },
+] as const;
+
+/**
+ * 湖泊秘境远景雪山群峰与 360° 盆地远山轮廓：
+ * - 严格保留 7 座主雪峰 (!isFoothill) 供 LakeSecretWater 1:1 方位角倒影采样；
+ * - 主雪峰向北外推至盆地北缘后方（z ≈ -142 ~ -168），避免侵占盘山路与山腰观景平台；
+ * - 增设东西南三向远景外圈翠绿山脊（isFoothill: true），合并为 1 个 Draw Call 闭合 360° 天际线。
  */
 export const LAKE_SNOW_MOUNTAIN_SPECS: readonly SnowMountainPeakSpec[] = [
-  // 北侧主雪山群（高耸主峰 + 左右副峰，层次错落有致）
-  { id: 'north_grand_spire', x: 11, z: -128, radiusX: 54, radiusZ: 42, height: 64, rotY: 0.45, snowLine: 0.44, seed: 1.7 },
-  { id: 'north_west_peak', x: -34, z: -120, radiusX: 46, radiusZ: 38, height: 53, rotY: 1.25, snowLine: 0.47, seed: 3.1 },
-  { id: 'north_east_peak', x: 54, z: -116, radiusX: 44, radiusZ: 36, height: 49, rotY: 2.05, snowLine: 0.49, seed: 4.8 },
-  { id: 'north_west_shoulder', x: -74, z: -102, radiusX: 40, radiusZ: 34, height: 39, rotY: 0.88, snowLine: 0.54, seed: 6.2 },
-  { id: 'north_east_shoulder', x: 90, z: -96, radiusX: 38, radiusZ: 32, height: 36, rotY: 1.65, snowLine: 0.55, seed: 7.4 },
-  // 东西远侧环抱山脉（自然闭合湖泊远景地平线）
-  { id: 'far_west_ridge', x: -108, z: -58, radiusX: 38, radiusZ: 44, height: 32, rotY: 0.4, snowLine: 0.62, seed: 8.9 },
-  { id: 'far_east_ridge', x: 112, z: -52, radiusX: 38, radiusZ: 42, height: 33, rotY: 2.3, snowLine: 0.61, seed: 10.3 },
-  // 前景翠松低矮丘陵带（营造“前景丘陵 → 中景岩壁 → 远景雪峰”三层空气透视）
-  { id: 'foothill_nw', x: -52, z: -84, radiusX: 34, radiusZ: 24, height: 19, rotY: 0.6, snowLine: 0.92, seed: 12.1, isFoothill: true },
-  { id: 'foothill_center', x: -6, z: -90, radiusX: 38, radiusZ: 22, height: 17, rotY: 1.4, snowLine: 0.95, seed: 13.7, isFoothill: true },
-  { id: 'foothill_ne', x: 46, z: -86, radiusX: 34, radiusZ: 24, height: 18, rotY: 2.1, snowLine: 0.92, seed: 15.2, isFoothill: true },
+  // 7 座北向主雪峰（倒影着色器 1:1 对齐）
+  { id: 'north_grand_spire', x: 12, z: -164, radiusX: 64, radiusZ: 50, height: 78, rotY: 0.45, snowLine: 0.44, seed: 1.7 },
+  { id: 'north_west_peak', x: -46, z: -154, radiusX: 56, radiusZ: 46, height: 64, rotY: 1.25, snowLine: 0.47, seed: 3.1 },
+  { id: 'north_east_peak', x: 68, z: -150, radiusX: 54, radiusZ: 44, height: 60, rotY: 2.05, snowLine: 0.49, seed: 4.8 },
+  { id: 'north_west_shoulder', x: -102, z: -130, radiusX: 52, radiusZ: 42, height: 50, rotY: 0.88, snowLine: 0.54, seed: 6.2 },
+  { id: 'north_east_shoulder', x: 114, z: -124, radiusX: 50, radiusZ: 40, height: 48, rotY: 1.65, snowLine: 0.55, seed: 7.4 },
+  { id: 'far_west_ridge', x: -146, z: -64, radiusX: 48, radiusZ: 56, height: 42, rotY: 0.4, snowLine: 0.62, seed: 8.9 },
+  { id: 'far_east_ridge', x: 148, z: -58, radiusX: 48, radiusZ: 54, height: 43, rotY: 2.3, snowLine: 0.61, seed: 10.3 },
+  // 360° 外围山岭与林带过渡峰（全部合并入同一远山批次）
+  { id: 'foothill_nw', x: -64, z: -118, radiusX: 44, radiusZ: 32, height: 34, rotY: 0.6, snowLine: 0.88, seed: 12.1, isFoothill: true },
+  { id: 'foothill_center', x: -8, z: -124, radiusX: 48, radiusZ: 30, height: 32, rotY: 1.4, snowLine: 0.9, seed: 13.7, isFoothill: true },
+  { id: 'foothill_ne', x: 56, z: -120, radiusX: 44, radiusZ: 32, height: 33, rotY: 2.1, snowLine: 0.88, seed: 15.2, isFoothill: true },
+  { id: 'far_east_south_ridge', x: 144, z: 32, radiusX: 46, radiusZ: 58, height: 36, rotY: 1.1, snowLine: 0.94, seed: 16.9, isFoothill: true },
+  { id: 'far_west_south_ridge', x: -142, z: 38, radiusX: 46, radiusZ: 56, height: 34, rotY: 2.4, snowLine: 0.94, seed: 18.4, isFoothill: true },
+  { id: 'far_south_east_crest', x: 96, z: 136, radiusX: 52, radiusZ: 44, height: 38, rotY: 0.7, snowLine: 0.92, seed: 20.1, isFoothill: true },
+  { id: 'far_south_west_crest', x: -94, z: 138, radiusX: 52, radiusZ: 44, height: 36, rotY: 1.9, snowLine: 0.92, seed: 21.8, isFoothill: true },
+  { id: 'far_south_ridge', x: 0, z: 162, radiusX: 68, radiusZ: 46, height: 42, rotY: 0.3, snowLine: 0.9, seed: 23.5, isFoothill: true },
 ] as const;
 
 let activeProceduralTextures: LakeSecretTextureBundle | null = null;
@@ -970,16 +994,21 @@ function createProceduralFairyTreePrototype(textures: LakeSecretTextureBundle | 
 }
 
 /**
- * 模块 F：湖边起始观景平台（暖色砌石地砖 + 镶嵌罗盘环 + 背后木石矮护栏 + 通往木桥的暖石踏步）
- * - 彻底消除纯白反光；
- * - 北侧湖面主视线方向 100% 通透无遮挡；
- * - 保留出口双灯柱原碰撞坐标 (-3.1, 48.2) / (3.1, 48.2)。
+ * 模块 F：山顶翠澜观景台（P0 中心 (0, 22.0, 102.0)）：
+ * - 暖色砌石圆台 + 镶嵌星盘罗盘环 + 北侧低矮绝不挡景安全石槛 + 南侧后弧木石栏杆；
+ * - 东侧出口衔接盘山道路并立双暖光灯柱（OVERLOOK_EXIT_POSTS）；
+ * - 同时在 P1/P2/P3/P4 与支线平台点缀轻量化石铺踏步徽记。
  */
 export function buildOverlookPlatformDecor(
   textures: LakeSecretTextureBundle | null = null,
 ): THREE.Group {
   const group = new THREE.Group();
   group.name = 'overlook_platform_decor';
+
+  const summit = LAKE_OVERLOOK_SPECS[0];
+  const sx = summit.x;
+  const sy = summit.y;
+  const sz = summit.z;
 
   const stoneMat = new THREE.MeshStandardMaterial({
     color: '#D5C6AE',
@@ -1021,97 +1050,161 @@ export function buildOverlookPlatformDecor(
     roughness: 0.24,
   });
 
-  // 1. 观景台圆石台面 + 嵌入草坡的阶梯石基座（自然衔接周边绿草）
+  // 1. 山顶观景台圆石台面 + 嵌入山巅的基座裙边（+ 各山腰观景平台石徽垫）
   const deckParts: THREE.BufferGeometry[] = [];
-  const deckTop = new THREE.CylinderGeometry(7.2, 7.55, 0.34, 28);
-  deckTop.translate(0, 3.31, 54.5);
+  const deckTop = new THREE.CylinderGeometry(8.3, 8.7, 0.36, 30);
+  deckTop.translate(sx, sy - 0.14, sz);
   deckParts.push(deckTop);
 
-  const deckSkirt = new THREE.CylinderGeometry(7.55, 8.35, 0.62, 24);
-  deckSkirt.translate(0, 2.86, 54.5);
+  const deckSkirt = new THREE.CylinderGeometry(8.7, 9.8, 0.85, 24);
+  deckSkirt.translate(sx, sy - 0.72, sz);
   deckParts.push(deckSkirt);
+
+  // 为 P1/P2/P3/P4 添加贴地石筑圆形平台铺装（合并进 1 个 Draw Call）
+  for (let i = 1; i < LAKE_OVERLOOK_SPECS.length; i += 1) {
+    const node = LAKE_OVERLOOK_SPECS[i];
+    const pad = new THREE.CylinderGeometry(node.flatRadius * 0.84, node.flatRadius * 0.92, 0.2, 22);
+    pad.translate(node.x, node.y - 0.07, node.z);
+    deckParts.push(pad);
+  }
 
   const deckMesh = new THREE.Mesh(safeMergeGeometries(deckParts), stoneMat);
   deckMesh.receiveShadow = true;
   deckMesh.castShadow = true;
   group.add(deckMesh);
 
-  // 边缘石砌收边环 + 北口迎风石阶 + 出口灯柱石座（合并 1 Draw Call）
+  // 2. 收边石环、北缘极低矮观景石槛（0.48m 高，防跳崖但不挡任何湖面视角）、东向盘山入口灯柱座
   const borderParts: THREE.BufferGeometry[] = [];
-  const outerCurb = new THREE.TorusGeometry(7.22, 0.22, 8, 32);
+  const outerCurb = new THREE.TorusGeometry(8.32, 0.22, 8, 32);
   outerCurb.rotateX(Math.PI / 2);
-  outerCurb.translate(0, 3.47, 54.5);
+  outerCurb.translate(sx, sy + 0.03, sz);
   borderParts.push(outerCurb);
 
-  const step1 = new THREE.BoxGeometry(5.6, 0.22, 1.35);
-  step1.translate(0, 3.3, 47.45);
-  borderParts.push(step1);
+  // 北向崖缘超低矮雕花石槛柱（仅膝高，确保 100% 俯瞰视野无遮挡）
+  for (let i = -3; i <= 3; i += 1) {
+    const ang = -Math.PI * 0.5 + i * 0.24;
+    const bx = sx + Math.cos(ang) * 8.15;
+    const bz = sz + Math.sin(ang) * 8.15;
+    const bollard = new THREE.CylinderGeometry(0.2, 0.25, 0.46, 8);
+    bollard.translate(bx, sy + 0.24, bz);
+    borderParts.push(bollard);
+  }
 
-  const step2 = new THREE.BoxGeometry(5.9, 0.22, 1.35);
-  step2.translate(0, 3.05, 46.25);
-  borderParts.push(step2);
+  // 东侧盘山路口石砌引坡 + 双灯柱底座
+  const exitRamp = new THREE.BoxGeometry(2.6, 0.24, 5.4);
+  exitRamp.rotateZ(-0.06);
+  exitRamp.translate(sx + 7.6, sy - 0.14, sz - 1.4);
+  borderParts.push(exitRamp);
 
-  for (const side of [-1, 1]) {
-    const stoneFoot = new THREE.CylinderGeometry(0.32, 0.38, 0.42, 8);
-    stoneFoot.translate(side * 3.1, 3.62, 48.2);
+  for (const post of OVERLOOK_EXIT_POSTS) {
+    const stoneFoot = new THREE.CylinderGeometry(0.32, 0.38, 0.44, 8);
+    stoneFoot.translate(post.x, sy + 0.18, post.z);
     borderParts.push(stoneFoot);
+  }
+
+  // Add waterfall flank boulders cleanly into borderMesh? No, borderMesh is added after loop, wait—let's avoid adding borderMesh twice!
+  // Let's keep borderMesh right BEFORE road pavers in the chunk above, wait: we moved borderMesh AFTER pavers! So remove the earlier borderMesh in LakeSecretAssets.ts!
+
+  const inlayRing = new THREE.Mesh(new THREE.RingGeometry(4.8, 5.45, 32), inlayMat);
+  inlayRing.rotation.x = -Math.PI / 2;
+  inlayRing.position.set(sx, sy + 0.045, sz);
+  inlayRing.receiveShadow = true;
+  group.add(inlayRing);
+
+  // 3. 南/西后弧低矮木护栏（避开正东下山道路出口，也完全敞开正北盆地全貌）
+  const railWoodParts: THREE.BufferGeometry[] = [];
+  const backArcPts: THREE.Vector3[] = [];
+  const backMidPts: THREE.Vector3[] = [];
+  const arcSegments = 12;
+  // 从南偏东 (0.28*PI) 绕过正南、正西直到西北 (1.16*PI)
+  for (let i = 0; i <= arcSegments; i += 1) {
+    const a = (0.24 + (i / arcSegments) * 0.94) * Math.PI;
+    const rx = sx + Math.cos(a) * 8.05;
+    const rz = sz + Math.sin(a) * 8.05;
+    backArcPts.push(new THREE.Vector3(rx, sy + 0.88, rz));
+    backMidPts.push(new THREE.Vector3(rx, sy + 0.48, rz));
+
+    if (i % 2 === 0) {
+      const p = new THREE.BoxGeometry(0.18, 0.94, 0.18);
+      p.translate(rx, sy + 0.48, rz);
+      railWoodParts.push(p);
+    }
+  }
+  railWoodParts.push(
+    new THREE.TubeGeometry(new THREE.CatmullRomCurve3(backArcPts), 24, 0.08, 8, false),
+  );
+  railWoodParts.push(
+    new THREE.TubeGeometry(new THREE.CatmullRomCurve3(backMidPts), 24, 0.05, 6, false),
+  );
+
+  // 正北悬崖矮安全绳栏（高 0.56m，低于视角水平线，仅起物理限位提示）
+  const northRailTopPts: THREE.Vector3[] = [];
+  for (let i = 0; i <= 8; i += 1) {
+    const a = (-0.84 + (i / 8) * 0.68) * Math.PI;
+    northRailTopPts.push(
+      new THREE.Vector3(sx + Math.cos(a) * 8.15, sy + 0.42, sz + Math.sin(a) * 8.15),
+    );
+  }
+  railWoodParts.push(
+    new THREE.TubeGeometry(new THREE.CatmullRomCurve3(northRailTopPts), 16, 0.045, 6, false),
+  );
+
+  // 平台东出口双暖光灯柱
+  const bronzeParts: THREE.BufferGeometry[] = [];
+  const glowParts: THREE.BufferGeometry[] = [];
+  for (const postSpec of OVERLOOK_EXIT_POSTS) {
+    const px = postSpec.x;
+    const pz = postSpec.z;
+
+    const post = new THREE.CylinderGeometry(0.18, 0.24, 1.55, 8);
+    post.translate(px, sy + 0.98, pz);
+    railWoodParts.push(post);
+
+    const cap = new THREE.ConeGeometry(0.34, 0.24, 6);
+    cap.translate(px, sy + 2.14, pz);
+    bronzeParts.push(cap);
+
+    const collar = new THREE.CylinderGeometry(0.22, 0.24, 0.1, 8);
+    collar.translate(px, sy + 1.72, pz);
+    bronzeParts.push(collar);
+
+    const lantern = new THREE.CylinderGeometry(0.17, 0.14, 0.34, 6);
+    lantern.translate(px, sy + 1.92, pz);
+    glowParts.push(lantern);
+  }
+
+  // 4. 木桥南口导引踏步石板（合并入 borderParts）与山腰路界木桩（合并入 railWoodParts），零额外 Draw Call
+  const samples = getLakeRoadSamples();
+  for (let i = samples.length - 28; i < samples.length - 2; i += 4) {
+    const s = samples[Math.max(0, i)];
+    const py = sampleLakeSecretTerrain(s.x, s.z).height - 0.02;
+    const paver = new THREE.CylinderGeometry(1.15, 1.28, 0.14, 9);
+    paver.scale(1.18, 1.0, 0.72);
+    paver.rotateY(Math.atan2(s.tangentX, s.tangentZ) + i * 0.25);
+    paver.translate(s.x, py, s.z);
+    borderParts.push(paver);
+  }
+
+  for (let i = 16; i < samples.length - 56; i += 22) {
+    const s = samples[i];
+    const rightX = -s.tangentZ;
+    const rightZ = s.tangentX;
+    const toCenterDot = rightX * -s.x + rightZ * -s.z;
+    const sideSign = toCenterDot >= 0 ? 1 : -1;
+    const px = s.x + rightX * sideSign * 3.25;
+    const pz = s.z + rightZ * sideSign * 3.25;
+    const groundY = sampleLakeSecretTerrain(px, pz).height;
+    if (groundY > 1.8) {
+      const post = new THREE.CylinderGeometry(0.11, 0.14, 0.72, 7);
+      post.translate(px, groundY + 0.3, pz);
+      railWoodParts.push(post);
+    }
   }
 
   const borderMesh = new THREE.Mesh(safeMergeGeometries(borderParts), borderStoneMat);
   borderMesh.receiveShadow = true;
   borderMesh.castShadow = true;
   group.add(borderMesh);
-
-  const inlayRing = new THREE.Mesh(new THREE.RingGeometry(4.2, 4.75, 32), inlayMat);
-  inlayRing.rotation.x = -Math.PI / 2;
-  inlayRing.position.set(0, 3.495, 54.5);
-  inlayRing.receiveShadow = true;
-  group.add(inlayRing);
-
-  // 2. 平台南侧与东西后弧低矮木栏（北侧面对湖泊与雪山完全敞开，绝不遮挡视野）
-  const railWoodParts: THREE.BufferGeometry[] = [];
-  const backArcPts: THREE.Vector3[] = [];
-  const backMidPts: THREE.Vector3[] = [];
-  const arcSegments = 10;
-  for (let i = 0; i <= arcSegments; i += 1) {
-    const a = (-0.12 + (i / arcSegments) * 1.24) * Math.PI;
-    const rx = Math.cos(a) * 6.95;
-    const rz = 54.5 + Math.sin(a) * 6.95;
-    backArcPts.push(new THREE.Vector3(rx, 4.32, rz));
-    backMidPts.push(new THREE.Vector3(rx, 3.92, rz));
-
-    if (i % 2 === 0) {
-      const p = new THREE.BoxGeometry(0.18, 0.94, 0.18);
-      p.translate(rx, 3.92, rz);
-      railWoodParts.push(p);
-    }
-  }
-  railWoodParts.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(backArcPts), 24, 0.08, 8, false));
-  railWoodParts.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(backMidPts), 24, 0.05, 6, false));
-
-  // 平台出口两侧指路暖光木灯柱（精准保留原碰撞坐标 (-3.1, 48.2) / (3.1, 48.2)）
-  const bronzeParts: THREE.BufferGeometry[] = [];
-  const glowParts: THREE.BufferGeometry[] = [];
-  for (const side of [-1, 1]) {
-    const px = side * 3.1;
-    const pz = 48.2;
-
-    const post = new THREE.CylinderGeometry(0.18, 0.24, 1.55, 8);
-    post.translate(px, 4.42, pz);
-    railWoodParts.push(post);
-
-    const cap = new THREE.ConeGeometry(0.34, 0.24, 6);
-    cap.translate(px, 5.58, pz);
-    bronzeParts.push(cap);
-
-    const collar = new THREE.CylinderGeometry(0.22, 0.24, 0.1, 8);
-    collar.translate(px, 5.16, pz);
-    bronzeParts.push(collar);
-
-    const lantern = new THREE.CylinderGeometry(0.17, 0.14, 0.34, 6);
-    lantern.translate(px, 5.36, pz);
-    glowParts.push(lantern);
-  }
 
   const railWoodMesh = new THREE.Mesh(safeMergeGeometries(railWoodParts), woodMat);
   railWoodMesh.castShadow = true;
@@ -1124,27 +1217,282 @@ export function buildOverlookPlatformDecor(
   const glowMesh = new THREE.Mesh(safeMergeGeometries(glowParts), glowMat);
   group.add(glowMesh);
 
-  // 3. 下坡通往木桥南口的暖色园艺踏步石板（1 Draw Call InstancedMesh）
-  const paverZList = [45.0, 43.3, 41.6, 39.9, 38.2, 36.5, 34.8, 33.1, 31.6];
-  const paverGeo = new THREE.CylinderGeometry(1.15, 1.28, 0.14, 9);
-  const paverInst = new THREE.InstancedMesh(paverGeo, borderStoneMat, paverZList.length);
-  paverInst.receiveShadow = true;
-
-  const dummy = new THREE.Object3D();
-  paverZList.forEach((pz, idx) => {
-    const px = Math.sin(pz * 0.22) * 0.48 + (idx % 2 === 0 ? -0.22 : 0.22);
-    const ground = sampleLakeSecretTerrain(px, pz);
-    dummy.position.set(px, ground.height - 0.02, pz);
-    dummy.rotation.set(0, idx * 0.7, 0);
-    dummy.scale.set(1.15, 1.0, 0.72);
-    dummy.updateMatrix();
-    paverInst.setMatrixAt(idx, dummy.matrix);
-  });
-  paverInst.instanceMatrix.needsUpdate = true;
-  paverInst.computeBoundingSphere();
-  group.add(paverInst);
-
   return group;
+}
+
+/**
+ * 盆地山壁瀑布动态水幕与水潭（合并为 1 个 ShaderMaterial Draw Call）
+ */
+export interface LakeWaterfallsHandle {
+  group: THREE.Group;
+  update(elapsedSec: number): void;
+}
+
+export function buildLakeWaterfalls(): LakeWaterfallsHandle {
+  const group = new THREE.Group();
+  group.name = 'lake_basin_waterfalls';
+
+  const waterParts: THREE.BufferGeometry[] = [];
+
+  const createPartAttrGeometry = (
+    positions: number[],
+    normals: number[],
+    uvs: number[],
+    parts: number[],
+    indices: number[],
+  ): THREE.BufferGeometry => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setAttribute('aPart', new THREE.Float32BufferAttribute(parts, 1));
+    geo.setIndex(indices);
+    return geo;
+  };
+
+  for (const wf of LAKE_WATERFALL_SPECS) {
+    const dx = wf.baseX - wf.topX;
+    const dz = wf.baseZ - wf.topZ;
+    const horizLen = Math.hypot(dx, dz) || 1;
+    const dirX = dx / horizLen;
+    const dirZ = dz / horizLen;
+    const perpX = -dirZ;
+    const perpZ = dirX;
+
+    const baseTerrainY = sampleLakeSecretTerrain(wf.baseX, wf.baseZ).height;
+    const poolWaterY = Math.max(wf.baseY + 0.04, baseTerrainY + 0.14);
+
+    // 1. 严格贴合真实山体岩沟轮廓的瀑布水幕（cols=10, rows=28）
+    const cols = 10;
+    const rows = 28;
+    const cPos: number[] = [];
+    const cNorm: number[] = [];
+    const cUv: number[] = [];
+    const cPart: number[] = [];
+    const cIdx: number[] = [];
+
+    for (let r = 0; r <= rows; r += 1) {
+      const t = r / rows;
+      const localWidth = wf.width * (0.84 + 0.28 * t);
+      const outletLip = t < 0.14 ? Math.sin((t / 0.14) * Math.PI) * 0.14 : 0;
+      const bottomMerge = t > 0.88 ? (t - 0.88) / 0.12 : 0;
+
+      for (let c = 0; c <= cols; c += 1) {
+        const uNorm = c / cols;
+        const uCentered = uNorm - 0.5;
+        const wx = wf.topX + dx * t + perpX * uCentered * localWidth;
+        const wz = wf.topZ + dz * t + perpZ * uCentered * localWidth;
+        const surf = sampleLakeSecretTerrainSlope(wx, wz, 0.45);
+
+        const sideFactor = Math.max(0, (Math.abs(uCentered) - 0.32) / 0.18);
+        const sideTuck = sideFactor * sideFactor * 0.24;
+        const crestTuck = t === 0 ? -0.1 : 0;
+        const centerClearance = 0.17 + 0.06 * (1 - sideFactor) * Math.sin(t * Math.PI) + outletLip;
+        const normalOffset = crestTuck + centerClearance - sideTuck;
+
+        const outPush = Math.max(0, normalOffset);
+        const vx = wx + surf.normalX * outPush;
+        const vz = wz + surf.normalZ * outPush;
+        let vy = surf.height + surf.normalY * normalOffset;
+
+        if (bottomMerge > 0) {
+          const targetFootY = poolWaterY - 0.08;
+          vy = vy * (1 - bottomMerge) + targetFootY * bottomMerge;
+        }
+
+        cPos.push(vx, vy, vz);
+        cNorm.push(surf.normalX, surf.normalY, surf.normalZ);
+        cUv.push(uNorm, t);
+        cPart.push(0.0);
+      }
+    }
+
+    for (let r = 0; r < rows; r += 1) {
+      for (let c = 0; c < cols; c += 1) {
+        const a = r * (cols + 1) + c;
+        const b = a + 1;
+        const d = a + (cols + 1);
+        const e = d + 1;
+        cIdx.push(a, d, b, b, d, e);
+      }
+    }
+
+    waterParts.push(createPartAttrGeometry(cPos, cNorm, cUv, cPart, cIdx));
+
+    // 2. 落水潭圆形水盘（极坐标 4 环细分，uv 编码径向归一化距离用于水波纹与柔边渐隐）
+    const pPos: number[] = [wf.baseX, poolWaterY, wf.baseZ];
+    const pNorm: number[] = [0, 1, 0];
+    const pUv: number[] = [0.5, 0.5];
+    const pPart: number[] = [1.0];
+    const pIdx: number[] = [];
+
+    const pSegs = 28;
+    const pRings = 4;
+    for (let ring = 1; ring <= pRings; ring += 1) {
+      const rn = ring / pRings;
+      const rad = wf.poolRadius * rn;
+      for (let seg = 0; seg <= pSegs; seg += 1) {
+        const ang = (seg / pSegs) * Math.PI * 2;
+        const px = wf.baseX + Math.cos(ang) * rad;
+        const pz = wf.baseZ + Math.sin(ang) * rad;
+        let py = poolWaterY;
+        if (rn >= 0.72) {
+          const rimTerrainY = sampleLakeSecretTerrain(px, pz).height;
+          const rimT = (rn - 0.72) / 0.28;
+          py = Math.min(poolWaterY, rimTerrainY + 0.04) * rimT + poolWaterY * (1 - rimT);
+        }
+        pPos.push(px, py, pz);
+        pNorm.push(0, 1, 0);
+        pUv.push(0.5 + Math.cos(ang) * 0.5 * rn, 0.5 + Math.sin(ang) * 0.5 * rn);
+        pPart.push(1.0);
+      }
+    }
+
+    const ringStride = pSegs + 1;
+    for (let seg = 0; seg < pSegs; seg += 1) {
+      pIdx.push(0, 1 + seg, 1 + seg + 1);
+    }
+    for (let ring = 1; ring < pRings; ring += 1) {
+      const row0 = 1 + (ring - 1) * ringStride;
+      const row1 = row0 + ringStride;
+      for (let seg = 0; seg < pSegs; seg += 1) {
+        const a = row0 + seg;
+        const b = a + 1;
+        const d = row1 + seg;
+        const e = d + 1;
+        pIdx.push(a, d, b, b, d, e);
+      }
+    }
+    waterParts.push(createPartAttrGeometry(pPos, pNorm, pUv, pPart, pIdx));
+
+    // 3. 落水点白色水花雾环（与瀑布主网格合批，保持总计 1 Draw Call）
+    const sSegs = 18;
+    const sPos: number[] = [];
+    const sNorm: number[] = [];
+    const sUv: number[] = [];
+    const sPart: number[] = [];
+    const sIdx: number[] = [];
+    const impactX = wf.baseX - dirX * 0.35;
+    const impactZ = wf.baseZ - dirZ * 0.35;
+    const baseR = wf.width * 0.38;
+    const topR = wf.width * 0.56;
+    const sprayH = 0.72;
+
+    for (let ring = 0; ring <= 1; ring += 1) {
+      const rVal = ring === 0 ? baseR : topR;
+      const yVal = poolWaterY - 0.04 + ring * sprayH;
+      for (let seg = 0; seg <= sSegs; seg += 1) {
+        const ang = (seg / sSegs) * Math.PI * 2;
+        const sx = impactX + Math.cos(ang) * rVal;
+        const sz = impactZ + Math.sin(ang) * rVal;
+        sPos.push(sx, yVal, sz);
+        sNorm.push(Math.cos(ang), 0.35, Math.sin(ang));
+        sUv.push(seg / sSegs, ring);
+        sPart.push(2.0);
+      }
+    }
+    for (let seg = 0; seg < sSegs; seg += 1) {
+      const a = seg;
+      const b = seg + 1;
+      const d = seg + (sSegs + 1);
+      const e = d + 1;
+      sIdx.push(a, b, d, b, e, d);
+    }
+    waterParts.push(createPartAttrGeometry(sPos, sNorm, sUv, sPart, sIdx));
+  }
+
+  const uniforms = {
+    uTime: { value: 0 },
+  };
+  const waterfallMat = new THREE.ShaderMaterial({
+    uniforms,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    vertexShader: /* glsl */ `
+      attribute float aPart;
+      uniform float uTime;
+      varying vec2 vUv;
+      varying float vPart;
+      void main() {
+        vUv = uv;
+        vPart = aPart;
+        vec3 p = position;
+        if (aPart > 1.5) {
+          float wave = sin(uv.x * 18.8495 + uTime * 4.2) * 0.08 * uv.y;
+          p.y += wave;
+          p.xz += normal.xz * (sin(uTime * 3.5 + uv.x * 12.566) * 0.06 * uv.y);
+        }
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      varying vec2 vUv;
+      varying float vPart;
+      void main() {
+        if (vPart < 0.5) {
+          // 瀑布水幕：由山顶向落水潭高速倾泻，顶口与底口白色浪花渐强
+          float flow = fract(vUv.y * 3.4 - uTime * 1.25);
+          float streak1 = sin(vUv.x * 24.0 + flow * 6.2831) * 0.5 + 0.5;
+          float streak2 = cos(vUv.x * 38.0 - uTime * 4.2 - vUv.y * 14.0) * 0.5 + 0.5;
+          float edgeFade = smoothstep(0.0, 0.18, vUv.x) * (1.0 - smoothstep(0.82, 1.0, vUv.x));
+          float topFoam = (1.0 - smoothstep(0.0, 0.16, vUv.y)) * 0.45;
+          float bottomFoam = smoothstep(0.80, 1.0, vUv.y) * 0.72;
+          float foam = smoothstep(0.50, 0.94, streak1 * 0.58 + streak2 * 0.42 + topFoam + bottomFoam);
+          vec3 baseCol = vec3(0.22, 0.78, 0.94);
+          vec3 foamCol = vec3(0.94, 0.99, 1.0);
+          vec3 col = mix(baseCol, foamCol, foam * 0.82);
+          float alpha = edgeFade * (0.58 + foam * 0.34);
+          if (alpha < 0.02) discard;
+          gl_FragColor = vec4(col, alpha);
+        } else if (vPart < 1.5) {
+          // 落水潭：同心扩张水纹 + 岸沿柔化渐隐
+          float r = length(vUv - vec2(0.5)) * 2.0;
+          if (r > 1.0) discard;
+          float ripple = sin(r * 18.0 - uTime * 3.4) * 0.5 + 0.5;
+          float centerFoam = (1.0 - smoothstep(0.12, 0.48, r)) * 0.7;
+          float edgeFade = 1.0 - smoothstep(0.62, 1.0, r);
+          vec3 poolCol = vec3(0.16, 0.70, 0.86);
+          vec3 foamCol = vec3(0.92, 0.98, 1.0);
+          vec3 col = mix(poolCol, foamCol, clamp(centerFoam + ripple * 0.24, 0.0, 1.0));
+          float alpha = edgeFade * (0.64 + centerFoam * 0.28);
+          if (alpha < 0.02) discard;
+          gl_FragColor = vec4(col, alpha);
+        } else {
+          // 水花雾环：起伏白沫水汽
+          float billow = sin(vUv.x * 31.4159 - uTime * 4.8) * 0.5 + 0.5;
+          float vFade = smoothstep(0.0, 0.25, vUv.y) * (1.0 - smoothstep(0.45, 1.0, vUv.y));
+          float alpha = vFade * (0.28 + billow * 0.38);
+          if (alpha < 0.02) discard;
+          gl_FragColor = vec4(0.94, 0.99, 1.0, alpha);
+        }
+      }
+    `,
+  });
+
+  const mergedParts = waterParts.map((p) => {
+    const g = p.index ? p.toNonIndexed() : p.clone();
+    p.dispose();
+    return g;
+  });
+  const mergedWater = mergeGeometries(mergedParts, false);
+  for (const g of mergedParts) g.dispose();
+  if (!mergedWater) {
+    throw new Error('Failed to merge waterfall geometries');
+  }
+
+  const waterMesh = new THREE.Mesh(mergedWater, waterfallMat);
+  waterMesh.name = 'waterfall_cascades';
+  waterMesh.renderOrder = 3;
+  group.add(waterMesh);
+
+  return {
+    group,
+    update(elapsedSec: number) {
+      uniforms.uTime.value = elapsedSec;
+    },
+  };
 }
 
 /**

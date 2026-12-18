@@ -1,14 +1,27 @@
 import type * as THREE from 'three';
 import type {
+  DynamicActorCollider,
   EntityCollider,
   GroundQueryResult,
   MovementResolution,
   StaticObstacle,
   TerrainSampler,
+  TerrainWalkabilityClass,
   WalkableDeck,
   WaterCollisionRule,
   WorldBounds,
 } from './types.ts';
+
+export const WALKABLE_MAX_SLOPE_DEG = 35.0;
+export const CLIFF_MIN_SLOPE_DEG = 46.0;
+export const SLOPE_SLIDE_EXIT_DEG = 32.5;
+
+export interface HorizontalMoveOptions {
+  /** 跳过指定 ID 的动态实体碰撞体（防止自身阻挡自身） */
+  ignoreActorId?: string;
+  /** 完全忽略动态实体碰撞（供自带群体分离的怪物/BOSS 寻路调用） */
+  ignoreDynamicActors?: boolean;
+}
 
 export const DEFAULT_EXPLORER_COLLIDER: EntityCollider = {
   radius: 0.45,
@@ -28,6 +41,7 @@ export class CollisionWorld {
   private worldBounds: WorldBounds | null = null;
   private readonly decks: WalkableDeck[] = [];
   private readonly obstacles: StaticObstacle[] = [];
+  private readonly dynamicActors: DynamicActorCollider[] = [];
 
   setTerrainSampler(sampler: TerrainSampler): void {
     this.terrainSampler = sampler;
@@ -47,6 +61,32 @@ export class CollisionWorld {
 
   addObstacle(obstacle: StaticObstacle): void {
     this.obstacles.push(obstacle);
+  }
+
+  setDynamicActors(actors: readonly DynamicActorCollider[]): void {
+    this.dynamicActors.length = 0;
+    for (let i = 0; i < actors.length; i += 1) {
+      const a = actors[i];
+      if (a.radius > 0.05) {
+        this.dynamicActors.push({
+          id: a.id,
+          x: a.x,
+          y: a.y,
+          z: a.z,
+          radius: a.radius,
+          height: a.height,
+          label: a.label,
+        });
+      }
+    }
+  }
+
+  clearDynamicActors(): void {
+    this.dynamicActors.length = 0;
+  }
+
+  getDynamicActors(): readonly DynamicActorCollider[] {
+    return this.dynamicActors;
   }
 
   getObstacleCount(): number {
@@ -77,10 +117,35 @@ export class CollisionWorld {
     this.worldBounds = null;
     this.decks.length = 0;
     this.obstacles.length = 0;
+    this.dynamicActors.length = 0;
+  }
+
+  private computeTerrainNormalAndSlope(x: number, z: number): {
+    normalX: number;
+    normalY: number;
+    normalZ: number;
+    slopeDeg: number;
+  } {
+    if (!this.terrainSampler) {
+      return { normalX: 0, normalY: 1, normalZ: 0, slopeDeg: 0 };
+    }
+    const step = 0.45;
+    const hx1 = this.terrainSampler.sampleTerrain(x + step, z).height;
+    const hx0 = this.terrainSampler.sampleTerrain(x - step, z).height;
+    const hz1 = this.terrainSampler.sampleTerrain(x, z + step).height;
+    const hz0 = this.terrainSampler.sampleTerrain(x, z - step).height;
+    const dhdx = (hx1 - hx0) / (2 * step);
+    const dhdz = (hz1 - hz0) / (2 * step);
+    const len = Math.hypot(-dhdx, 1.0, -dhdz) || 1;
+    const normalX = -dhdx / len;
+    const normalY = 1.0 / len;
+    const normalZ = -dhdz / len;
+    const slopeDeg = (Math.acos(Math.max(-1, Math.min(1, normalY))) * 180) / Math.PI;
+    return { normalX, normalY, normalZ, slopeDeg };
   }
 
   /**
-   * 查询指定平面坐标与当前参考高度下的地面高度、表面类型与可通行状态
+   * 查询指定平面坐标与当前参考高度下的地面高度、表面法线、坡度与可通行分类
    */
   sampleGround(
     x: number,
@@ -97,6 +162,11 @@ export class CollisionWorld {
             height: deckY,
             surfaceType: deck.surfaceType,
             walkable: true,
+            walkClass: 'protected_walkable',
+            slopeDeg: 0,
+            normalX: 0,
+            normalY: 1,
+            normalZ: 0,
             waterDepth: 0,
             onDeckId: deck.id,
           };
@@ -104,7 +174,7 @@ export class CollisionWorld {
       }
     }
 
-    // 2. 采样基础地形高度
+    // 2. 采样基础地形高度与同源地形法线坡度
     const terrain = this.terrainSampler
       ? this.terrainSampler.sampleTerrain(x, z)
       : { height: 0, surfaceType: 'ground' as const };
@@ -113,20 +183,64 @@ export class CollisionWorld {
       ? Math.max(0, this.waterRule.waterLevelY - terrain.height)
       : 0;
 
-    if (this.waterRule && waterDepth > this.waterRule.maxWalkableWaterDepth) {
+    if (
+      terrain.surfaceType === 'deep_water' ||
+      (this.waterRule && waterDepth > this.waterRule.maxWalkableWaterDepth)
+    ) {
       return {
         height: terrain.height,
         surfaceType: 'deep_water',
         walkable: false,
+        walkClass: 'deep_water',
+        slopeDeg: 0,
+        normalX: 0,
+        normalY: 1,
+        normalZ: 0,
         waterDepth,
         onDeckId: null,
       };
     }
 
+    const { normalX, normalY, normalZ, slopeDeg } = this.computeTerrainNormalAndSlope(x, z);
+
+    if (terrain.protectedWalkable) {
+      return {
+        height: terrain.height,
+        surfaceType: waterDepth > 0.02 && terrain.surfaceType === 'ground' ? 'shore' : terrain.surfaceType,
+        walkable: true,
+        walkClass: 'protected_walkable',
+        slopeDeg,
+        normalX,
+        normalY,
+        normalZ,
+        waterDepth,
+        onDeckId: null,
+      };
+    }
+
+    let walkClass: TerrainWalkabilityClass = 'walkable';
+    let surfaceType = waterDepth > 0.02 ? 'shore' : terrain.surfaceType;
+    let walkable = true;
+
+    if (slopeDeg >= CLIFF_MIN_SLOPE_DEG) {
+      walkClass = 'cliff';
+      surfaceType = 'cliff';
+      walkable = false;
+    } else if (slopeDeg > WALKABLE_MAX_SLOPE_DEG) {
+      walkClass = 'steep_slope';
+      surfaceType = 'steep_slope';
+      walkable = false;
+    }
+
     return {
       height: terrain.height,
-      surfaceType: waterDepth > 0.02 ? 'shore' : terrain.surfaceType,
-      walkable: terrain.surfaceType !== 'deep_water',
+      surfaceType,
+      walkable,
+      walkClass,
+      slopeDeg,
+      normalX,
+      normalY,
+      normalZ,
       waterDepth,
       onDeckId: null,
     };
@@ -143,6 +257,7 @@ export class CollisionWorld {
     current: { x: number; y: number; z: number },
     desired: { x: number; z: number },
     collider: EntityCollider = DEFAULT_EXPLORER_COLLIDER,
+    options?: HorizontalMoveOptions,
   ): MovementResolution {
     const dx = desired.x - current.x;
     const dz = desired.z - current.z;
@@ -175,6 +290,7 @@ export class CollisionWorld {
     let curWaterDepth = startGround.waterDepth;
     let blockedBy: MovementResolution['blockedBy'] = 'none';
     let blockedReason: string | null = null;
+    const actorCheckY = Math.max(startGround.height, current.y);
 
     for (let i = 0; i < steps; i += 1) {
       const next = this.trySingleStep(
@@ -185,6 +301,8 @@ export class CollisionWorld {
         curX + stepX,
         curZ + stepZ,
         collider,
+        actorCheckY,
+        options,
       );
 
       if (next.accepted) {
@@ -201,8 +319,53 @@ export class CollisionWorld {
         continue;
       }
 
+      // 若遇陡坡或峭壁阻挡，优先沿山壁等高切线平滑滑移，避免斜撞山体生硬卡住
+      if (next.blockedBy === 'steep_drop' || next.blockedBy === 'steep_slope') {
+        const slopeProbe = this.sampleGround(curX + stepX, curZ + stepZ, curY, collider.stepUpHeight);
+        const horizNLen = Math.hypot(slopeProbe.normalX, slopeProbe.normalZ);
+        if (horizNLen > 1e-4) {
+          const tx = -slopeProbe.normalZ / horizNLen;
+          const tz = slopeProbe.normalX / horizNLen;
+          const proj = stepX * tx + stepZ * tz;
+          if (Math.abs(proj) > 1e-5) {
+            const slideContour = this.trySingleStep(
+              curX,
+              curY,
+              curZ,
+              curDeckId,
+              curX + tx * proj,
+              curZ + tz * proj,
+              collider,
+              actorCheckY,
+              options,
+            );
+            if (slideContour.accepted) {
+              curX = slideContour.x;
+              curY = slideContour.y;
+              curZ = slideContour.z;
+              curDeckId = slideContour.onDeckId;
+              curSurface = slideContour.surfaceType;
+              curWaterDepth = slideContour.waterDepth;
+              blockedBy = next.blockedBy;
+              blockedReason = next.blockedReason;
+              continue;
+            }
+          }
+        }
+      }
+
       // 尝试沿 X 或 Z 切线滑动，避免贴边时生硬卡死
-      const slideX = this.trySingleStep(curX, curY, curZ, curDeckId, curX + stepX, curZ, collider);
+      const slideX = this.trySingleStep(
+        curX,
+        curY,
+        curZ,
+        curDeckId,
+        curX + stepX,
+        curZ,
+        collider,
+        actorCheckY,
+        options,
+      );
       if (slideX.accepted) {
         curX = slideX.x;
         curY = slideX.y;
@@ -215,7 +378,17 @@ export class CollisionWorld {
         continue;
       }
 
-      const slideZ = this.trySingleStep(curX, curY, curZ, curDeckId, curX, curZ + stepZ, collider);
+      const slideZ = this.trySingleStep(
+        curX,
+        curY,
+        curZ,
+        curDeckId,
+        curX,
+        curZ + stepZ,
+        collider,
+        actorCheckY,
+        options,
+      );
       if (slideZ.accepted) {
         curX = slideZ.x;
         curY = slideZ.y;
@@ -286,6 +459,8 @@ export class CollisionWorld {
     targetX: number,
     targetZ: number,
     collider: EntityCollider,
+    actorCheckY: number,
+    options?: HorizontalMoveOptions,
   ): {
     accepted: boolean;
     x: number;
@@ -433,9 +608,46 @@ export class CollisionWorld {
       }
     }
 
-    // 5. 地面高度与深水禁入校验（同时检测中心与碰撞半径边缘 4 点，杜绝半身踏入深水）
+    // 4.5 动态实体阻挡（正式怪物、BOSS、训练木桩身体碰撞：切线滑行不卡死，严禁穿透实体）
+    if (!options?.ignoreDynamicActors && this.dynamicActors.length > 0) {
+      const entityY = Math.max(curY, actorCheckY);
+      for (let i = 0; i < this.dynamicActors.length; i += 1) {
+        const actor = this.dynamicActors[i];
+        if (options?.ignoreActorId && actor.id === options.ignoreActorId) continue;
+        // 纵向完全跃过实体顶部时放行，避免误卡跳跃
+        if (entityY >= actor.y + actor.height - 0.05) continue;
+        if (entityY + collider.height <= actor.y) continue;
+
+        const ox = x - actor.x;
+        const oz = z - actor.z;
+        const minDist = actor.radius + collider.radius;
+        const distSq = ox * ox + oz * oz;
+        if (distSq < minDist * minDist) {
+          const dist = Math.sqrt(distSq);
+          if (dist > 1e-5) {
+            x = actor.x + (ox / dist) * minDist;
+            z = actor.z + (oz / dist) * minDist;
+          } else {
+            const backX = curX - actor.x;
+            const backZ = curZ - actor.z;
+            const backLen = Math.hypot(backX, backZ);
+            if (backLen > 1e-5) {
+              x = actor.x + (backX / backLen) * minDist;
+              z = actor.z + (backZ / backLen) * minDist;
+            } else {
+              x = curX;
+              z = curZ;
+            }
+          }
+          softBlockedBy = 'obstacle';
+          softBlockedReason = `前方有${actor.label}阻挡`;
+        }
+      }
+    }
+
+    // 5. 地面高度与深水/峭壁禁入校验
     const ground = this.sampleGround(x, z, curY, collider.stepUpHeight);
-    if (!ground.walkable) {
+    if (ground.walkClass === 'deep_water') {
       return {
         accepted: false,
         x: curX,
@@ -459,7 +671,7 @@ export class CollisionWorld {
       ];
       for (const [px, pz] of probes) {
         const probeGround = this.sampleGround(px, pz, ground.height, collider.stepUpHeight);
-        if (!probeGround.walkable) {
+        if (probeGround.walkClass === 'deep_water') {
           return {
             accepted: false,
             x: curX,
@@ -475,7 +687,39 @@ export class CollisionWorld {
       }
     }
 
-    // 6. 高度爬升突变限制（防止直接翻越峭壁或瞬移上高桥面）
+    // 6. 峭壁与超限陡坡攀爬阻止：禁止向陡峭山壁/峭壁上行或平切闯入，真正顺坡下行滑落时放行以防卡死
+    const stepHoriz = Math.hypot(x - curX, z - curZ);
+    const dh = ground.height - curY;
+    const isDownhillSlideOnCliff = dh < -Math.max(0.002, stepHoriz * 0.15);
+    if (ground.walkClass === 'cliff' && !isDownhillSlideOnCliff) {
+      return {
+        accepted: false,
+        x: curX,
+        y: curY,
+        z: curZ,
+        surfaceType: 'cliff',
+        waterDepth: ground.waterDepth,
+        onDeckId: curDeckId,
+        blockedBy: 'steep_drop',
+        blockedReason: '前方山壁险峻陡峭，无法攀爬',
+      };
+    }
+
+    if (ground.walkClass === 'steep_slope' && dh > 0.004) {
+      return {
+        accepted: false,
+        x: curX,
+        y: curY,
+        z: curZ,
+        surfaceType: 'steep_slope',
+        waterDepth: ground.waterDepth,
+        onDeckId: curDeckId,
+        blockedBy: 'steep_slope',
+        blockedReason: '前方山坡过于陡峭，请沿盘山道路通行',
+      };
+    }
+
+    // 7. 高度爬升突变限制（防止直接翻越断崖或瞬移上高桥面）
     if (ground.height - curY > collider.stepUpHeight) {
       return {
         accepted: false,

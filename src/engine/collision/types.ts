@@ -1,20 +1,33 @@
 export type SurfaceType =
   | 'ground'
+  | 'road'
   | 'platform'
   | 'bridge'
   | 'island'
   | 'shore'
   | 'deep_water'
+  | 'steep_slope'
+  | 'cliff'
   | 'obstacle'
   | 'boundary';
 
+export type TerrainWalkabilityClass =
+  | 'walkable'
+  | 'protected_walkable'
+  | 'steep_slope'
+  | 'cliff'
+  | 'deep_water';
+
 export const SURFACE_TYPE_LABELS: Readonly<Record<SurfaceType, string>> = {
   ground: '草地地面',
-  platform: '湖边观景平台',
+  road: '盘山石径',
+  platform: '山顶翠澜观景台',
   bridge: '梦幻木桥',
   island: '湖心岛',
   shore: '湖边浅滩',
   deep_water: '深水禁入区',
+  steep_slope: '陡峭山坡',
+  cliff: '险峻峭壁',
   obstacle: '实体障碍物',
   boundary: '区域边界',
 };
@@ -22,6 +35,7 @@ export const SURFACE_TYPE_LABELS: Readonly<Record<SurfaceType, string>> = {
 export interface TerrainSample {
   height: number;
   surfaceType: SurfaceType;
+  protectedWalkable?: boolean;
 }
 
 export interface TerrainSampler {
@@ -88,10 +102,28 @@ export interface EntityCollider {
   stepUpHeight: number;
 }
 
+/**
+ * 动态实体碰撞体（正式怪物、BOSS、训练木桩等实体阻挡，防止主角攻击或闪避穿模）
+ */
+export interface DynamicActorCollider {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  height: number;
+  label: string;
+}
+
 export interface GroundQueryResult {
   height: number;
   surfaceType: SurfaceType;
   walkable: boolean;
+  walkClass: TerrainWalkabilityClass;
+  slopeDeg: number;
+  normalX: number;
+  normalY: number;
+  normalZ: number;
   waterDepth: number;
   onDeckId: string | null;
 }
@@ -103,6 +135,13 @@ export interface MovementResolution {
   surfaceType: SurfaceType;
   waterDepth: number;
   onDeckId: string | null;
-  blockedBy: 'none' | 'deep_water' | 'obstacle' | 'bridge_railing' | 'boundary' | 'steep_drop';
+  blockedBy:
+    | 'none'
+    | 'deep_water'
+    | 'obstacle'
+    | 'bridge_railing'
+    | 'boundary'
+    | 'steep_drop'
+    | 'steep_slope';
   blockedReason: string | null;
 }

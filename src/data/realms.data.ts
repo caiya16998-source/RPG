@@ -303,11 +303,38 @@ export const REALM_BY_ID: Readonly<Record<RealmId, RealmConfig>> = Object.fromEn
   DREAMLAND_REALMS.map((realm) => [realm.id, realm]),
 ) as Record<RealmId, RealmConfig>;
 
+export type LakeSecretZoneId =
+  | 'zone_a_overlook'
+  | 'zone_b_shore'
+  | 'zone_c_bridge'
+  | 'zone_d_island_outer';
+
+export interface LakeSecretZoneInfo {
+  readonly zoneId: LakeSecretZoneId;
+  readonly label: string;
+  readonly targetCount: number;
+  readonly purpose: string;
+}
+
+export interface LakeSecretPatrolPoint {
+  readonly x: number;
+  readonly z: number;
+}
+
 export interface LakeSecretSpawnPoint {
   readonly id: string;
   readonly enemyId: 'lake_bubble_sprite';
+  readonly realmId: 'lake_secret';
+  readonly zoneId: LakeSecretZoneId;
+  readonly zoneName: string;
   readonly position: Vec3Tuple;
+  readonly patrolCenter: LakeSecretPatrolPoint;
   readonly patrolRadius: number;
+  readonly patrolWaypoints: readonly LakeSecretPatrolPoint[];
+  readonly leashRadius: number;
+  readonly detectionRange: number;
+  readonly attackRange: number;
+  readonly respawnPolicy: 'permanent_defeat';
 }
 
 export interface LakeSecretCheckpoint {
@@ -315,6 +342,33 @@ export interface LakeSecretCheckpoint {
   readonly name: string;
   readonly position: Vec3Tuple;
 }
+
+export const LAKE_SECRET_ZONE_ALLOCATION: readonly LakeSecretZoneInfo[] = [
+  {
+    zoneId: 'zone_a_overlook',
+    label: 'A区：湖边观景台及草地区域',
+    targetCount: 2,
+    purpose: '初始探索与首次遭遇',
+  },
+  {
+    zoneId: 'zone_b_shore',
+    label: 'B区：浅滩及湖岸石径',
+    targetCount: 3,
+    purpose: '沿湖岸形成分散遭遇',
+  },
+  {
+    zoneId: 'zone_c_bridge',
+    label: 'C区：木桥及湖心岛入口',
+    targetCount: 3,
+    purpose: '过渡区域与通道防守',
+  },
+  {
+    zoneId: 'zone_d_island_outer',
+    label: 'D区：湖心岛外围',
+    targetCount: 4,
+    purpose: 'BOSS战前的最终探索区域',
+  },
+] as const;
 
 /**
  * 第一版完整示范区域“湖泊秘境”空间锚点与关卡拓扑数据
@@ -324,11 +378,14 @@ export const LAKE_SECRET_LAYOUT = {
   realmId: 'lake_secret' as RealmId,
   waterLevelY: 0,
   deepWaterThresholdY: -0.45,
-  playerSpawn: { x: 0, y: 3.4, z: 54 } as Vec3Tuple,
+  playerSpawn: { x: 0, y: 22.0, z: 103.5 } as Vec3Tuple,
   checkpoints: [
-    { id: 'cp_lake_overlook', name: '湖畔观景台', position: { x: 0, y: 3.4, z: 54 } },
-    { id: 'cp_bridge_entrance', name: '梦幻木桥南口', position: { x: 0, y: 0.9, z: 31 } },
-    { id: 'cp_island_plaza', name: '湖心岛迎风阶', position: { x: 0, y: 1.4, z: 12 } },
+    { id: 'cp_lake_overlook', name: '山顶翠澜观景台', position: { x: 0, y: 22.0, z: 102.0 } },
+    { id: 'cp_east_cliff', name: '东崖揽胜平台', position: { x: 82.0, y: 15.0, z: 44.0 } },
+    { id: 'cp_north_waterfall', name: '北麓瀑声观景台', position: { x: 24.0, y: 9.4, z: -68.0 } },
+    { id: 'cp_west_pine', name: '西坡苍松平台', position: { x: -64.0, y: 4.6, z: -12.0 } },
+    { id: 'cp_bridge_entrance', name: '梦幻木桥南口', position: { x: 0, y: 0.94, z: 31.0 } },
+    { id: 'cp_island_plaza', name: '湖心岛迎风阶', position: { x: 0, y: 1.4, z: 12.0 } },
   ] as readonly LakeSecretCheckpoint[],
   bridge: {
     startZ: 28,
@@ -343,11 +400,252 @@ export const LAKE_SECRET_LAYOUT = {
   },
   portalPosition: { x: 0, y: 1.6, z: -20 } as Vec3Tuple,
   normalEnemySpawns: [
-    { id: 'lake_sprite_01', enemyId: 'lake_bubble_sprite', position: { x: -7, y: 0.7, z: 40 }, patrolRadius: 3.5 },
-    { id: 'lake_sprite_02', enemyId: 'lake_bubble_sprite', position: { x: 7.5, y: 0.7, z: 38 }, patrolRadius: 3.5 },
-    { id: 'lake_sprite_03', enemyId: 'lake_bubble_sprite', position: { x: -12, y: 0.4, z: 33 }, patrolRadius: 4.0 },
-    { id: 'lake_sprite_04', enemyId: 'lake_bubble_sprite', position: { x: 11, y: 0.4, z: 32 }, patrolRadius: 4.0 },
-    { id: 'lake_sprite_05', enemyId: 'lake_bubble_sprite', position: { x: -8.5, y: 1.5, z: 6 }, patrolRadius: 3.5 },
-    { id: 'lake_sprite_06', enemyId: 'lake_bubble_sprite', position: { x: 8.5, y: 1.5, z: 6 }, patrolRadius: 3.5 },
+    // ==================== A区：湖边观景台及草地区域（2只，分踞观景台西翼与东翼林间草地） ====================
+    {
+      id: 'lake_sprite_01',
+      enemyId: 'lake_bubble_sprite',
+      realmId: 'lake_secret',
+      zoneId: 'zone_a_overlook',
+      zoneName: 'A区：湖边观景台及草地区域',
+      position: { x: -17.8, y: 1.31, z: 46.5 },
+      patrolCenter: { x: -17.8, z: 46.2 },
+      patrolRadius: 3.4,
+      patrolWaypoints: [
+        { x: -16.2, z: 47.8 },
+        { x: -19.4, z: 47.2 },
+        { x: -19.6, z: 44.6 },
+        { x: -16.4, z: 44.6 },
+      ],
+      leashRadius: 14.0,
+      detectionRange: 9.2,
+      attackRange: 2.3,
+      respawnPolicy: 'permanent_defeat',
+    },
+    {
+      id: 'lake_sprite_02',
+      enemyId: 'lake_bubble_sprite',
+      realmId: 'lake_secret',
+      zoneId: 'zone_a_overlook',
+      zoneName: 'A区：湖边观景台及草地区域',
+      position: { x: 22.5, y: 1.02, z: 46.5 },
+      patrolCenter: { x: 23.2, z: 45.2 },
+      patrolRadius: 4.4,
+      patrolWaypoints: [
+        { x: 20.5, z: 47.5 },
+        { x: 25.5, z: 47.5 },
+        { x: 26.0, z: 42.8 },
+        { x: 20.5, z: 42.8 },
+      ],
+      leashRadius: 15.0,
+      detectionRange: 9.2,
+      attackRange: 2.3,
+      respawnPolicy: 'permanent_defeat',
+    },
+
+    // ==================== B区：浅滩及湖岸石径（3只，沿西南、极西半岛与极东弯曲湖湾展开） ====================
+    {
+      id: 'lake_sprite_03',
+      enemyId: 'lake_bubble_sprite',
+      realmId: 'lake_secret',
+      zoneId: 'zone_b_shore',
+      zoneName: 'B区：浅滩及湖岸石径',
+      position: { x: -30.8, y: 1.08, z: 32.0 },
+      patrolCenter: { x: -31.0, z: 31.5 },
+      patrolRadius: 3.8,
+      patrolWaypoints: [
+        { x: -29.2, z: 33.8 },
+        { x: -32.6, z: 33.8 },
+        { x: -32.8, z: 29.2 },
+        { x: -29.4, z: 29.4 },
+      ],
+      leashRadius: 14.5,
+      detectionRange: 9.6,
+      attackRange: 2.3,
+      respawnPolicy: 'permanent_defeat',
+    },
+    {
+      id: 'lake_sprite_07',
+      enemyId: 'lake_bubble_sprite',
+      realmId: 'lake_secret',
+      zoneId: 'zone_b_shore',
+      zoneName: 'B区：浅滩及湖岸石径',
+      position: { x: -42.0, y: 1.09, z: 14.5 },
+      patrolCenter: { x: -42.5, z: 16.0 },
+      patrolRadius: 4.8,
+      patrolWaypoints: [
+        { x: -39.2, z: 14.2 },
+        { x: -42.2, z: 19.6 },
+        { x: -44.6, z: 16.2 },
+        { x: -42.8, z: 13.0 },
+      ],
+      leashRadius: 15.0,
+      detectionRange: 9.6,
+      attackRange: 2.3,
+      respawnPolicy: 'permanent_defeat',
+    },
+    {
+      id: 'lake_sprite_04',
+      enemyId: 'lake_bubble_sprite',
+      realmId: 'lake_secret',
+      zoneId: 'zone_b_shore',
+      zoneName: 'B区：浅滩及湖岸石径',
+      position: { x: 43.5, y: 1.01, z: 18.8 },
+      patrolCenter: { x: 44.2, z: 17.5 },
+      patrolRadius: 4.4,
+      patrolWaypoints: [
+        { x: 41.8, z: 20.6 },
+        { x: 45.6, z: 20.4 },
+        { x: 46.0, z: 14.6 },
+        { x: 43.2, z: 14.2 },
+      ],
+      leashRadius: 15.0,
+      detectionRange: 9.6,
+      attackRange: 2.3,
+      respawnPolicy: 'permanent_defeat',
+    },
+
+    // ==================== C区：木桥及湖心岛入口（3只，分守木桥南口广场与北端岛屿左右登岛口） ====================
+    {
+      id: 'lake_sprite_08',
+      enemyId: 'lake_bubble_sprite',
+      realmId: 'lake_secret',
+      zoneId: 'zone_c_bridge',
+      zoneName: 'C区：木桥及湖心岛入口',
+      position: { x: 6.8, y: 1.09, z: 33.4 },
+      patrolCenter: { x: 7.5, z: 34.4 },
+      patrolRadius: 3.8,
+      patrolWaypoints: [
+        { x: 5.2, z: 33.6 },
+        { x: 8.8, z: 36.8 },
+        { x: 10.4, z: 33.8 },
+        { x: 6.4, z: 31.8 },
+      ],
+      leashRadius: 13.5,
+      detectionRange: 9.2,
+      attackRange: 2.3,
+      respawnPolicy: 'permanent_defeat',
+    },
+    {
+      id: 'lake_sprite_09',
+      enemyId: 'lake_bubble_sprite',
+      realmId: 'lake_secret',
+      zoneId: 'zone_c_bridge',
+      zoneName: 'C区：木桥及湖心岛入口',
+      position: { x: -7.8, y: 1.46, z: 9.8 },
+      patrolCenter: { x: -8.2, z: 8.8 },
+      patrolRadius: 3.2,
+      patrolWaypoints: [
+        { x: -5.6, z: 10.6 },
+        { x: -8.8, z: 10.0 },
+        { x: -10.8, z: 7.2 },
+        { x: -7.2, z: 7.0 },
+      ],
+      leashRadius: 12.5,
+      detectionRange: 9.0,
+      attackRange: 2.3,
+      respawnPolicy: 'permanent_defeat',
+    },
+    {
+      id: 'lake_sprite_10',
+      enemyId: 'lake_bubble_sprite',
+      realmId: 'lake_secret',
+      zoneId: 'zone_c_bridge',
+      zoneName: 'C区：木桥及湖心岛入口',
+      position: { x: 7.2, y: 2.02, z: 9.8 },
+      patrolCenter: { x: 7.8, z: 9.0 },
+      patrolRadius: 3.2,
+      patrolWaypoints: [
+        { x: 5.2, z: 11.0 },
+        { x: 8.8, z: 10.2 },
+        { x: 10.4, z: 7.6 },
+        { x: 6.8, z: 7.2 },
+      ],
+      leashRadius: 12.5,
+      detectionRange: 9.0,
+      attackRange: 2.3,
+      respawnPolicy: 'permanent_defeat',
+    },
+
+    // ==================== D区：湖心岛外围（4只，沿岛屿正西/正东/西北/东北外环环绕分布） ====================
+    {
+      id: 'lake_sprite_05',
+      enemyId: 'lake_bubble_sprite',
+      realmId: 'lake_secret',
+      zoneId: 'zone_d_island_outer',
+      zoneName: 'D区：湖心岛外围',
+      position: { x: -15.2, y: 1.6, z: -5.5 },
+      patrolCenter: { x: -15.4, z: -4.6 },
+      patrolRadius: 4.0,
+      patrolWaypoints: [
+        { x: -15.2, z: -1.0 },
+        { x: -14.8, z: -4.2 },
+        { x: -15.8, z: -8.2 },
+        { x: -16.4, z: -6.5 },
+      ],
+      leashRadius: 12.0,
+      detectionRange: 9.0,
+      attackRange: 2.3,
+      respawnPolicy: 'permanent_defeat',
+    },
+    {
+      id: 'lake_sprite_06',
+      enemyId: 'lake_bubble_sprite',
+      realmId: 'lake_secret',
+      zoneId: 'zone_d_island_outer',
+      zoneName: 'D区：湖心岛外围',
+      position: { x: 15.2, y: 1.96, z: -3.0 },
+      patrolCenter: { x: 15.0, z: -1.5 },
+      patrolRadius: 3.6,
+      patrolWaypoints: [
+        { x: 15.2, z: 1.4 },
+        { x: 15.2, z: -1.4 },
+        { x: 15.0, z: -4.6 },
+        { x: 14.6, z: -1.8 },
+      ],
+      leashRadius: 12.0,
+      detectionRange: 9.0,
+      attackRange: 2.3,
+      respawnPolicy: 'permanent_defeat',
+    },
+    {
+      id: 'lake_sprite_11',
+      enemyId: 'lake_bubble_sprite',
+      realmId: 'lake_secret',
+      zoneId: 'zone_d_island_outer',
+      zoneName: 'D区：湖心岛外围',
+      position: { x: -8.8, y: 1.34, z: -19.8 },
+      patrolCenter: { x: -8.6, z: -19.6 },
+      patrolRadius: 3.6,
+      patrolWaypoints: [
+        { x: -11.2, z: -18.0 },
+        { x: -9.2, z: -21.2 },
+        { x: -6.0, z: -21.0 },
+        { x: -7.4, z: -19.2 },
+      ],
+      leashRadius: 12.0,
+      detectionRange: 9.0,
+      attackRange: 2.3,
+      respawnPolicy: 'permanent_defeat',
+    },
+    {
+      id: 'lake_sprite_12',
+      enemyId: 'lake_bubble_sprite',
+      realmId: 'lake_secret',
+      zoneId: 'zone_d_island_outer',
+      zoneName: 'D区：湖心岛外围',
+      position: { x: 8.8, y: 1.23, z: -19.8 },
+      patrolCenter: { x: 8.6, z: -19.6 },
+      patrolRadius: 3.6,
+      patrolWaypoints: [
+        { x: 11.2, z: -18.0 },
+        { x: 9.2, z: -21.2 },
+        { x: 6.0, z: -21.0 },
+        { x: 7.4, z: -19.2 },
+      ],
+      leashRadius: 12.0,
+      detectionRange: 9.0,
+      attackRange: 2.3,
+      respawnPolicy: 'permanent_defeat',
+    },
   ] as readonly LakeSecretSpawnPoint[],
 } as const;

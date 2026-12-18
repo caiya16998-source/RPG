@@ -9,6 +9,7 @@ import {
   PLAYER_ANIMATION_RULES,
   type HeroRigJoints,
 } from './types.ts';
+import { DODGE_MOBILITY_CONFIG } from './PlayerMovement.ts';
 
 export interface PlayerAnimationContext {
   grounded: boolean;
@@ -21,8 +22,25 @@ export interface PlayerAnimationContext {
   justLanded: boolean;
   turnAngleDelta: number; // signed rad (-PI..PI)
   heightAboveGround: number;
-  /** PHASE 04-B 可选战斗状态覆写（为空时完全沿用原 8 大基础移动动画） */
+  /** PHASE 04-B/C 可选战斗状态覆写（为空时完全沿用原 8 大基础移动动画） */
   combatOverride?: CombatAnimationOverride | null;
+  /** 长按重攻击释放前的蓄力准备进度 0..1（仅在地面待机/慢走时叠加轻度后拉蓄势，不改变动画状态名） */
+  heavyChargeRatio?: number;
+}
+
+function easeOutCubic(x: number): number {
+  const c = Math.max(0, Math.min(1, x));
+  const inv = 1 - c;
+  return 1 - inv * inv * inv;
+}
+
+function easeInOutQuad(x: number): number {
+  const c = Math.max(0, Math.min(1, x));
+  return c < 0.5 ? 2 * c * c : 1 - Math.pow(-2 * c + 2, 2) / 2;
+}
+
+function safeAngle(v: number): number {
+  return Number.isFinite(v) ? v : 0;
 }
 
 const UNIFIED_ANIMATION_RULES: Readonly<Record<UnifiedPlayerAnimationState, AnyAnimationRule>> = {
@@ -362,8 +380,14 @@ export class PlayerAnimationController {
     const t = this.targetPose;
     const b = this.breathPhase;
     const s = this.stridePhase;
-    const combatProgress = ctx.combatOverride?.progress ?? 0;
+    const combatProgress = Math.max(0, Math.min(1, ctx.combatOverride?.progress ?? 0));
     const combatPhase = ctx.combatOverride?.phase ?? 'idle';
+    const phaseT = Math.max(0, Math.min(1, ctx.combatOverride?.phaseProgress ?? combatProgress));
+    const blockImpact = Math.max(0, Math.min(1, ctx.combatOverride?.blockImpactPulse ?? 0));
+    const preCharge = Math.max(
+      0,
+      Math.min(1, ctx.heavyChargeRatio ?? ctx.combatOverride?.heavyChargeRatio ?? 0),
+    );
 
     // 默认复位至柔和自然站姿
     t.hipsY = BASE_HIPS_Y;
@@ -551,186 +575,377 @@ export class PlayerAnimationController {
       }
 
       case 'Dodge': {
-        const dashArc = Math.sin(Math.min(1, ctx.dodgeProgress) * Math.PI);
-        t.hipsY = BASE_HIPS_Y - 0.11 * dashArc;
-        t.hipsRotX = 0.32 * dashArc;
-        t.spineRotX = 0.34 * dashArc;
-        t.chestRotY = 0.28 * dashArc;
-        t.headRotX = -0.36 * dashArc;
-        t.capeRotX = 1.18 * dashArc + 0.2;
+        // PHASE 05-B-FIX 三段式闪避动作严格对齐 DODGE_MOBILITY_CONFIG：
+        // 0..0.14 爆发蹬地加速 -> 0.14..0.68 低重心高速滑步冲刺 -> 0.68..1.0 平滑减速缓冲衔接
+        const p = Math.max(0, Math.min(1, ctx.dodgeProgress));
+        const launchEnd = DODGE_MOBILITY_CONFIG.launchEndProgress;
+        const cruiseEnd = DODGE_MOBILITY_CONFIG.cruiseEndProgress;
+        let crouch: number;
+        let lean: number;
+        let strideDrive: number;
+        if (p < launchEnd) {
+          const k = easeOutCubic(p / launchEnd);
+          crouch = 0.08 + 0.06 * k;
+          lean = 0.24 + 0.24 * k;
+          strideDrive = -0.3 + 1.15 * k;
+        } else if (p < cruiseEnd) {
+          const k = (p - launchEnd) / Math.max(0.01, cruiseEnd - launchEnd);
+          const arc = Math.sin(k * Math.PI);
+          crouch = 0.14 + 0.03 * arc;
+          lean = 0.48 + 0.08 * arc;
+          strideDrive = 0.85 + 0.2 * arc;
+        } else {
+          const k = easeInOutQuad((p - cruiseEnd) / Math.max(0.01, 1 - cruiseEnd));
+          crouch = 0.14 * (1 - k * 0.65);
+          lean = 0.48 * (1 - k * 0.78);
+          strideDrive = 0.85 * (1 - k * 0.9);
+        }
 
-        t.hipLX = -0.68 * dashArc;
-        t.kneeLX = 0.88 * dashArc;
-        t.hipRX = 0.72 * dashArc;
-        t.kneeRX = 0.58 * dashArc;
+        t.hipsY = BASE_HIPS_Y - crouch;
+        t.hipsRotX = lean * 0.72;
+        t.spineRotX = lean * 0.82;
+        t.chestRotY = 0.3 * strideDrive;
+        t.headRotX = -lean * 0.78;
+        t.capeRotX = 0.26 + 1.04 * strideDrive;
+        t.capeRotZ = -0.14 * strideDrive;
 
-        t.shoulderLX = 0.64;
-        t.shoulderLY = 0.35;
-        t.shoulderLZ = 0.18;
-        t.elbowLX = -0.85;
+        // 蹬地与落地缓冲步幅分明
+        t.hipLX = -0.74 * strideDrive;
+        t.kneeLX = 0.36 + 0.62 * strideDrive;
+        t.hipRX = 0.78 * strideDrive;
+        t.kneeRX = 0.28 + 0.52 * strideDrive;
 
-        t.shoulderRX = -0.68;
-        t.shoulderRZ = -0.44;
-        t.elbowRX = -0.35;
+        // 左盾护于身前偏侧，右剑向后收锋贴合流线
+        t.shoulderLX = 0.58;
+        t.shoulderLY = 0.34;
+        t.shoulderLZ = 0.22;
+        t.elbowLX = -0.86;
+
+        t.shoulderRX = -0.72 * strideDrive + 0.08;
+        t.shoulderRZ = -0.46;
+        t.elbowRX = -0.32;
         break;
       }
 
-      // === PHASE 04-B 临时程序化战斗动作（严格防武器穿身，正式 GLB 剪辑就绪后自动替换） ===
+      // === PHASE 04-C 升级程序化战斗动作（连续阶段曲线插值，正式 GLB 剪辑就绪后自动替换） ===
       case 'Attack_1': {
-        // 一段快速横向斩击：右拉蓄势 -> 向左前利落横挥
-        const slashT = combatPhase === 'windup' ? -0.9 : combatPhase === 'active' ? 1.0 : 0.75;
-        t.hipsY = BASE_HIPS_Y - 0.045;
-        t.spineRotX = 0.16;
-        t.chestRotY = slashT * 0.58;
-        t.headRotY = -slashT * 0.28;
-        t.capeRotX = 0.45;
-        t.capeRotZ = -slashT * 0.32;
+        // 一段横斩（1.0x）：右展腰蓄势 -> 沿右手剑刃平面向左前迅捷横切 -> 平滑收势
+        let sweep: number;
+        let armRaise: number;
+        let weightDrop: number;
+        let lunge: number;
+        if (combatPhase === 'windup') {
+          const k = easeOutCubic(phaseT);
+          sweep = THREE.MathUtils.lerp(-0.25, -0.95, k);
+          armRaise = THREE.MathUtils.lerp(-0.35, -0.72, k);
+          weightDrop = THREE.MathUtils.lerp(0.02, 0.055, k);
+          lunge = THREE.MathUtils.lerp(0.1, 0.35, k);
+        } else if (combatPhase === 'active') {
+          const k = easeOutCubic(phaseT);
+          sweep = THREE.MathUtils.lerp(-0.95, 1.08, k);
+          armRaise = THREE.MathUtils.lerp(-0.72, -1.26, k);
+          weightDrop = THREE.MathUtils.lerp(0.055, 0.07, k);
+          lunge = THREE.MathUtils.lerp(0.35, 1.0, k);
+        } else {
+          const k = easeInOutQuad(phaseT);
+          sweep = THREE.MathUtils.lerp(1.08, 0.24, k);
+          armRaise = THREE.MathUtils.lerp(-1.26, -0.42, k);
+          weightDrop = THREE.MathUtils.lerp(0.07, 0.02, k);
+          lunge = THREE.MathUtils.lerp(1.0, 0.22, k);
+        }
 
-        t.hipLX = -0.34;
-        t.kneeLX = 0.42;
-        t.hipRX = 0.28;
-        t.kneeRX = 0.28;
+        t.hipsY = BASE_HIPS_Y - weightDrop;
+        t.hipsRotY = sweep * 0.22;
+        t.spineRotX = 0.14 + lunge * 0.08;
+        t.spineRotY = sweep * 0.18;
+        t.chestRotY = sweep * 0.62;
+        t.headRotY = -sweep * 0.36;
+        t.capeRotX = 0.32 + lunge * 0.34;
+        t.capeRotZ = -sweep * 0.36;
 
-        // 左盾收护于外侧防穿模
-        t.shoulderLX = -0.18;
-        t.shoulderLY = 0.18;
-        t.shoulderLZ = 0.42;
-        t.elbowLX = -0.74;
+        // 弓步重心前移配合转腰
+        t.hipLX = -0.22 - lunge * 0.26;
+        t.kneeLX = 0.26 + lunge * 0.3;
+        t.hipRX = 0.16 + lunge * 0.24;
+        t.kneeRX = 0.22 + lunge * 0.16;
 
-        // 右剑向外展弧横斩
-        t.shoulderRX = combatPhase === 'windup' ? -0.45 : -1.18;
-        t.shoulderRY = slashT * 0.75;
-        t.shoulderRZ = -0.52;
-        t.elbowRX = combatPhase === 'windup' ? -0.65 : -0.22;
+        // 左盾稳收外侧保持平衡不穿身
+        t.shoulderLX = -0.22 + sweep * 0.1;
+        t.shoulderLY = 0.22;
+        t.shoulderLZ = 0.44;
+        t.elbowLX = -0.76;
+
+        // 右手单手剑外展平弧横扫
+        t.shoulderRX = armRaise;
+        t.shoulderRY = sweep * 0.88;
+        t.shoulderRZ = -0.56 + sweep * 0.08;
+        t.elbowRX = combatPhase === 'windup' ? -0.68 : THREE.MathUtils.lerp(-0.42, -0.16, lunge);
         break;
       }
 
       case 'Attack_2': {
-        // 二段反向连斩：承接一段向左转体，反向自左向右斜上挥斩
-        const sweepT = combatPhase === 'windup' ? 0.85 : combatPhase === 'active' ? -1.0 : -0.68;
-        t.hipsY = BASE_HIPS_Y - 0.05;
-        t.spineRotX = 0.18;
-        t.chestRotY = sweepT * 0.62;
-        t.headRotY = -sweepT * 0.3;
-        t.capeRotX = 0.54;
-        t.capeRotZ = -sweepT * 0.38;
+        // 二段反斩（1.18x）：紧接一段左收势 -> 自左下向右上紧凑反向斜斩 -> 蓄力迎合三段
+        let sweep: number;
+        let armRaise: number;
+        let weightDrop: number;
+        let lunge: number;
+        if (combatPhase === 'windup') {
+          const k = easeOutCubic(phaseT);
+          sweep = THREE.MathUtils.lerp(0.72, 1.02, k);
+          armRaise = THREE.MathUtils.lerp(-0.82, -0.96, k);
+          weightDrop = THREE.MathUtils.lerp(0.05, 0.07, k);
+          lunge = THREE.MathUtils.lerp(0.25, 0.45, k);
+        } else if (combatPhase === 'active') {
+          const k = easeOutCubic(phaseT);
+          sweep = THREE.MathUtils.lerp(1.02, -1.08, k);
+          armRaise = THREE.MathUtils.lerp(-0.96, -1.48, k);
+          weightDrop = THREE.MathUtils.lerp(0.07, 0.04, k);
+          lunge = THREE.MathUtils.lerp(0.45, 1.0, k);
+        } else {
+          const k = easeInOutQuad(phaseT);
+          sweep = THREE.MathUtils.lerp(-1.08, -0.32, k);
+          armRaise = THREE.MathUtils.lerp(-1.48, -0.52, k);
+          weightDrop = THREE.MathUtils.lerp(0.04, 0.02, k);
+          lunge = THREE.MathUtils.lerp(1.0, 0.25, k);
+        }
 
-        t.hipLX = 0.32;
-        t.kneeLX = 0.3;
-        t.hipRX = -0.38;
-        t.kneeRX = 0.46;
+        t.hipsY = BASE_HIPS_Y - weightDrop;
+        t.hipsRotY = sweep * 0.24;
+        t.spineRotX = 0.16 + lunge * 0.06;
+        t.spineRotY = sweep * 0.2;
+        t.chestRotY = sweep * 0.66;
+        t.headRotY = -sweep * 0.38;
+        t.capeRotX = 0.4 + lunge * 0.36;
+        t.capeRotZ = -sweep * 0.42;
 
-        t.shoulderLX = 0.12;
-        t.shoulderLZ = 0.48;
-        t.elbowLX = -0.7;
+        // 换脚前踏，右腿前弓发力
+        t.hipLX = 0.2 + lunge * 0.22;
+        t.kneeLX = 0.24 + lunge * 0.16;
+        t.hipRX = -0.24 - lunge * 0.28;
+        t.kneeRX = 0.3 + lunge * 0.32;
 
-        t.shoulderRX = combatPhase === 'windup' ? -0.95 : -1.32;
-        t.shoulderRY = sweepT * 0.85;
-        t.shoulderRZ = -0.66;
-        t.elbowRX = -0.28;
+        t.shoulderLX = 0.14 - sweep * 0.12;
+        t.shoulderLY = 0.16;
+        t.shoulderLZ = 0.5;
+        t.elbowLX = -0.72;
+
+        t.shoulderRX = armRaise;
+        t.shoulderRY = sweep * 0.92;
+        t.shoulderRZ = -0.68;
+        t.elbowRX = THREE.MathUtils.lerp(-0.46, -0.18, lunge);
         break;
       }
 
       case 'Attack_3': {
-        // 三段终结重斩：高举过顶蓄势 -> 强力斜劈收势，披风大弧扬起
-        const isWindup = combatPhase === 'windup';
-        t.hipsY = BASE_HIPS_Y - (isWindup ? 0.02 : 0.09);
-        t.spineRotX = isWindup ? -0.12 : 0.32;
-        t.chestRotY = isWindup ? -0.42 : 0.68;
-        t.headRotX = isWindup ? -0.1 : -0.14;
-        t.headRotY = isWindup ? 0.2 : -0.34;
-        t.capeRotX = isWindup ? 0.25 : 0.92;
-        t.capeRotZ = isWindup ? 0.15 : -0.35;
+        // 三段终结斩（1.55x）：高举跃起蓄势 -> 强力大弧斜劈贯穿 -> 沉稳终结收势
+        let windupFactor: number;
+        let cleaveT: number;
+        let recoverT: number;
+        if (combatPhase === 'windup') {
+          windupFactor = easeOutCubic(phaseT);
+          cleaveT = 0;
+          recoverT = 0;
+        } else if (combatPhase === 'active') {
+          windupFactor = 1;
+          cleaveT = easeOutCubic(phaseT);
+          recoverT = 0;
+        } else {
+          windupFactor = 1;
+          cleaveT = 1;
+          recoverT = easeInOutQuad(phaseT);
+        }
 
-        t.hipLX = isWindup ? -0.2 : -0.58;
-        t.kneeLX = isWindup ? 0.24 : 0.68;
-        t.hipRX = isWindup ? 0.18 : 0.52;
-        t.kneeRX = 0.38;
+        const strikeArc = cleaveT * (1 - recoverT * 0.62);
+        const riseLift = combatPhase === 'windup' ? 0.03 * windupFactor : 0;
+        t.hipsY = BASE_HIPS_Y + riseLift - 0.105 * strikeArc;
+        t.hipsRotY = THREE.MathUtils.lerp(-0.22 * windupFactor, 0.32, strikeArc);
+        t.spineRotX = THREE.MathUtils.lerp(-0.16 * windupFactor, 0.36, strikeArc);
+        t.spineRotY = THREE.MathUtils.lerp(-0.16 * windupFactor, 0.24, strikeArc);
+        t.chestRotY = THREE.MathUtils.lerp(-0.48 * windupFactor, 0.78, strikeArc);
+        t.headRotX = THREE.MathUtils.lerp(-0.14 * windupFactor, -0.18, strikeArc);
+        t.headRotY = THREE.MathUtils.lerp(0.24 * windupFactor, -0.44, strikeArc);
+        t.capeRotX = 0.22 + 0.88 * strikeArc;
+        t.capeRotZ = THREE.MathUtils.lerp(0.22 * windupFactor, -0.46, strikeArc);
 
-        t.shoulderLX = -0.24;
-        t.shoulderLZ = 0.52;
-        t.elbowLX = -0.82;
+        // 大步跨弓终结站位
+        t.hipLX = THREE.MathUtils.lerp(-0.22, -0.66, strikeArc);
+        t.kneeLX = THREE.MathUtils.lerp(0.26, 0.76, strikeArc);
+        t.hipRX = THREE.MathUtils.lerp(0.18, 0.58, strikeArc);
+        t.kneeRX = THREE.MathUtils.lerp(0.22, 0.46, strikeArc);
 
-        t.shoulderRX = isWindup ? -2.35 : -0.52;
-        t.shoulderRY = isWindup ? -0.28 : 0.72;
-        t.shoulderRZ = isWindup ? -0.38 : -0.45;
-        t.elbowRX = isWindup ? -0.55 : -0.16;
+        t.shoulderLX = THREE.MathUtils.lerp(0.1, -0.34, strikeArc);
+        t.shoulderLY = 0.24;
+        t.shoulderLZ = 0.54;
+        t.elbowLX = -0.84;
+
+        // 高举过顶 -> 猛力斜下劈斩 -> 收势归位
+        t.shoulderRX = THREE.MathUtils.lerp(
+          -0.55 - 1.92 * windupFactor,
+          -0.42,
+          cleaveT,
+        ) * (1 - recoverT * 0.45);
+        t.shoulderRY = THREE.MathUtils.lerp(-0.36 * windupFactor, 0.88, strikeArc);
+        t.shoulderRZ = THREE.MathUtils.lerp(-0.42, -0.52, strikeArc);
+        t.elbowRX = THREE.MathUtils.lerp(-0.62 * windupFactor - 0.2, -0.12, cleaveT);
         break;
       }
 
       case 'HeavyAttack': {
-        // 长按重攻击：明显深蹲蓄势拉剑 -> 霸气宽幅重劈 -> 稳重收势
-        const isWindup = combatPhase === 'windup';
-        const isActive = combatPhase === 'active';
-        t.hipsY = BASE_HIPS_Y - (isWindup ? 0.1 : isActive ? 0.07 : 0.05);
-        t.spineRotX = isWindup ? 0.14 : 0.36;
-        t.chestRotY = isWindup ? -0.78 : 0.82;
-        t.headRotY = isWindup ? 0.38 : -0.38;
-        t.capeRotX = isWindup ? 0.42 : 1.05;
-        t.capeRotZ = isWindup ? 0.28 : -0.42;
+        // 长按重攻击（2.15x）：明显深蹲重心后移蓄力 -> 全身拧转宽幅重劈 -> 明确有力的收势停顿与归位
+        if (combatPhase === 'windup') {
+          const k = easeOutCubic(phaseT);
+          t.hipsY = BASE_HIPS_Y - 0.12 * k;
+          t.hipsRotX = -0.06 * k;
+          t.hipsRotY = -0.34 * k;
+          t.spineRotX = 0.12 * k;
+          t.spineRotY = -0.26 * k;
+          t.chestRotY = -0.88 * k;
+          t.headRotY = 0.48 * k;
+          t.capeRotX = 0.18 + 0.36 * k;
+          t.capeRotZ = 0.34 * k;
 
-        t.hipLX = isWindup ? -0.42 : -0.62;
-        t.kneeLX = isWindup ? 0.65 : 0.72;
-        t.hipRX = isWindup ? 0.44 : 0.58;
-        t.kneeRX = 0.52;
+          // 重心后沉扎马步蓄势
+          t.hipLX = -0.44 * k;
+          t.kneeLX = 0.68 * k + 0.06;
+          t.hipRX = 0.48 * k;
+          t.kneeRX = 0.56 * k + 0.06;
 
-        t.shoulderLX = isWindup ? 0.28 : -0.32;
-        t.shoulderLY = 0.22;
-        t.shoulderLZ = 0.46;
-        t.elbowLX = -0.88;
+          // 左盾前探护衡，右剑大幅后拉高举蓄力
+          t.shoulderLX = 0.34 * k;
+          t.shoulderLY = 0.28 * k;
+          t.shoulderLZ = 0.48;
+          t.elbowLX = -0.9;
 
-        t.shoulderRX = isWindup ? -2.1 : -0.88;
-        t.shoulderRY = isWindup ? -0.68 : 0.92;
-        t.shoulderRZ = -0.58;
-        t.elbowRX = isWindup ? -0.72 : -0.14;
+          t.shoulderRX = -0.4 - 1.88 * k;
+          t.shoulderRY = -0.84 * k;
+          t.shoulderRZ = -0.64;
+          t.elbowRX = -0.78;
+        } else if (combatPhase === 'active') {
+          const k = easeOutCubic(phaseT);
+          t.hipsY = BASE_HIPS_Y - THREE.MathUtils.lerp(0.12, 0.085, k);
+          t.hipsRotX = THREE.MathUtils.lerp(-0.04, 0.12, k);
+          t.hipsRotY = THREE.MathUtils.lerp(-0.34, 0.42, k);
+          t.spineRotX = THREE.MathUtils.lerp(0.12, 0.42, k);
+          t.spineRotY = THREE.MathUtils.lerp(-0.26, 0.32, k);
+          t.chestRotY = THREE.MathUtils.lerp(-0.88, 0.94, k);
+          t.headRotX = -0.14 * k;
+          t.headRotY = THREE.MathUtils.lerp(0.48, -0.5, k);
+          t.capeRotX = THREE.MathUtils.lerp(0.54, 1.18, k);
+          t.capeRotZ = THREE.MathUtils.lerp(0.34, -0.52, k);
+
+          t.hipLX = THREE.MathUtils.lerp(-0.44, -0.7, k);
+          t.kneeLX = THREE.MathUtils.lerp(0.74, 0.8, k);
+          t.hipRX = THREE.MathUtils.lerp(0.48, 0.64, k);
+          t.kneeRX = THREE.MathUtils.lerp(0.62, 0.52, k);
+
+          t.shoulderLX = THREE.MathUtils.lerp(0.34, -0.42, k);
+          t.shoulderLY = 0.26;
+          t.shoulderLZ = 0.52;
+          t.elbowLX = -0.88;
+
+          t.shoulderRX = THREE.MathUtils.lerp(-2.28, -0.72, k);
+          t.shoulderRY = THREE.MathUtils.lerp(-0.84, 1.04, k);
+          t.shoulderRZ = -0.62;
+          t.elbowRX = THREE.MathUtils.lerp(-0.78, -0.1, k);
+        } else {
+          // 清晰重劈收势：前段保持余韵停顿，后段平滑直身准备衔接移动
+          const k = easeInOutQuad(phaseT);
+          const settle = 1 - k * 0.78;
+          t.hipsY = BASE_HIPS_Y - 0.085 * settle;
+          t.hipsRotX = 0.1 * settle;
+          t.hipsRotY = 0.4 * settle;
+          t.spineRotX = 0.4 * settle;
+          t.spineRotY = 0.28 * settle;
+          t.chestRotY = 0.88 * settle;
+          t.headRotY = -0.44 * settle;
+          t.capeRotX = 0.16 + 0.92 * settle;
+          t.capeRotZ = -0.48 * settle;
+
+          t.hipLX = -0.66 * settle;
+          t.kneeLX = 0.08 + 0.7 * settle;
+          t.hipRX = 0.6 * settle;
+          t.kneeRX = 0.08 + 0.44 * settle;
+
+          t.shoulderLX = THREE.MathUtils.lerp(-0.38, 0.12, k);
+          t.shoulderLY = 0.2 * settle;
+          t.shoulderLZ = THREE.MathUtils.lerp(0.5, 0.2, k);
+          t.elbowLX = THREE.MathUtils.lerp(-0.84, -0.42, k);
+
+          t.shoulderRX = THREE.MathUtils.lerp(-0.72, 0.08, k);
+          t.shoulderRY = 0.94 * settle;
+          t.shoulderRZ = THREE.MathUtils.lerp(-0.58, -0.22, k);
+          t.elbowRX = THREE.MathUtils.lerp(-0.14, -0.32, k);
+        }
         break;
       }
 
       case 'Block': {
-        // 左手盾牌正面防御姿态：稳重心、左盾横护胸前、右剑后撤戒备，移动时保留小碎步
-        const moveWalk = ctx.horizontalSpeed > 0.25 ? Math.sin(s) * 0.34 : 0;
-        t.hipsY = BASE_HIPS_Y - 0.065;
-        t.spineRotX = 0.14;
-        t.chestRotY = -0.32;
-        t.headRotY = 0.28;
-        t.capeRotX = 0.22;
+        // 左手盾牌主动格挡：身体略侧迎敌、左手自然抬盾正护胸前、格挡命中时产生短促受力回弹、移动保持 0.48x 小步
+        const moveWalk = ctx.horizontalSpeed > 0.2 ? Math.sin(s) * 0.36 : 0;
+        const impact = Math.sin(blockImpact * Math.PI);
+        t.hipsY = BASE_HIPS_Y - 0.072 - impact * 0.042;
+        t.hipsRotY = -0.16;
+        t.spineRotX = 0.15 - impact * 0.16;
+        t.chestRotY = -0.34 - impact * 0.1;
+        t.headRotY = 0.32 + impact * 0.06;
+        t.capeRotX = 0.22 + impact * 0.28;
 
-        t.hipLX = -0.22 + moveWalk;
-        t.kneeLX = 0.42 + Math.abs(moveWalk) * 0.25;
-        t.hipRX = 0.22 - moveWalk;
-        t.kneeRX = 0.38 + Math.abs(moveWalk) * 0.25;
+        t.hipLX = -0.24 + moveWalk;
+        t.kneeLX = 0.44 + Math.abs(moveWalk) * 0.26 + impact * 0.16;
+        t.hipRX = 0.24 - moveWalk;
+        t.kneeRX = 0.4 + Math.abs(moveWalk) * 0.26 + impact * 0.14;
 
-        // 左臂前举横盾护住正面（不穿胸腔）
-        t.shoulderLX = -0.92;
-        t.shoulderLY = -0.58;
-        t.shoulderLZ = 0.16;
-        t.elbowLX = -0.72;
+        // 左臂抬盾横护正面，受击瞬间短促微撤顶住冲击
+        t.shoulderLX = -0.96 + impact * 0.22;
+        t.shoulderLY = -0.62 - impact * 0.12;
+        t.shoulderLZ = 0.16 + impact * 0.08;
+        t.elbowLX = -0.78 - impact * 0.14;
 
-        // 右剑微撤于侧后，清晰突出盾牌防御轮廓
-        t.shoulderRX = 0.34;
-        t.shoulderRY = -0.22;
-        t.shoulderRZ = -0.34;
-        t.elbowRX = -0.56;
+        // 右剑微撤警戒，凸显左盾防守姿态
+        t.shoulderRX = 0.36 + impact * 0.1;
+        t.shoulderRY = -0.24;
+        t.shoulderRZ = -0.36;
+        t.elbowRX = -0.58;
         break;
       }
 
       case 'HitReact': {
-        // 短促受击后仰反馈，按进度自然弹回
+        // 短促受击后仰反馈，按进度迅速回正绝不卡死
         const recoil = Math.sin(Math.min(1, combatProgress) * Math.PI);
-        t.hipsY = BASE_HIPS_Y - 0.05 * recoil;
-        t.spineRotX = -0.28 * recoil;
-        t.chestRotX = -0.18 * recoil;
-        t.headRotX = -0.22 * recoil;
-        t.capeRotX = 0.18 + recoil * 0.55;
+        t.hipsY = BASE_HIPS_Y - 0.055 * recoil;
+        t.spineRotX = -0.3 * recoil;
+        t.chestRotX = -0.2 * recoil;
+        t.headRotX = -0.24 * recoil;
+        t.capeRotX = 0.18 + recoil * 0.62;
 
-        t.shoulderLX = -0.25 * recoil;
-        t.shoulderLZ = 0.45 * recoil + 0.18;
-        t.elbowLX = -0.5;
-        t.shoulderRX = -0.22 * recoil;
-        t.shoulderRZ = -0.45 * recoil - 0.2;
-        t.elbowRX = -0.45;
+        t.hipLX = -0.14 * recoil;
+        t.kneeLX = 0.26 * recoil + 0.04;
+        t.hipRX = 0.16 * recoil;
+        t.kneeRX = 0.22 * recoil + 0.04;
+
+        t.shoulderLX = -0.28 * recoil;
+        t.shoulderLZ = 0.48 * recoil + 0.18;
+        t.elbowLX = -0.52;
+        t.shoulderRX = -0.24 * recoil;
+        t.shoulderRZ = -0.48 * recoil - 0.2;
+        t.elbowRX = -0.46;
         break;
       }
+    }
+
+    // 重击长按 80~240ms 触发前的轻度蓄力后拉姿态（仅叠加于 Idle/Walk，不改动状态名与腿部迈步）
+    if (
+      preCharge > 0.32 &&
+      !ctx.combatOverride &&
+      (this.currentState === 'Idle' || this.currentState === 'Walk')
+    ) {
+      const cAmt = Math.min(1, (preCharge - 0.32) / 0.68);
+      t.hipsY -= 0.045 * cAmt;
+      t.chestRotY -= 0.36 * cAmt;
+      t.headRotY += 0.2 * cAmt;
+      t.shoulderRX -= 0.68 * cAmt;
+      t.shoulderRY -= 0.38 * cAmt;
+      t.elbowRX -= 0.26 * cAmt;
     }
   }
 
@@ -773,22 +988,30 @@ export class PlayerAnimationController {
     const j = this.joints;
     const c = this.currentPose;
 
-    j.hips.position.y = c.hipsY;
-    j.hips.rotation.set(c.hipsRotX, c.hipsRotY, c.hipsRotZ);
-    j.spine.rotation.set(c.spineRotX, c.spineRotY, 0);
-    j.chest.rotation.set(c.chestRotX, c.chestRotY, 0);
-    j.head.rotation.set(c.headRotX, c.headRotY, 0);
-    j.capePivot.rotation.set(c.capeRotX, 0, c.capeRotZ);
+    j.hips.position.y = Number.isFinite(c.hipsY) ? c.hipsY : BASE_HIPS_Y;
+    j.hips.rotation.set(safeAngle(c.hipsRotX), safeAngle(c.hipsRotY), safeAngle(c.hipsRotZ));
+    j.spine.rotation.set(safeAngle(c.spineRotX), safeAngle(c.spineRotY), 0);
+    j.chest.rotation.set(safeAngle(c.chestRotX), safeAngle(c.chestRotY), 0);
+    j.head.rotation.set(safeAngle(c.headRotX), safeAngle(c.headRotY), 0);
+    j.capePivot.rotation.set(safeAngle(c.capeRotX), 0, safeAngle(c.capeRotZ));
 
-    j.shoulderL.rotation.set(c.shoulderLX, c.shoulderLY, c.shoulderLZ);
-    j.elbowL.rotation.set(c.elbowLX, 0, 0);
-    j.shoulderR.rotation.set(c.shoulderRX, c.shoulderRY, c.shoulderRZ);
-    j.elbowR.rotation.set(c.elbowRX, 0, 0);
+    j.shoulderL.rotation.set(
+      safeAngle(c.shoulderLX),
+      safeAngle(c.shoulderLY),
+      safeAngle(c.shoulderLZ),
+    );
+    j.elbowL.rotation.set(safeAngle(c.elbowLX), 0, 0);
+    j.shoulderR.rotation.set(
+      safeAngle(c.shoulderRX),
+      safeAngle(c.shoulderRY),
+      safeAngle(c.shoulderRZ),
+    );
+    j.elbowR.rotation.set(safeAngle(c.elbowRX), 0, 0);
 
-    j.hipL.rotation.set(c.hipLX, 0, 0);
-    j.kneeL.rotation.set(c.kneeLX, 0, 0);
-    j.hipR.rotation.set(c.hipRX, 0, 0);
-    j.kneeR.rotation.set(c.kneeRX, 0, 0);
+    j.hipL.rotation.set(safeAngle(c.hipLX), 0, 0);
+    j.kneeL.rotation.set(safeAngle(c.kneeLX), 0, 0);
+    j.hipR.rotation.set(safeAngle(c.hipRX), 0, 0);
+    j.kneeR.rotation.set(safeAngle(c.kneeRX), 0, 0);
 
     if (j.groundShadow) {
       const airH = Math.max(0, ctx.heightAboveGround);

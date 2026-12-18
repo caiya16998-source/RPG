@@ -165,4 +165,19 @@ export class CombatCollision {
     hits.sort((a, b) => a.distance - b.distance);
     return hits;
   }
+
+  /**
+   * 统一世界实心障碍物视线/路径遮挡检测：
+   * 复用与剑击完全一致的圆柱/盒体线段相交算法，供敌人视觉感知与攻击防穿墙共用单一事实源。
+   */
+  static hasLineOfSight(
+    from: { x: number; y: number; z: number },
+    to: { x: number; y: number; z: number },
+    collisionWorld?: CollisionWorld | null,
+  ): boolean {
+    if (!collisionWorld) return true;
+    const obstacles = collisionWorld.getObstacles();
+    if (obstacles.length === 0) return true;
+    return !isObstructedByWorld(from.x, from.y, from.z, to.x, to.y, to.z, obstacles);
+  }
 }

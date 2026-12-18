@@ -1,5 +1,8 @@
 import * as THREE from 'three';
-import type { CollisionWorld } from '../../engine/collision/CollisionWorld.ts';
+import {
+  SLOPE_SLIDE_EXIT_DEG,
+  type CollisionWorld,
+} from '../../engine/collision/CollisionWorld.ts';
 import type {
   EntityCollider,
   MovementResolution,
@@ -28,6 +31,55 @@ export interface PlayerMovementConfig {
   collider: EntityCollider;
 }
 
+/**
+ * 集中式主角闪避机动配置（PHASE 05-B-FIX）：
+ * - 优化前纯闪避位移约 2.94m（dodgeSpeed=13.4, duration=0.25s）；
+ * - 优化后目标位移倍率 1.62×（约 4.76m，严格落在 1.5×～1.7× 区间），更适合躲避深湖巨鳄大范围技能；
+ * - 三段速度曲线：起手快速加速冲出 → 中段高速滑步 → 尾段平滑减速收势，无漂移卡顿；
+ * - 严格保持：无无敌帧、无精力条、不穿透地形/障碍/深水/怪物/BOSS、PC Shift 与手机闪避完全一致。
+ */
+export const DODGE_MOBILITY_CONFIG = {
+  baselineDistanceMeters: 2.94,
+  distanceMultiplier: 1.62,
+  dodgeSpeed: 16.5,
+  dodgeDurationSec: 0.3,
+  dodgeCooldownSec: 0.42,
+  launchEndProgress: 0.14,
+  cruiseEndProgress: 0.68,
+  launchStartFactor: 0.9,
+  launchPeakFactor: 1.22,
+  cruiseEndFactor: 1.14,
+  tailEndFactor: 0.26,
+  exitResidualVelocityFactor: 0.38,
+} as const;
+
+export function evaluateDodgeSpeedFactor(progress: number): number {
+  const p = Math.max(0, Math.min(1, progress));
+  const {
+    launchEndProgress,
+    cruiseEndProgress,
+    launchStartFactor,
+    launchPeakFactor,
+    cruiseEndFactor,
+    tailEndFactor,
+  } = DODGE_MOBILITY_CONFIG;
+
+  if (p < launchEndProgress) {
+    // 起手快速加速段
+    const t = p / launchEndProgress;
+    return launchStartFactor + (launchPeakFactor - launchStartFactor) * t;
+  }
+  if (p < cruiseEndProgress) {
+    // 中段高速持续滑步
+    const t = (p - launchEndProgress) / (cruiseEndProgress - launchEndProgress);
+    return launchPeakFactor + (cruiseEndFactor - launchPeakFactor) * t;
+  }
+  // 尾段二次平滑减速收势，自然衔接 Idle/Walk/Run/Attack
+  const u = (p - cruiseEndProgress) / Math.max(0.001, 1 - cruiseEndProgress);
+  const inv = 1 - u;
+  return tailEndFactor + (cruiseEndFactor - tailEndFactor) * inv * inv;
+}
+
 export const DEFAULT_PLAYER_MOVEMENT_CONFIG: PlayerMovementConfig = {
   walkSpeed: 3.4,
   runSpeed: 6.9,
@@ -42,9 +94,9 @@ export const DEFAULT_PLAYER_MOVEMENT_CONFIG: PlayerMovementConfig = {
   maxJumps: 2, // 一段跳 + 空中二段跳（落地自动重置）
   stepDownHeight: 0.68,
   turnSmoothSpeed: 12.5,
-  dodgeSpeed: 13.4,
-  dodgeDurationSec: 0.25,
-  dodgeCooldownSec: 0.44,
+  dodgeSpeed: DODGE_MOBILITY_CONFIG.dodgeSpeed,
+  dodgeDurationSec: DODGE_MOBILITY_CONFIG.dodgeDurationSec,
+  dodgeCooldownSec: DODGE_MOBILITY_CONFIG.dodgeCooldownSec,
   collider: {
     radius: 0.45,
     height: 1.62,
@@ -105,6 +157,7 @@ export class PlayerMovement {
   private blockedBy: MovementResolution['blockedBy'] = 'none';
   private blockedReason: string | null = null;
   private heightAboveGround = 0;
+  private isSlidingOnSlope = false;
 
   constructor(config: Partial<PlayerMovementConfig> = {}) {
     this.config = {
@@ -134,10 +187,18 @@ export class PlayerMovement {
     this.blockedBy = 'none';
     this.blockedReason = null;
     this.heightAboveGround = 0;
+    this.isSlidingOnSlope = false;
   }
 
   getPosition(): { x: number; y: number; z: number } {
     return { x: this.pos.x, y: this.pos.y, z: this.pos.z };
+  }
+
+  /** 当外部大型 BOSS 扑咬推离静止主角时同步物理位置，避免下帧回弹穿模 */
+  syncExternalPosition(x: number, y: number, z: number): void {
+    this.pos.x = x;
+    this.pos.y = y;
+    this.pos.z = z;
   }
 
   getFacingYaw(): number {
@@ -192,6 +253,33 @@ export class PlayerMovement {
       wishDirZ = 0;
     }
 
+    const startGround = collisionWorld.sampleGround(
+      this.pos.x,
+      this.pos.z,
+      this.pos.y,
+      cfg.collider.stepUpHeight,
+    );
+
+    // 陡坡 / 峭壁迟滞状态：进入 >35° 触发滑落，直到底部回归 <=32.5° 或受保护路面才退出，防止边缘抖动
+    if (this.grounded) {
+      if (startGround.walkClass === 'steep_slope' || startGround.walkClass === 'cliff') {
+        this.isSlidingOnSlope = true;
+      } else if (
+        startGround.onDeckId !== null ||
+        startGround.walkClass === 'protected_walkable' ||
+        startGround.slopeDeg <= SLOPE_SLIDE_EXIT_DEG
+      ) {
+        this.isSlidingOnSlope = false;
+      }
+    } else {
+      this.isSlidingOnSlope = false;
+    }
+
+    const nHorizLen = Math.hypot(startGround.normalX, startGround.normalZ);
+    const downX = nHorizLen > 1e-4 ? startGround.normalX / nHorizLen : 0;
+    const downZ = nHorizLen > 1e-4 ? startGround.normalZ / nHorizLen : 0;
+    const canSlideDown = this.grounded && this.isSlidingOnSlope && nHorizLen > 1e-4;
+
     let turnAngleDelta = 0;
     let justJumped = false;
     let justLanded = false;
@@ -203,19 +291,37 @@ export class PlayerMovement {
       this.dodgeCooldown = cfg.dodgeDurationSec + cfg.dodgeCooldownSec;
 
       if (inputStrength > 0.12) {
-        this.dodgeDir.x = wishDirX;
-        this.dodgeDir.z = wishDirZ;
-        this.facingYaw = Math.atan2(wishDirX, wishDirZ);
+        let dirX = wishDirX;
+        let dirZ = wishDirZ;
+        if (canSlideDown) {
+          const intoSlope = dirX * downX + dirZ * downZ;
+          if (intoSlope < 0) {
+            dirX -= downX * intoSlope;
+            dirZ -= downZ * intoSlope;
+            const dLen = Math.hypot(dirX, dirZ);
+            if (dLen > 1e-4) {
+              dirX /= dLen;
+              dirZ /= dLen;
+            } else {
+              dirX = downX;
+              dirZ = downZ;
+            }
+          }
+        }
+        this.dodgeDir.x = dirX;
+        this.dodgeDir.z = dirZ;
+        this.facingYaw = Math.atan2(dirX, dirZ);
       } else {
-        this.dodgeDir.x = Math.sin(this.facingYaw);
-        this.dodgeDir.z = Math.cos(this.facingYaw);
+        this.dodgeDir.x = canSlideDown ? downX : Math.sin(this.facingYaw);
+        this.dodgeDir.z = canSlideDown ? downZ : Math.cos(this.facingYaw);
       }
-      this.vel.x = this.dodgeDir.x * cfg.dodgeSpeed;
-      this.vel.z = this.dodgeDir.z * cfg.dodgeSpeed;
+      this.vel.x = this.dodgeDir.x * cfg.dodgeSpeed * DODGE_MOBILITY_CONFIG.launchStartFactor;
+      this.vel.z = this.dodgeDir.z * cfg.dodgeSpeed * DODGE_MOBILITY_CONFIG.launchStartFactor;
     }
 
-    // 3. 一段跳与空中二段跳（必须先离地或起跳，空中最多触发 1 次二段跳，落地清零）
-    if (command.jumpRequested && allowJump && !this.isDodging) {
+    // 3. 一段跳与空中二段跳（必须先离地或起跳，空中最多触发 1 次二段跳，落地清零；陡坡/峭壁上禁止借跳跃硬爬）
+    const allowJumpOnCurrentSurface = allowJump && !this.isSlidingOnSlope;
+    if (command.jumpRequested && allowJumpOnCurrentSurface && !this.isDodging) {
       if (this.grounded) {
         this.grounded = false;
         this.jumpsUsed = 1;
@@ -234,72 +340,134 @@ export class PlayerMovement {
       }
     }
 
-    // 4. 水平速度更新（闪避冲刺 / 常规地面加减速 / 攻击轻踏步 / 空中适度微调）
+    // 4. 水平速度更新（闪避三段加速冲刺 / 陡坡峭壁连续下滑 / 常规地面加减速 / 攻击受控微步 / 空中微调）
     if (this.isDodging) {
       this.dodgeElapsed += dt;
       const progress = Math.min(1, this.dodgeElapsed / cfg.dodgeDurationSec);
-      // 前 65% 全速位移，尾段平顺收势，手感干脆不漂移
-      const dodgeSpeedMul = progress < 0.65 ? 1.0 : Math.max(0.28, 1 - (progress - 0.65) * 2.0);
+      const dodgeSpeedMul = evaluateDodgeSpeedFactor(progress);
       this.vel.x = this.dodgeDir.x * cfg.dodgeSpeed * dodgeSpeedMul;
       this.vel.z = this.dodgeDir.z * cfg.dodgeSpeed * dodgeSpeedMul;
+      if (canSlideDown) {
+        const dotDown = this.vel.x * downX + this.vel.z * downZ;
+        if (dotDown < 0) {
+          this.vel.x -= downX * dotDown;
+          this.vel.z -= downZ * dotDown;
+        }
+      }
 
       if (this.dodgeElapsed >= cfg.dodgeDurationSec) {
         this.isDodging = false;
         this.dodgeElapsed = 0;
-        this.vel.x *= 0.45;
-        this.vel.z *= 0.45;
+        this.vel.x *= DODGE_MOBILITY_CONFIG.exitResidualVelocityFactor;
+        this.vel.z *= DODGE_MOBILITY_CONFIG.exitResidualVelocityFactor;
       }
-    } else if (lungeSpeed > 0.01 && this.grounded) {
-      // 挥砍有效阶段的轻柔前踏步（仍然受 CollisionWorld 严格阻挡，不穿墙不入深水）
-      this.vel.x = Math.sin(this.facingYaw) * lungeSpeed;
-      this.vel.z = Math.cos(this.facingYaw) * lungeSpeed;
-    } else {
-      const wantWalk = command.walkOnly || inputStrength < 0.56;
-      const maxSpeed = (wantWalk ? cfg.walkSpeed : cfg.runSpeed) * speedMul;
-      const targetSpeed =
-        inputStrength > 0.04
-          ? maxSpeed * Math.min(1, inputStrength / (wantWalk ? 0.56 : 1))
-          : 0;
-      const targetVx = wishDirX * targetSpeed;
-      const targetVz = wishDirZ * targetSpeed;
+    } else if (canSlideDown) {
+      // 位于陡坡/峭壁：屏蔽上坡分量并施加稳定连续顺坡下滑速度，彻底杜绝山壁站立与爬山
+      const slideSpeed =
+        startGround.walkClass === 'cliff'
+          ? 7.8
+          : 4.4 + Math.max(0, startGround.slopeDeg - SLOPE_SLIDE_EXIT_DEG) * 0.26;
+      const wishAlongDown = wishDirX * downX + wishDirZ * downZ;
+      const latX = wishDirX - downX * wishAlongDown;
+      const latZ = wishDirZ - downZ * wishAlongDown;
+      const extraDown = wishAlongDown > 0 ? wishAlongDown * 1.4 : 0;
+      const targetVx = downX * (slideSpeed + extraDown) + latX * cfg.walkSpeed * 0.35;
+      const targetVz = downZ * (slideSpeed + extraDown) + latZ * cfg.walkSpeed * 0.35;
 
-      if (this.grounded) {
-        const rate = inputStrength > 0.04 ? cfg.groundAccel : cfg.groundDecel;
-        const maxDelta = rate * dt;
-        const dvx = targetVx - this.vel.x;
-        const dvz = targetVz - this.vel.z;
-        const dvLen = Math.hypot(dvx, dvz);
-        if (dvLen <= maxDelta || dvLen < 1e-5) {
-          this.vel.x = targetVx;
-          this.vel.z = targetVz;
-        } else {
-          this.vel.x += (dvx / dvLen) * maxDelta;
-          this.vel.z += (dvz / dvLen) * maxDelta;
-        }
+      const maxDelta = 42 * dt;
+      const dvx = targetVx - this.vel.x;
+      const dvz = targetVz - this.vel.z;
+      const dvLen = Math.hypot(dvx, dvz);
+      if (dvLen <= maxDelta || dvLen < 1e-5) {
+        this.vel.x = targetVx;
+        this.vel.z = targetVz;
       } else {
-        // 空中具备适度方向控制，同时保留起跳动量
-        const maxAirDelta = cfg.airAccel * cfg.airControlFactor * dt;
-        if (inputStrength > 0.05) {
+        this.vel.x += (dvx / dvLen) * maxDelta;
+        this.vel.z += (dvz / dvLen) * maxDelta;
+      }
+    } else {
+      // 攻击期间若有软锁定目标，执行平滑有角速度上限的朝向修正（严禁瞬间 180° 甩头或瞬移）
+      const softLockDesiredYaw = combatModifiers?.softLockDesiredYaw;
+      if (
+        !allowTurn &&
+        typeof softLockDesiredYaw === 'number' &&
+        Number.isFinite(softLockDesiredYaw)
+      ) {
+        const yawDiff = normalizeAngleRad(softLockDesiredYaw - this.facingYaw);
+        const dampedStep = THREE.MathUtils.damp(0, yawDiff, 12.5, dt);
+        const maxStep = (combatModifiers?.softLockMaxTurnSpeedRad ?? Math.PI * 2.8) * dt;
+        const clampedStep = Math.max(-maxStep, Math.min(maxStep, dampedStep));
+        this.facingYaw = normalizeAngleRad(this.facingYaw + clampedStep);
+        turnAngleDelta = yawDiff;
+      }
+
+      if (lungeSpeed > 0.01 && this.grounded) {
+        // 挥砍有效阶段的受控小步前移（已经过软锁表面停距门控与单段位移封顶，且仍受 CollisionWorld 严格阻挡）
+        this.vel.x = Math.sin(this.facingYaw) * lungeSpeed;
+        this.vel.z = Math.cos(this.facingYaw) * lungeSpeed;
+      } else {
+        const wantWalk = command.walkOnly || inputStrength < 0.56;
+        const maxSpeed = (wantWalk ? cfg.walkSpeed : cfg.runSpeed) * speedMul;
+        const targetSpeed =
+          inputStrength > 0.04
+            ? maxSpeed * Math.min(1, inputStrength / (wantWalk ? 0.56 : 1))
+            : 0;
+        let targetVx = wishDirX * targetSpeed;
+        let targetVz = wishDirZ * targetSpeed;
+
+        // 攻击且已贴近目标表面时，屏蔽向目标方向的额外前推分量，彻底杜绝按住 W 攻击穿过怪物/BOSS
+        const blockDir = combatModifiers?.blockForwardDirIntoTarget;
+        if (blockDir && this.grounded) {
+          const intoTarget = targetVx * blockDir.x + targetVz * blockDir.z;
+          if (intoTarget > 0) {
+            targetVx -= blockDir.x * intoTarget;
+            targetVz -= blockDir.z * intoTarget;
+          }
+          const velIntoTarget = this.vel.x * blockDir.x + this.vel.z * blockDir.z;
+          if (velIntoTarget > 0) {
+            this.vel.x -= blockDir.x * velIntoTarget;
+            this.vel.z -= blockDir.z * velIntoTarget;
+          }
+        }
+
+        if (this.grounded) {
+          const rate = inputStrength > 0.04 ? cfg.groundAccel : cfg.groundDecel;
+          const maxDelta = rate * dt;
           const dvx = targetVx - this.vel.x;
           const dvz = targetVz - this.vel.z;
           const dvLen = Math.hypot(dvx, dvz);
-          if (dvLen <= maxAirDelta || dvLen < 1e-5) {
+          if (dvLen <= maxDelta || dvLen < 1e-5) {
             this.vel.x = targetVx;
             this.vel.z = targetVz;
           } else {
-            this.vel.x += (dvx / dvLen) * maxAirDelta;
-            this.vel.z += (dvz / dvLen) * maxAirDelta;
+            this.vel.x += (dvx / dvLen) * maxDelta;
+            this.vel.z += (dvz / dvLen) * maxDelta;
+          }
+        } else {
+          // 空中具备适度方向控制，同时保留起跳动量
+          const maxAirDelta = cfg.airAccel * cfg.airControlFactor * dt;
+          if (inputStrength > 0.05) {
+            const dvx = targetVx - this.vel.x;
+            const dvz = targetVz - this.vel.z;
+            const dvLen = Math.hypot(dvx, dvz);
+            if (dvLen <= maxAirDelta || dvLen < 1e-5) {
+              this.vel.x = targetVx;
+              this.vel.z = targetVz;
+            } else {
+              this.vel.x += (dvx / dvLen) * maxAirDelta;
+              this.vel.z += (dvz / dvLen) * maxAirDelta;
+            }
           }
         }
-      }
 
-      // 平滑朝向转向并计算急转角差（攻击过程中禁止瞬间转向）
-      if (allowTurn && inputStrength > 0.06) {
-        const desiredYaw = Math.atan2(wishDirX, wishDirZ);
-        turnAngleDelta = normalizeAngleRad(desiredYaw - this.facingYaw);
-        const turnRate = this.grounded ? cfg.turnSmoothSpeed : cfg.turnSmoothSpeed * 0.55;
-        const stepYaw = THREE.MathUtils.damp(0, turnAngleDelta, turnRate, dt);
-        this.facingYaw = normalizeAngleRad(this.facingYaw + stepYaw);
+        // 平滑朝向转向并计算急转角差（攻击过程中禁止自由瞬间转向）
+        if (allowTurn && inputStrength > 0.06) {
+          const desiredYaw = Math.atan2(wishDirX, wishDirZ);
+          turnAngleDelta = normalizeAngleRad(desiredYaw - this.facingYaw);
+          const turnRate = this.grounded ? cfg.turnSmoothSpeed : cfg.turnSmoothSpeed * 0.55;
+          const stepYaw = THREE.MathUtils.damp(0, turnAngleDelta, turnRate, dt);
+          this.facingYaw = normalizeAngleRad(this.facingYaw + stepYaw);
+        }
       }
     }
 
@@ -324,7 +492,7 @@ export class PlayerMovement {
     // 若碰撞完全阻停（如闪避撞树/撞护栏/撞深水边界），及时清除无效水平速度，避免“顶墙奔跑滑步”
     const actualMoveDist = Math.hypot(this.pos.x - prevX, this.pos.z - prevZ);
     const actualHorizontalSpeed = dt > 1e-5 ? actualMoveDist / dt : 0;
-    if (resolved.blockedBy !== 'none' && actualHorizontalSpeed < 0.25 && !justJumped) {
+    if (resolved.blockedBy !== 'none' && actualHorizontalSpeed < 0.25 && !justJumped && !canSlideDown) {
       this.vel.x *= 0.2;
       this.vel.z *= 0.2;
     }

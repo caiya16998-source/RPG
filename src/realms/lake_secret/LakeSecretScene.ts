@@ -9,7 +9,9 @@ import type {
   TemporaryAssetRecord,
 } from '../../engine/rendering/SceneLifecycle.ts';
 import {
+  OVERLOOK_EXIT_POSTS,
   buildDistantSnowMountains,
+  buildLakeWaterfalls,
   buildOverlookPlatformDecor,
   createGrassTuftGeometry,
   createLayeredBushGeometry,
@@ -23,12 +25,22 @@ import {
   setLakeSecretProceduralTextures,
 } from './LakeSecretAssets.ts';
 import {
+  LAKE_OVERLOOK_SPECS,
+  LAKE_ROAD_HALF_WIDTH,
+  LAKE_SIDE_BRANCH_SPECS,
+  LAKE_WATERFALL_SPECS,
+  queryLakeSecretRoad,
+  queryLakeSideBranch,
+} from './LakeSecretRoute.ts';
+import {
   LAKE_BRIDGE_SPEC,
+  LAKE_TERRAIN_MESH_SPEC,
   LAKE_WORLD_BOUNDS,
   buildLakeSecretTerrainMesh,
   getLakeBridgeDeckY,
   lakeSecretTerrainSampler,
   sampleLakeSecretTerrain,
+  sampleLakeSecretTerrainSlope,
 } from './LakeSecretTerrain.ts';
 import {
   createLakeSecretTextureBundle,
@@ -65,10 +77,10 @@ export const LAKE_SECRET_CAMERA_PRESETS: readonly CameraPreset[] = [
   {
     id: 'overlook',
     label: '观景台全景',
-    target: { x: 0, y: 2.2, z: 10 },
+    target: { x: 0, y: 12.0, z: 18 },
     yaw: Math.PI,
-    pitch: 0.21,
-    distance: 48,
+    pitch: 0.24,
+    distance: 78,
   },
   {
     id: 'bridge',
@@ -89,7 +101,7 @@ export const LAKE_SECRET_CAMERA_PRESETS: readonly CameraPreset[] = [
   {
     id: 'follow',
     label: '自由探索',
-    target: { x: 0, y: 4.8, z: 54 },
+    target: { x: 0, y: 23.4, z: 103.5 },
     yaw: Math.PI,
     pitch: 0.28,
     distance: 7.4,
@@ -127,11 +139,11 @@ export async function createLakeSecretScene(
     blockPassUnder: true,
   });
 
-  // 3. 构建手绘质感地形与清澈碧蓝梦幻湖面
-  const terrainMesh = buildLakeSecretTerrainMesh(140, textures);
+  // 3. 构建 260×260m (180×180 细分) 盆地环山手绘质感地形与清澈碧蓝梦幻湖面
+  const terrainMesh = buildLakeSecretTerrainMesh(LAKE_TERRAIN_MESH_SPEC.segments, textures);
   ctx.sceneManager.addToLayer('terrain', terrainMesh);
 
-  // 湖心岛中央开阔 BOSS 广场地面暖石纹环装饰（完全贴地、零障碍、增强未来战斗场地空间辨识度）
+  // 湖心岛中央开阔 BOSS 广场地面暖石纹环装饰
   const arenaRingMesh = buildIslandArenaInlayRing(textures);
   ctx.sceneManager.addToLayer('terrain', arenaRingMesh);
 
@@ -141,30 +153,48 @@ export async function createLakeSecretScene(
   );
   ctx.sceneManager.addToLayer('water', waterHandle.mesh);
 
-  // 4. 构建远景多脊雪山、暖石观景平台、通过 AssetManager 加载木桥与星辉传送门
+  // 4. 构建 360° 远景雪山天际线、山体瀑布群、山顶观景台、道路路界桩与木桥/传送门
   const mountains = buildDistantSnowMountains();
   ctx.sceneManager.addToLayer('environment', mountains);
+
+  const waterfallsHandle = buildLakeWaterfalls();
+  ctx.sceneManager.addToLayer('environment', waterfallsHandle.group);
 
   const platformDecor = buildOverlookPlatformDecor(textures);
   ctx.sceneManager.addToLayer('structures', platformDecor);
 
-  // 平台出口灯柱碰撞体（精准保留原坐标）
-  ctx.collisionWorld.addObstacle({
-    id: 'overlook_post_l',
-    kind: 'cylinder',
-    x: -3.1,
-    z: 48.2,
-    radius: 0.35,
-    label: '观景台灯柱',
-  });
-  ctx.collisionWorld.addObstacle({
-    id: 'overlook_post_r',
-    kind: 'cylinder',
-    x: 3.1,
-    z: 48.2,
-    radius: 0.35,
-    label: '观景台灯柱',
-  });
+  // 山顶观景台东向盘山路出口双灯柱碰撞体
+  for (const post of OVERLOOK_EXIT_POSTS) {
+    ctx.collisionWorld.addObstacle({
+      id: post.id,
+      kind: 'cylinder',
+      x: post.x,
+      z: post.z,
+      radius: 0.35,
+      minY: 21.0,
+      maxY: 25.0,
+      label: '观景台灯柱',
+    });
+  }
+
+  // 山顶观景台 P0 悬崖与后缘安全限位护栏（正北视野 100% 通透，但物理阻拦直跳悬崖抄近路）
+  const summit = LAKE_OVERLOOK_SPECS[0];
+  const guardrailSegments = 30;
+  for (let i = 0; i < guardrailSegments; i += 1) {
+    const ang = -Math.PI + (i / guardrailSegments) * Math.PI * 2;
+    // 保留正东盘山道路出口（ang ∈ [-0.52, 0.20] rad）完全畅通
+    if (ang >= -0.52 && ang <= 0.2) continue;
+    ctx.collisionWorld.addObstacle({
+      id: `summit_guard_${i}`,
+      kind: 'cylinder',
+      x: summit.x + Math.cos(ang) * 8.45,
+      z: summit.z + Math.sin(ang) * 8.45,
+      radius: 0.96,
+      minY: summit.y - 1.2,
+      maxY: summit.y + 3.0,
+      label: '观景台悬崖护栏',
+    });
+  }
 
   const bridgeAsset = await ctx.assetManager.loadModel('prop_lake_wooden_bridge');
   ctx.sceneManager.addToLayer('structures', bridgeAsset.scene);
@@ -275,6 +305,7 @@ export async function createLakeSecretScene(
 
     update(_dtSec: number, elapsedSec: number) {
       waterHandle.update(elapsedSec);
+      waterfallsHandle.update(elapsedSec);
       motesHandle.update(elapsedSec);
 
       if (portalGem) {
@@ -350,8 +381,8 @@ function buildAtmosphericMotes(initialPreset: QualityPreset): AtmosphericMotesHa
   ];
 
   for (let i = 0; i < maxCount; i += 1) {
-    const x = (rng() - 0.5) * 96;
-    const z = -26 + rng() * 88;
+    const x = (rng() - 0.5) * 190;
+    const z = -80 + rng() * 192;
     const ground = sampleLakeSecretTerrain(x, z);
     const baseY = Math.max(0.6, ground.height) + 1.1 + rng() * 5.8;
 
@@ -470,59 +501,104 @@ function buildLayeredFoliageAndRocks(
   const dummy = new THREE.Object3D();
   const color = new THREE.Color();
 
-  // 严格保护主视线走廊、观景台前方视野、木桥通行带、BOSS 战场与传送门周边
+  // 严格保护主盘山路、五大观景平台、支线通道、木桥通行带、瀑布水潭、BOSS 战场、传送门及 12 只湖泡精灵巡逻区
   const isProtectedClearZone = (x: number, z: number, extraMargin = 0): boolean => {
-    // 1. 观景台及其正北面向湖泊/木桥的扇形观景视野通道
-    if (Math.hypot(x, z - 54.5) < 8.8 + extraMargin) return true;
-    if (Math.abs(x) < 6.4 + extraMargin && z >= 34 && z <= 54.5) return true;
-    // 2. 木桥及两岸引桥观察带
+    // 1. 盘山主道路走廊（全长 6m 路面 + 两侧 1.8m 安全净空）
+    if (queryLakeSecretRoad(x, z).dist < LAKE_ROAD_HALF_WIDTH + 1.8 + extraMargin) return true;
+    // 2. 五大观景平台及其面向湖泊的前方观景视野扇区
+    for (const spec of LAKE_OVERLOOK_SPECS) {
+      if (Math.hypot(x - spec.x, z - spec.z) < spec.flatRadius + 2.2 + extraMargin) return true;
+    }
+    // 山顶观景台正北俯瞰全湖视野通道
+    if (Math.abs(x) < 12.0 + extraMargin && z >= 62 && z <= 104) return true;
+    // 3. 支线探索平台与瀑布水潭
+    const branchQ = queryLakeSideBranch(x, z);
+    if (branchQ && branchQ.distToWalkable < 1.8 + extraMargin) return true;
+    for (const br of LAKE_SIDE_BRANCH_SPECS) {
+      if (Math.hypot(x - br.endX, z - br.endZ) < br.plazaRadius + 1.8 + extraMargin) return true;
+    }
+    for (const wf of LAKE_WATERFALL_SPECS) {
+      if (Math.hypot(x - wf.baseX, z - wf.baseZ) < wf.poolRadius + 2.5 + extraMargin) return true;
+      if (Math.hypot(x - wf.topX, z - wf.topZ) < 6.0 + extraMargin) return true;
+    }
+    // 4. 木桥及两岸引桥观察带
     if (Math.abs(x) < 5.4 + extraMargin && z >= 10 && z <= 35) return true;
-    // 3. 湖心岛中央宽阔 BOSS 战斗区域（半径 15.2m 内绝不放置树木、巨石等障碍物）
+    // 5. 湖心岛中央宽阔 BOSS 战斗区域
     if (Math.hypot(x, z + 6.0) < 15.2 + extraMargin) return true;
-    // 4. 星辉传送门正面与两侧仪仗空间
+    // 6. 星辉传送门正面与两侧仪仗空间
     if (Math.hypot(x, z + 20.0) < 5.6 + extraMargin) return true;
+    // 7. 保护 12 只湖泡精灵出生点及 48 个巡逻航点（不生成树干与巨石挡路）
+    for (const sp of LAKE_SECRET_LAYOUT.normalEnemySpawns) {
+      if (Math.hypot(x - sp.position.x, z - sp.position.z) < 2.6 + extraMargin) return true;
+      for (const wp of sp.patrolWaypoints) {
+        if (Math.hypot(x - wp.x, z - wp.z) < 2.3 + extraMargin) return true;
+      }
+    }
     return false;
   };
 
-  // --- A. 群落式树木规划：粉樱花树 + 翠绿阔叶树 + 高挑松柏 ---
+  const sampleTreeFoot = (x: number, z: number, scale: number, maxSlopeDeg: number): number | null => {
+    const center = sampleLakeSecretTerrainSlope(x, z, 0.45);
+    if (center.slopeDeg > maxSlopeDeg) return null;
+    const r = 0.72 * scale;
+    const h1 = sampleLakeSecretTerrain(x + r, z).height;
+    const h2 = sampleLakeSecretTerrain(x - r, z).height;
+    const h3 = sampleLakeSecretTerrain(x, z + r).height;
+    const h4 = sampleLakeSecretTerrain(x, z - r).height;
+    const minY = Math.min(center.height, h1, h2, h3, h4);
+    const maxY = Math.max(center.height, h1, h2, h3, h4);
+    if (maxY - minY > 0.38) return null;
+    return minY;
+  };
+
+  // --- A. 群落式树木规划：粉樱花树 + 翠绿阔叶树 + 高挑松柏（严格按地形坡度与树基四向贴地筛选） ---
   const broadTreePos: Array<{ x: number; y: number; z: number; scale: number }> = [];
   const slenderTreePos: Array<{ x: number; y: number; z: number; scale: number }> = [];
   const blossomTreePos: Array<{ x: number; y: number; z: number; scale: number }> = [];
 
-  // 手工锚定标志性粉樱构图树位（夹道映衬观景台两翼、木桥东西湖湾与湖心岛外环）
+  // 手工锚定标志性粉樱构图树位（全部位于实测缓坡 <=19°，映衬观景台两翼、木桥东西湖湾与湖心岛外环）
   const heroBlossomAnchors: Array<[number, number, number]> = [
-    [-10.2, 51.8, 1.16],
-    [10.8, 51.0, 1.14],
-    [-14.5, 42.2, 1.04],
-    [14.0, 41.0, 1.06],
+    [-13.5, 108.0, 1.15],
+    [12.2, 108.5, 1.15],
     [-9.2, 32.2, 1.05],
-    [9.4, 31.8, 1.02],
-    [-16.8, 4.6, 1.1],
-    [16.4, 4.2, 1.06],
-    [-15.4, -18.2, 1.12],
-    [15.6, -17.8, 1.1],
-    [-26.5, 36.5, 1.08],
+    [9.8, 33.5, 1.02],
+    [-14.5, 1.5, 1.08],
+    [14.5, 1.0, 1.06],
     [27.2, 35.8, 1.1],
+    [-27.0, 35.0, 1.08],
+    [50.0, 18.0, 1.12],
+    [85.0, 52.0, 1.12],
+    [-36.0, 52.0, 1.1],
+    [38.0, 48.0, 1.1],
   ];
 
   for (const [bx, bz, bs] of heroBlossomAnchors) {
-    const sample = sampleLakeSecretTerrain(bx, bz);
-    if (sample.height > 0.55) {
-      blossomTreePos.push({ x: bx, y: sample.height, z: bz, scale: bs });
+    if (isProtectedClearZone(bx, bz, 0.2)) continue;
+    const footY = sampleTreeFoot(bx, bz, bs, 22.0);
+    if (footY !== null && footY > 0.55) {
+      blossomTreePos.push({ x: bx, y: footY, z: bz, scale: bs });
     }
   }
 
-  // 自然林地群落中心（东西两岸、南坡后翼与湖心岛外缘，形成疏密有致的自然林带）
+  // 自然林地群落中心（涵盖湖岸、东西南环抱山坡、北麓山林与湖心岛外缘，严格控制总面数 < 180K）
   const groveCenters: Array<{ x: number; z: number; radius: number; count: number; slenderRatio: number }> = [
-    { x: -24, z: 48, radius: 14, count: 14, slenderRatio: 0.35 },
-    { x: 25, z: 47, radius: 14, count: 14, slenderRatio: 0.35 },
-    { x: -38, z: 26, radius: 16, count: 14, slenderRatio: 0.45 },
-    { x: 39, z: 24, radius: 16, count: 14, slenderRatio: 0.45 },
-    { x: -46, z: -6, radius: 18, count: 10, slenderRatio: 0.55 },
-    { x: 48, z: -8, radius: 18, count: 10, slenderRatio: 0.55 },
-    { x: -17, z: -7, radius: 6, count: 4, slenderRatio: 0.25 },
-    { x: 17.5, z: -6, radius: 6, count: 4, slenderRatio: 0.25 },
-    { x: 0, z: 64, radius: 18, count: 10, slenderRatio: 0.45 },
+    { x: -24, z: 48, radius: 13, count: 7, slenderRatio: 0.35 },
+    { x: 25, z: 47, radius: 13, count: 7, slenderRatio: 0.35 },
+    { x: -38, z: 26, radius: 14, count: 7, slenderRatio: 0.45 },
+    { x: 39, z: 24, radius: 14, count: 7, slenderRatio: 0.45 },
+    { x: -46, z: -6, radius: 16, count: 6, slenderRatio: 0.55 },
+    { x: 48, z: -8, radius: 16, count: 6, slenderRatio: 0.55 },
+    { x: -17, z: -7, radius: 6, count: 3, slenderRatio: 0.25 },
+    { x: 17.5, z: -6, radius: 6, count: 3, slenderRatio: 0.25 },
+    // 山坡森林群落（随盆地地形抬升至 28m 高度线）
+    { x: -38, z: 86, radius: 22, count: 8, slenderRatio: 0.62 },
+    { x: 42, z: 88, radius: 22, count: 8, slenderRatio: 0.62 },
+    { x: 96, z: 42, radius: 20, count: 8, slenderRatio: 0.65 },
+    { x: 94, z: -18, radius: 20, count: 8, slenderRatio: 0.68 },
+    { x: -86, z: -14, radius: 22, count: 8, slenderRatio: 0.68 },
+    { x: -66, z: -74, radius: 22, count: 8, slenderRatio: 0.72 },
+    { x: 58, z: -82, radius: 22, count: 8, slenderRatio: 0.72 },
+    { x: 0, z: 118, radius: 22, count: 6, slenderRatio: 0.58 },
   ];
 
   const isTooCloseToTree = (x: number, z: number, minGap: number): boolean =>
@@ -532,21 +608,24 @@ function buildLayeredFoliageAndRocks(
 
   for (const grove of groveCenters) {
     let placed = 0;
-    for (let attempt = 0; attempt < grove.count * 8 && placed < grove.count; attempt += 1) {
+    for (let attempt = 0; attempt < grove.count * 18 && placed < grove.count; attempt += 1) {
       const a = rng() * Math.PI * 2;
       const r = Math.sqrt(rng()) * grove.radius;
       const x = grove.x + Math.cos(a) * r;
       const z = grove.z + Math.sin(a) * r;
       if (isProtectedClearZone(x, z, 0.4)) continue;
-      const sample = sampleLakeSecretTerrain(x, z);
-      if (sample.height < 0.72 || sample.height > 8.2) continue;
-      if (isTooCloseToTree(x, z, 4.1)) continue;
+      if (isTooCloseToTree(x, z, 4.3)) continue;
 
-      const scale = 0.84 + rng() * 0.48;
-      if (rng() < grove.slenderRatio) {
-        slenderTreePos.push({ x, y: sample.height, z, scale });
+      const isSlender = rng() < grove.slenderRatio;
+      const scale = 0.84 + rng() * 0.5;
+      const maxSlope = isSlender ? 26.0 : 22.0;
+      const footY = sampleTreeFoot(x, z, scale, maxSlope);
+      if (footY === null || footY < 0.72 || footY > 29.0) continue;
+
+      if (isSlender) {
+        slenderTreePos.push({ x, y: footY, z, scale });
       } else {
-        broadTreePos.push({ x, y: sample.height, z, scale });
+        broadTreePos.push({ x, y: footY, z, scale });
       }
       placed += 1;
     }
@@ -674,10 +753,10 @@ function buildLayeredFoliageAndRocks(
     0.75,
   );
 
-  // --- B. 群落式多簇灌木（优先依偎于树下、坡缘与景石旁，自然衔接地形） ---
+  // --- B. 群落式多簇灌木（依偎树下与缓坡缘，严禁悬空在 >28° 峭壁） ---
   const bushCoords: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number }> = [];
   const allTrees = [...blossomTreePos, ...broadTreePos, ...slenderTreePos];
-  for (let i = 0; i < allTrees.length && bushCoords.length < 64; i += 1) {
+  for (let i = 0; i < allTrees.length && bushCoords.length < 34; i += 1) {
     const t = allTrees[i];
     if (rng() > 0.65) continue;
     const angle = rng() * Math.PI * 2;
@@ -685,27 +764,41 @@ function buildLayeredFoliageAndRocks(
     const bx = t.x + Math.cos(angle) * dist;
     const bz = t.z + Math.sin(angle) * dist;
     if (isProtectedClearZone(bx, bz)) continue;
-    const sample = sampleLakeSecretTerrain(bx, bz);
-    if (sample.height < 0.48 || sample.height > 6.2) continue;
+    const slope = sampleLakeSecretTerrainSlope(bx, bz, 0.45);
+    if (slope.slopeDeg > 28.0 || slope.height < 0.48 || slope.height > 27.0) continue;
     const s = 0.65 + rng() * 0.62;
+    const edgeMinY = Math.min(
+      slope.height,
+      sampleLakeSecretTerrain(bx + 0.45, bz).height,
+      sampleLakeSecretTerrain(bx - 0.45, bz).height,
+      sampleLakeSecretTerrain(bx, bz + 0.45).height,
+      sampleLakeSecretTerrain(bx, bz - 0.45).height,
+    );
     bushCoords.push({
       x: bx,
-      y: sample.height,
+      y: edgeMinY - 0.04 * s,
       z: bz,
       sx: s * (1.0 + rng() * 0.3),
       sy: s * (0.72 + rng() * 0.35),
       sz: s * (0.95 + rng() * 0.25),
     });
   }
-  // 补充岸边小簇灌木
-  for (let i = 0; i < 140 && bushCoords.length < 72; i += 1) {
-    const x = (rng() - 0.5) * 98;
-    const z = -26 + rng() * 88;
+  // 补充岸边与盘山路缘缓坡小簇灌木
+  for (let i = 0; i < 320 && bushCoords.length < 40; i += 1) {
+    const x = (rng() - 0.5) * 195;
+    const z = -80 + rng() * 195;
     if (isProtectedClearZone(x, z)) continue;
-    const sample = sampleLakeSecretTerrain(x, z);
-    if (sample.height < 0.5 || sample.height > 4.8) continue;
+    const slope = sampleLakeSecretTerrainSlope(x, z, 0.45);
+    if (slope.slopeDeg > 28.0 || slope.height < 0.5 || slope.height > 24.0) continue;
     const s = 0.6 + rng() * 0.55;
-    bushCoords.push({ x, y: sample.height, z, sx: s * 1.1, sy: s * 0.82, sz: s });
+    const edgeMinY = Math.min(
+      slope.height,
+      sampleLakeSecretTerrain(x + 0.45, z).height,
+      sampleLakeSecretTerrain(x - 0.45, z).height,
+      sampleLakeSecretTerrain(x, z + 0.45).height,
+      sampleLakeSecretTerrain(x, z - 0.45).height,
+    );
+    bushCoords.push({ x, y: edgeMinY - 0.04 * s, z, sx: s * 1.1, sy: s * 0.82, sz: s });
   }
 
   const bushGeo = createLayeredBushGeometry();
@@ -734,22 +827,23 @@ function buildLayeredFoliageAndRocks(
   ctx.sceneManager.addToLayer('foliage', bushMesh);
   batches.push({ mesh: bushMesh, maxCount: bushCoords.length, minRatio: 0.45 });
 
-  // --- C. 自然成丛浅滩香蒲芦苇（按岸湾聚落分布，绝不遮挡木桥口） ---
+  // --- C. 自然成丛浅滩香蒲芦苇（按岸湾平缓湿岸聚落分布，限 <=31° 浅水与润沙带，绝不遮挡木桥口） ---
   const reedClumpSeeds: Array<[number, number]> = [
-    [-12, 28], [-22, 24], [-30, 18], [13, 28], [23, 23], [31, 16],
-    [-19, -2], [-18, -14], [19, -3], [17, -15], [-12, 11], [12, 10],
-    [-16, -24], [16, -23],
+    [-12, 29], [-22, 24], [-34, 17], [13, 29], [25, 22], [35, 15],
+    [-44, 11], [-46, -16], [44, 10], [44, -14], [-17, 2], [17, 2],
+    [-8, 31], [8, 31], [-6, -23], [6, -23],
   ];
   const reedCoords: Array<{ x: number; y: number; z: number; s: number }> = [];
   for (const [cx, cz] of reedClumpSeeds) {
     let added = 0;
-    for (let attempt = 0; attempt < 45 && added < 8 && reedCoords.length < 108; attempt += 1) {
-      const rx = cx + (rng() - 0.5) * 9.5;
-      const rz = cz + (rng() - 0.5) * 9.5;
-      if (Math.abs(rx) < 4.2 && rz >= 10 && rz <= 32) continue;
-      const sample = sampleLakeSecretTerrain(rx, rz);
-      if (sample.height < -0.32 || sample.height > 0.24) continue;
-      reedCoords.push({ x: rx, y: sample.height, z: rz, s: 0.8 + rng() * 0.5 });
+    for (let attempt = 0; attempt < 160 && added < 6 && reedCoords.length < 76; attempt += 1) {
+      const rx = cx + (rng() - 0.5) * 11.0;
+      const rz = cz + (rng() - 0.5) * 11.0;
+      if (Math.abs(rx) < 4.5 && rz >= 10 && rz <= 33) continue;
+      if (isProtectedClearZone(rx, rz, -0.5)) continue;
+      const slope = sampleLakeSecretTerrainSlope(rx, rz, 0.45);
+      if (slope.slopeDeg > 31.0 || slope.height < -0.22 || slope.height > 0.72) continue;
+      reedCoords.push({ x: rx, y: slope.height, z: rz, s: 0.78 + rng() * 0.48 });
       added += 1;
     }
   }
@@ -760,10 +854,10 @@ function buildLayeredFoliageAndRocks(
     roughness: 0.84,
     metalness: 0.01,
   });
-  const reedMesh = new THREE.InstancedMesh(reedGeo, reedMat, reedCoords.length);
+  const reedMesh = new THREE.InstancedMesh(reedGeo, reedMat, Math.max(1, reedCoords.length));
   reedCoords.forEach((r, idx) => {
-    dummy.position.set(r.x, r.y - 0.04, r.z);
-    dummy.rotation.set((rng() - 0.5) * 0.14, rng() * Math.PI * 2, (rng() - 0.5) * 0.14);
+    dummy.position.set(r.x, r.y - 0.12, r.z);
+    dummy.rotation.set((rng() - 0.5) * 0.12, rng() * Math.PI * 2, (rng() - 0.5) * 0.12);
     dummy.scale.set(r.s, r.s * (0.9 + rng() * 0.25), r.s);
     dummy.updateMatrix();
     reedMesh.setMatrixAt(idx, dummy.matrix);
@@ -776,17 +870,29 @@ function buildLayeredFoliageAndRocks(
   ctx.sceneManager.addToLayer('foliage', reedMesh);
   batches.push({ mesh: reedMesh, maxCount: reedCoords.length, minRatio: 0.45 });
 
-  // --- D. 成片弧叶草丛与多瓣野花群落（自然沿路径边与花树下聚落绽放） ---
-  const grassCoords: Array<{ x: number; y: number; z: number; s: number }> = [];
-  for (let i = 0; i < 600 && grassCoords.length < 230; i += 1) {
-    const x = (rng() - 0.5) * 90;
-    const z = -25 + rng() * 84;
-    if (Math.abs(x) < 2.9 && z >= 11 && z <= 53) continue;
-    if (Math.hypot(x, z - 54.5) < 8.0) continue;
-    if (Math.hypot(x, z + 6.0) < 12.6) continue;
-    const sample = sampleLakeSecretTerrain(x, z);
-    if (sample.height < 0.52 || sample.height > 5.0) continue;
-    grassCoords.push({ x, y: sample.height, z, s: 0.72 + rng() * 0.52 });
+  // --- D. 成片弧叶草丛与多瓣野花群落（严格限制 <=27° 缓坡与草坪，且不侵占盘山主路面与观景台） ---
+  const upVec = new THREE.Vector3(0, 1, 0);
+  const tiltNormal = new THREE.Vector3();
+  const tiltQuat = new THREE.Quaternion();
+  const yawQuat = new THREE.Quaternion();
+  const yAxis = new THREE.Vector3(0, 1, 0);
+
+  const grassCoords: Array<{ x: number; y: number; z: number; s: number; nx: number; ny: number; nz: number }> = [];
+  for (let i = 0; i < 1200 && grassCoords.length < 145; i += 1) {
+    const x = (rng() - 0.5) * 190;
+    const z = -78 + rng() * 190;
+    if (isProtectedClearZone(x, z, 0.0)) continue;
+    const slope = sampleLakeSecretTerrainSlope(x, z, 0.45);
+    if (slope.slopeDeg > 27.0 || slope.height < 0.52 || slope.height > 26.0) continue;
+    grassCoords.push({
+      x,
+      y: slope.height,
+      z,
+      s: 0.72 + rng() * 0.52,
+      nx: slope.normalX,
+      ny: slope.normalY,
+      nz: slope.normalZ,
+    });
   }
   const grassGeo = createGrassTuftGeometry();
   const grassMat = new THREE.MeshStandardMaterial({
@@ -798,8 +904,11 @@ function buildLayeredFoliageAndRocks(
   const grassMesh = new THREE.InstancedMesh(grassGeo, grassMat, grassCoords.length);
   const grassPalette = ['#57BC5B', '#6EC860', '#48A955', '#7CCF68'];
   grassCoords.forEach((g, idx) => {
-    dummy.position.set(g.x, g.y - 0.03, g.z);
-    dummy.rotation.set(0, rng() * Math.PI * 2, 0);
+    dummy.position.set(g.x, g.y - 0.04, g.z);
+    tiltNormal.set(g.nx * 0.35, 1.0 - (1.0 - g.ny) * 0.35, g.nz * 0.35).normalize();
+    tiltQuat.setFromUnitVectors(upVec, tiltNormal);
+    yawQuat.setFromAxisAngle(yAxis, rng() * Math.PI * 2);
+    dummy.quaternion.copy(tiltQuat).multiply(yawQuat);
     dummy.scale.set(g.s, g.s * (0.85 + rng() * 0.3), g.s);
     dummy.updateMatrix();
     grassMesh.setMatrixAt(idx, dummy.matrix);
@@ -812,29 +921,39 @@ function buildLayeredFoliageAndRocks(
   ctx.sceneManager.addToLayer('foliage', grassMesh);
   batches.push({ mesh: grassMesh, maxCount: grassCoords.length, minRatio: 0.35 });
 
-  // 野花以群落方式聚在道路两侧、花树下与岛屿边缘
-  const flowerCoords: Array<{ x: number; y: number; z: number; s: number; paletteIdx: number }> = [];
+  // 野花以群落方式聚在道路两侧缓坡、观景台外缘与岛屿边缘（严格 <=25°）
+  const flowerCoords: Array<{
+    x: number;
+    y: number;
+    z: number;
+    s: number;
+    paletteIdx: number;
+    nx: number;
+    ny: number;
+    nz: number;
+  }> = [];
   const flowerAnchors: Array<[number, number, number]> = [
     [-5.2, 44.5, 0], [5.4, 43.2, 1], [-5.8, 36.5, 2], [5.6, 35.8, 3],
-    [-9.8, 50.8, 1], [10.2, 50.0, 0], [-14.2, 34.5, 4], [13.8, 33.8, 2],
-    [-14.6, 5.2, 1], [14.8, 4.8, 0], [-14.8, -14.5, 2], [14.6, -15.2, 1],
+    [-11.8, 100.2, 1], [12.5, 92.5, 0], [74.5, 42.5, 4], [20.0, -75.0, 2],
+    [-56.5, -15.5, 1], [14.8, 4.8, 0], [-14.8, -14.5, 2], [14.6, -15.2, 1],
     [-16.2, -5.5, 3], [16.0, -6.2, 4], [-5.4, 9.2, 0], [5.6, 9.5, 1],
   ];
   for (const [fx, fz, pIdx] of flowerAnchors) {
-    for (let k = 0; k < 9 && flowerCoords.length < 144; k += 1) {
-      const x = fx + (rng() - 0.5) * 4.8;
-      const z = fz + (rng() - 0.5) * 4.8;
-      if (Math.abs(x) < 2.5 && z >= 11 && z <= 52) continue;
-      if (Math.hypot(x, z - 54.5) < 7.8) continue;
-      if (Math.hypot(x, z + 6.0) < 12.8) continue;
-      const sample = sampleLakeSecretTerrain(x, z);
-      if (sample.height < 0.55 || sample.height > 4.4) continue;
+    for (let k = 0; k < 24 && flowerCoords.length < 144; k += 1) {
+      const x = fx + (rng() - 0.5) * 6.4;
+      const z = fz + (rng() - 0.5) * 6.4;
+      if (isProtectedClearZone(x, z, 0.0)) continue;
+      const slope = sampleLakeSecretTerrainSlope(x, z, 0.45);
+      if (slope.slopeDeg > 25.0 || slope.height < 0.55 || slope.height > 25.0) continue;
       flowerCoords.push({
         x,
-        y: sample.height,
+        y: slope.height,
         z,
         s: 0.78 + rng() * 0.45,
         paletteIdx: (pIdx + (k % 2)) % 5,
+        nx: slope.normalX,
+        ny: slope.normalY,
+        nz: slope.normalZ,
       });
     }
   }
@@ -848,8 +967,11 @@ function buildLayeredFoliageAndRocks(
   const flowerMesh = new THREE.InstancedMesh(flowerGeo, flowerMat, flowerCoords.length);
   const flowerColors = ['#F8D54B', '#F48FB1', '#60B8F5', '#F7F3E3', '#C09BF5'];
   flowerCoords.forEach((f, idx) => {
-    dummy.position.set(f.x, f.y - 0.01, f.z);
-    dummy.rotation.set(0, rng() * Math.PI * 2, 0);
+    dummy.position.set(f.x, f.y - 0.02, f.z);
+    tiltNormal.set(f.nx * 0.35, 1.0 - (1.0 - f.ny) * 0.35, f.nz * 0.35).normalize();
+    tiltQuat.setFromUnitVectors(upVec, tiltNormal);
+    yawQuat.setFromAxisAngle(yAxis, rng() * Math.PI * 2);
+    dummy.quaternion.copy(tiltQuat).multiply(yawQuat);
     dummy.scale.set(f.s, f.s, f.s);
     dummy.updateMatrix();
     flowerMesh.setMatrixAt(idx, dummy.matrix);
@@ -862,8 +984,8 @@ function buildLayeredFoliageAndRocks(
   ctx.sceneManager.addToLayer('foliage', flowerMesh);
   batches.push({ mesh: flowerMesh, maxCount: flowerCoords.length, minRatio: 0.35 });
 
-  // --- E. 湖畔与岛缘苔藓景石（有机多面雕塑形态 + 精准碰撞注册） ---
-  const rockAnchors: Array<[number, number, number]> = [
+  // --- E. 湖畔、山腰与岛缘苔藓景石（严控坡度 <=46° 且取下坡包络最低点扎根入土，杜绝山腰悬空） ---
+  const rawRockAnchors: Array<[number, number, number]> = [
     [-11.5, 44.0, 1.35],
     [12.2, 43.0, 1.2],
     [-16.0, 35.5, 1.45],
@@ -880,7 +1002,23 @@ function buildLayeredFoliageAndRocks(
     [22.0, 28.5, 1.35],
     [-16.8, -11.5, 1.05],
     [16.6, -12.0, 1.1],
+    // 山腰与两处瀑布落水潭两侧跌水景石（避开路面与 >46° 峭壁悬挑）
+    [72.5, 52.0, 1.75],
+    [89.5, 36.0, 1.9],
+    [18.0, -78.0, 2.0],
+    [-73.0, -18.0, 1.8],
+    [-68.0, -64.0, 1.7],
+    [22.0, 108.0, 1.85],
+    [-18.5, 110.0, 1.8],
+    [29.6, -73.2, 1.85],
+    [36.6, -72.4, 1.85],
+    [78.4, -22.8, 1.65],
+    [78.8, -29.4, 1.65],
   ];
+  const rockAnchors = rawRockAnchors.filter(([rx, rz]) => {
+    if (isProtectedClearZone(rx, rz, 0.2)) return false;
+    return sampleLakeSecretTerrainSlope(rx, rz, 0.45).slopeDeg <= 46.0;
+  });
 
   const rockGeo = createSculptedBoulderGeometry();
   const rockMat = new THREE.MeshStandardMaterial({
@@ -898,9 +1036,17 @@ function buildLayeredFoliageAndRocks(
 
   const rockTints = ['#CFD6DC', '#C2CCD4', '#D7D2C6', '#BAC6CE'];
   rockAnchors.forEach(([rx, rz, rs], idx) => {
-    const sample = sampleLakeSecretTerrain(rx, rz);
-    dummy.position.set(rx, sample.height + rs * 0.2, rz);
-    dummy.rotation.set(idx * 0.18, idx * 1.3, (idx % 3 - 1) * 0.1);
+    const center = sampleLakeSecretTerrain(rx, rz);
+    const probeR = rs * 0.65;
+    const minPeriY = Math.min(
+      center.height,
+      sampleLakeSecretTerrain(rx + probeR, rz).height,
+      sampleLakeSecretTerrain(rx - probeR, rz).height,
+      sampleLakeSecretTerrain(rx, rz + probeR).height,
+      sampleLakeSecretTerrain(rx, rz - probeR).height,
+    );
+    dummy.position.set(rx, minPeriY + rs * 0.14, rz);
+    dummy.rotation.set(idx * 0.18, idx * 1.3, ((idx % 3) - 1) * 0.1);
     dummy.scale.set(rs * 1.18, rs * 0.78, rs * 0.96);
     dummy.updateMatrix();
     rockMesh.setMatrixAt(idx, dummy.matrix);

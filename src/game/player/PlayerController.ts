@@ -84,6 +84,7 @@ export class PlayerController {
     collisionWorld: CollisionWorld,
     combatModifiers?: PlayerCombatModifiers,
     combatOverride?: CombatAnimationOverride | null,
+    heavyChargeRatio = 0,
   ): PlayerRuntimeSnapshot {
     const step = this.movement.step(dtSec, command, cameraYaw, collisionWorld, combatModifiers);
 
@@ -102,6 +103,7 @@ export class PlayerController {
       turnAngleDelta: step.turnAngleDelta,
       heightAboveGround: step.heightAboveGround,
       combatOverride,
+      heavyChargeRatio,
     });
 
     this.lastSnapshot = {

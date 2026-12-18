@@ -8,6 +8,8 @@ export interface CombatTarget {
   readonly isTemporaryTestTarget: boolean;
   readonly position: { x: number; y: number; z: number };
   readonly hitRadius: number;
+  /** 实体物理碰撞半径（可选；未设置时按 hitRadius * 0.72 估算） */
+  readonly bodyRadius?: number;
   readonly hitHeight: number;
   readonly maxHp: number;
   readonly defense: number;
@@ -32,7 +34,8 @@ const _tmpPos = new THREE.Vector3();
 const _tmpScale = new THREE.Vector3(1, 1, 1);
 const _tmpMatrix = new THREE.Matrix4();
 const _baseTint = new THREE.Color(0xffffff);
-const _hitFlashTint = new THREE.Color(0xffd27d);
+const _hitFlashTint = new THREE.Color(0xffdfa0);
+const _heavyHitFlashTint = new THREE.Color(0xffaa44);
 const _defeatedTint = new THREE.Color(0xb8c0cc);
 
 function normalizeAndPaintDummyPart(
@@ -207,20 +210,31 @@ export class TrainingDummyBatch {
     yaw: number,
     tiltX: number,
     tiltZ: number,
+    squash = 0,
   ): void {
     if (this.disposed) return;
+    const scaleY = Math.max(0.84, 1 - squash * 0.14);
+    const scaleXZ = 1 + squash * 0.1;
     _tmpPos.set(posX, posY, posZ);
     _tmpEuler.set(tiltX, yaw, tiltZ, 'YXZ');
     _tmpQuat.setFromEuler(_tmpEuler);
+    _tmpScale.set(scaleXZ, scaleY, scaleXZ);
     _tmpMatrix.compose(_tmpPos, _tmpQuat, _tmpScale);
     this.mesh.setMatrixAt(index, _tmpMatrix);
     this.mesh.instanceMatrix.needsUpdate = true;
   }
 
-  setInstanceTint(index: number, flashIntensity: number, defeated: boolean): void {
+  setInstanceTint(
+    index: number,
+    flashIntensity: number,
+    defeated: boolean,
+    isHeavyFlash = false,
+  ): void {
     if (this.disposed) return;
     if (flashIntensity > 0.005) {
-      _tmpColor.copy(_baseTint).lerp(_hitFlashTint, Math.min(1, flashIntensity * 1.4));
+      _tmpColor
+        .copy(_baseTint)
+        .lerp(isHeavyFlash ? _heavyHitFlashTint : _hitFlashTint, Math.min(1, flashIntensity * 1.45));
     } else if (defeated) {
       _tmpColor.copy(_defeatedTint);
     } else {
@@ -263,6 +277,7 @@ export class TrainingDummy implements CombatTarget {
   public readonly isTemporaryTestTarget = true as const;
   public readonly position: { x: number; y: number; z: number };
   public readonly hitRadius = 0.62;
+  public readonly bodyRadius = 0.44;
   public readonly hitHeight = 1.65;
   public readonly maxHp: number;
   public readonly defense: number;
@@ -280,6 +295,9 @@ export class TrainingDummy implements CombatTarget {
   private wobbleDirX = 0;
   private wobbleDirZ = 1;
   private flashSec = 0;
+  private flashDurationSec = 0.14;
+  private lastHitWasHeavy = false;
+  private impactSquash = 0;
   private defeatedTilt = 0;
   private tiltX = 0;
   private tiltZ = 0;
@@ -364,12 +382,29 @@ export class TrainingDummy implements CombatTarget {
 
     const cosY = Math.cos(-this.baseYaw);
     const sinY = Math.sin(-this.baseYaw);
-    this.wobbleDirX = nx * cosY - nz * sinY;
-    this.wobbleDirZ = nx * sinY + nz * cosY;
-    this.wobbleAmp = Math.min(0.55, (isHeavy ? 0.42 : 0.24) + knockback * 0.14);
-    this.wobblePhase = 0;
-    this.flashSec = isHeavy ? 0.22 : 0.14;
-    this.syncVisualState(0.65);
+    const nextDirX = nx * cosY - nz * sinY;
+    const nextDirZ = nx * sinY + nz * cosY;
+
+    // 连续受击平滑融合受击方向与振幅，避免高频三连击相互覆盖造成瞬移抖动
+    if (this.wobbleAmp > 0.05) {
+      const bx = this.wobbleDirX * 0.35 + nextDirX * 0.65;
+      const bz = this.wobbleDirZ * 0.35 + nextDirZ * 0.65;
+      const bl = Math.hypot(bx, bz) || 1;
+      this.wobbleDirX = bx / bl;
+      this.wobbleDirZ = bz / bl;
+    } else {
+      this.wobbleDirX = nextDirX;
+      this.wobbleDirZ = nextDirZ;
+      this.wobblePhase = 0;
+    }
+
+    const hitImpulse = (isHeavy ? 0.44 : 0.24) + knockback * 0.16;
+    this.wobbleAmp = Math.min(0.62, Math.max(this.wobbleAmp * 0.68, hitImpulse));
+    this.impactSquash = Math.min(1.0, isHeavy ? 0.95 : 0.48);
+    this.lastHitWasHeavy = isHeavy;
+    this.flashDurationSec = isHeavy ? 0.24 : 0.14;
+    this.flashSec = this.flashDurationSec;
+    this.syncVisualState(isHeavy ? 0.85 : 0.58);
   }
 
   reset(): void {
@@ -378,6 +413,9 @@ export class TrainingDummy implements CombatTarget {
     this.wobbleAmp = 0;
     this.wobblePhase = 0;
     this.flashSec = 0;
+    this.flashDurationSec = 0.14;
+    this.lastHitWasHeavy = false;
+    this.impactSquash = 0;
     this.defeatedTilt = 0;
     this.tiltX = 0;
     this.tiltZ = 0;
@@ -390,7 +428,15 @@ export class TrainingDummy implements CombatTarget {
     let flashIntensity = 0;
     if (this.flashSec > 0) {
       this.flashSec = Math.max(0, this.flashSec - dt);
-      flashIntensity = this.flashSec > 0 ? 0.65 * (this.flashSec / 0.22) : 0;
+      const denom = Math.max(0.05, this.flashDurationSec);
+      flashIntensity =
+        this.flashSec > 0 ? (this.lastHitWasHeavy ? 0.85 : 0.58) * (this.flashSec / denom) : 0;
+    }
+
+    if (this.impactSquash > 0.002) {
+      this.impactSquash = THREE.MathUtils.damp(this.impactSquash, 0, 14, dt);
+    } else {
+      this.impactSquash = 0;
     }
 
     if (!this.isAlive()) {
@@ -402,8 +448,8 @@ export class TrainingDummy implements CombatTarget {
     }
 
     if (this.wobbleAmp > 0.002) {
-      this.wobblePhase += dt * 26;
-      this.wobbleAmp = THREE.MathUtils.damp(this.wobbleAmp, 0, 7.5, dt);
+      this.wobblePhase += dt * 24;
+      this.wobbleAmp = THREE.MathUtils.damp(this.wobbleAmp, 0, 7.2, dt);
       const swing = Math.sin(this.wobblePhase) * this.wobbleAmp;
       this.tiltX = this.wobbleDirZ * swing;
       this.tiltZ = -this.wobbleDirX * swing;
@@ -435,7 +481,10 @@ export class TrainingDummy implements CombatTarget {
   }
 
   private syncVisualState(flashIntensity: number): void {
+    const scaleY = Math.max(0.84, 1 - this.impactSquash * 0.14);
+    const scaleXZ = 1 + this.impactSquash * 0.1;
     this.bodyPivot.rotation.set(this.tiltX, 0, this.tiltZ);
+    this.bodyPivot.scale.set(scaleXZ, scaleY, scaleXZ);
     if (this.batchBinding) {
       this.batchBinding.batch.setInstanceTransform(
         this.batchBinding.instanceIndex,
@@ -445,14 +494,18 @@ export class TrainingDummy implements CombatTarget {
         this.baseYaw,
         this.tiltX,
         this.tiltZ,
+        this.impactSquash,
       );
       this.batchBinding.batch.setInstanceTint(
         this.batchBinding.instanceIndex,
         flashIntensity,
         !this.isAlive(),
+        this.lastHitWasHeavy,
       );
     } else if (this.standaloneMaterial) {
-      this.standaloneMaterial.emissive.setHex(flashIntensity > 0 ? 0xffb74d : 0x000000);
+      this.standaloneMaterial.emissive.setHex(
+        flashIntensity > 0 ? (this.lastHitWasHeavy ? 0xff9800 : 0xffcc66) : 0x000000,
+      );
       this.standaloneMaterial.emissiveIntensity = flashIntensity;
     }
   }

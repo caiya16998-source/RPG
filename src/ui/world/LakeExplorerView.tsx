@@ -12,6 +12,9 @@ import {
   SlidersHorizontal,
   Sword,
   Target,
+  Volume2,
+  VolumeX,
+  Waves,
   Wind,
 } from 'lucide-react';
 import { QUALITY_ORDER, QUALITY_PRESETS } from '../../data/quality.data.ts';
@@ -55,6 +58,14 @@ const ANIMATION_STATE_LABELS: Record<UnifiedPlayerAnimationState, string> = {
   HitReact: '受击反馈',
 };
 
+const ENEMY_STATE_LABELS: Record<string, string> = {
+  Alert: '警戒',
+  Chase: '追击',
+  Attack: '蓄力弹撞',
+  Stagger: '失衡',
+  Return: '回归',
+};
+
 export function LakeExplorerView({
   assetManager,
   networkPaused,
@@ -74,6 +85,8 @@ export function LakeExplorerView({
   const [initError, setInitError] = useState<string | null>(null);
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [showStatsDrawer, setShowStatsDrawer] = useState(false);
+  const [audioMuted, setAudioMuted] = useState(false);
+  const [resettingRealmEntities, setResettingRealmEntities] = useState(false);
   const [stickKnob, setStickKnob] = useState<{ x: number; y: number; active: boolean }>({
     x: 0,
     y: 0,
@@ -170,6 +183,7 @@ export function LakeExplorerView({
       ) {
         e.preventDefault();
       }
+      lifecycleRef.current?.unlockAudio();
       desktopInputRef.current?.handleKeyDown(e.code, e.repeat);
     };
 
@@ -203,6 +217,7 @@ export function LakeExplorerView({
 
   // Canvas 指针事件：按 pointerType 自动分流 PC 鼠标（左键轻点普攻/长按重击/拖拽视角，右键格挡）与手机滑屏/双指捏合
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    lifecycleRef.current?.unlockAudio();
     e.currentTarget.setPointerCapture(e.pointerId);
     if (e.pointerType === 'mouse') {
       desktopInputRef.current?.handlePointerDown(e.pointerId, e.clientX, e.clientY, e.button);
@@ -241,6 +256,24 @@ export function LakeExplorerView({
   const surfaceLabel = telemetry ? SURFACE_TYPE_LABELS[telemetry.surfaceType] : '加载中';
   const playerSnap = telemetry?.player ?? null;
   const combatSnap = telemetry?.combat ?? null;
+  const enemySnap = telemetry?.enemies ?? null;
+  const bossSnap = telemetry?.boss ?? null;
+  const bossHpPct = bossSnap
+    ? Math.max(0, Math.min(100, (bossSnap.hp / Math.max(1, bossSnap.maxHp)) * 100))
+    : 0;
+  const bossStatusBadge = bossSnap
+    ? bossSnap.isAwakening
+      ? '湖心岛现身'
+      : bossSnap.isPhaseTransitioning
+        ? '狂暴觉醒！'
+        : bossSnap.isStaggered
+          ? '失衡破防！'
+          : bossSnap.attackSubPhase === 'telegraph' && bossSnap.activeAttackName
+            ? `蓄力 · ${bossSnap.activeAttackName}`
+            : bossSnap.isEnraged
+              ? '狂暴阶段'
+              : null
+    : null;
   const animLabel = playerSnap ? ANIMATION_STATE_LABELS[playerSnap.animationState] : '待机';
   const canDoubleJump = playerSnap?.canDoubleJump ?? false;
   const dodgeCoolingDown = (playerSnap?.dodgeCooldownRemaining ?? 0) > 0.05;
@@ -287,13 +320,19 @@ export function LakeExplorerView({
       {!initError && combatSnap && lifecycleRef.current && (
         <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
           {combatSnap.targets.map((target) => {
+            if (target.hideHpBar) return null;
+            const isFormalEnemy = target.kind === 'normal_enemy';
+            const barOffsetY = isFormalEnemy ? 1.68 : 2.02;
             const proj = lifecycleRef.current?.projectWorldPoint(
               target.position.x,
-              target.position.y + 2.02,
+              target.position.y + barOffsetY,
               target.position.z,
             );
             if (!proj || !proj.visible) return null;
             const hpPct = Math.max(0, Math.min(100, (target.hp / Math.max(1, target.maxHp)) * 100));
+            const aiBadge =
+              isFormalEnemy && target.aiState ? ENEMY_STATE_LABELS[target.aiState] : undefined;
+            const isTelegraphing = (target.telegraphProgress ?? 0) > 0.01;
             return (
               <div
                 key={target.id}
@@ -302,17 +341,36 @@ export function LakeExplorerView({
                 }}
                 className="absolute top-0 left-0 flex flex-col items-center"
               >
-                <div className="rounded-md bg-slate-900/82 px-2 py-0.5 text-[10px] font-semibold text-white border border-white/15 whitespace-nowrap shadow-sm">
+                <div
+                  className={`rounded-md px-2 py-0.5 text-[10px] font-semibold text-white border whitespace-nowrap shadow-sm ${
+                    isTelegraphing
+                      ? 'bg-rose-700/92 border-amber-200/70'
+                      : isFormalEnemy
+                        ? 'bg-sky-950/86 border-cyan-300/35'
+                        : 'bg-slate-900/82 border-white/15'
+                  }`}
+                >
                   <span>{target.name}</span>
-                  <span className="ml-1.5 text-amber-200 tabular-nums">
-                    {target.defeated ? '已失效' : `${target.hp}/${target.maxHp}`}
+                  {aiBadge && !target.defeated && (
+                    <span className="ml-1.5 text-amber-200">{aiBadge}</span>
+                  )}
+                  <span className="ml-1.5 text-cyan-200 tabular-nums">
+                    {target.defeated
+                      ? isFormalEnemy
+                        ? '已击败'
+                        : '已失效'
+                      : `${target.hp}/${target.maxHp}`}
                   </span>
                 </div>
                 <div className="mt-0.5 h-1.5 w-24 overflow-hidden rounded-full bg-slate-900/80 border border-white/15">
                   <div
                     style={{ width: `${hpPct}%` }}
                     className={`h-full transition-[width] duration-100 ${
-                      target.defeated ? 'bg-slate-500' : 'bg-rose-500'
+                      target.defeated
+                        ? 'bg-slate-500'
+                        : isFormalEnemy
+                          ? 'bg-cyan-400'
+                          : 'bg-rose-500'
                     }`}
                   />
                 </div>
@@ -424,6 +482,33 @@ export function LakeExplorerView({
               )}
             </div>
           )}
+
+          {/* 湖泊秘境普通怪与首领进度（永久击败持久化） */}
+          {enemySnap && enemySnap.totalCount > 0 && (
+            <div className="flex flex-wrap items-center gap-2 text-[11px] text-cyan-200 border-t border-white/10 pt-1">
+              <span className="whitespace-nowrap tabular-nums">
+                湖泡精灵 已击败 {enemySnap.defeatedCount}/{enemySnap.totalCount}
+                {enemySnap.aliveCount > 0 ? ` · 尚存 ${enemySnap.aliveCount} 只` : ''}
+              </span>
+              {(enemySnap.allNormalEnemiesDefeated || bossSnap?.permanentlyDefeated) && (
+                <span
+                  className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap ${
+                    bossSnap?.permanentlyDefeated
+                      ? 'bg-emerald-500/25 border-emerald-300/45 text-emerald-200'
+                      : bossSnap?.isEnraged
+                        ? 'bg-sky-500/30 border-cyan-300/60 text-cyan-100'
+                        : 'bg-amber-500/25 border-amber-300/50 text-amber-200'
+                  }`}
+                >
+                  {bossSnap?.permanentlyDefeated
+                    ? '深湖巨鳄 已击败'
+                    : bossSnap?.visible
+                      ? `首领现身 · ${bossSnap.displayTitle}`
+                      : '普通怪全清 · 首领即将现身'}
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
         {/* 右上状态提醒：碰撞边界/深水禁入 或 最近一次战斗命中/格挡反馈 */}
@@ -446,6 +531,131 @@ export function LakeExplorerView({
           )}
         </div>
       </div>
+
+      {/* 深湖巨鳄专属顶部中央 BOSS 血条（仅登场后至击败消散前显示，不遮挡中央战斗视野） */}
+      {!initError && bossSnap && bossSnap.visible && (
+        <div
+          aria-label="首领生命值"
+          className="pointer-events-none absolute top-[6.2rem] sm:top-3 left-1/2 z-20 w-[min(90vw,420px)] -translate-x-1/2"
+        >
+          <div
+            className={`rounded-xl border px-4 py-2 text-white shadow-md ${
+              bossSnap.isEnraged
+                ? 'bg-slate-950/88 border-cyan-300/60'
+                : 'bg-slate-900/86 border-sky-300/35'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-xs sm:text-sm font-bold tracking-wide text-white whitespace-nowrap">
+                  {bossSnap.displayTitle}
+                </span>
+                {bossStatusBadge && (
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap ${
+                      bossSnap.attackSubPhase === 'telegraph'
+                        ? 'bg-rose-600/90 text-amber-100'
+                        : bossSnap.isStaggered
+                          ? 'bg-amber-500/90 text-slate-950'
+                          : bossSnap.isEnraged || bossSnap.isPhaseTransitioning
+                            ? 'bg-cyan-500/85 text-slate-950'
+                            : 'bg-sky-600/85 text-white'
+                    }`}
+                  >
+                    {bossStatusBadge}
+                  </span>
+                )}
+              </div>
+              <span className="text-[11px] font-semibold text-cyan-200 tabular-nums whitespace-nowrap">
+                {bossSnap.hp} / {bossSnap.maxHp}
+              </span>
+            </div>
+
+            <div className="relative mt-1.5 h-2.5 w-full overflow-hidden rounded-full bg-slate-800/95 border border-white/15">
+              <div
+                style={{ width: `${bossHpPct}%` }}
+                className={`h-full transition-[width] duration-100 ${
+                  bossSnap.isEnraged
+                    ? 'bg-gradient-to-r from-sky-500 via-cyan-400 to-amber-300'
+                    : 'bg-gradient-to-r from-teal-500 via-cyan-400 to-emerald-300'
+                }`}
+              />
+              {/* 50% 狂暴阶段切换刻度线 */}
+              <div
+                aria-hidden="true"
+                className="absolute top-0 bottom-0 left-1/2 w-px bg-white/45"
+              />
+            </div>
+          </div>
+
+          {/* 统一动态 BOSS 招式预警倒计时条（直接读取 BOSS 单一状态机时间轴，绝不独立起定时器） */}
+          {bossSnap.attackSubPhase === 'telegraph' &&
+            bossSnap.activeAttackId &&
+            bossSnap.telegraphRemainingSec > 0 && (
+              <div
+                role="alert"
+                aria-label="首领招式预警倒计时"
+                className={`mt-1.5 rounded-xl border px-3.5 py-2 text-white shadow-md ${
+                  bossSnap.activeAttackId === 'boss_bite'
+                    ? 'bg-slate-950/92 border-rose-400/75'
+                    : bossSnap.activeAttackId === 'boss_tail_sweep'
+                      ? 'bg-slate-950/92 border-amber-400/75'
+                      : 'bg-slate-950/92 border-cyan-400/75'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    {bossSnap.activeAttackId === 'boss_bite' ? (
+                      <Flame className="h-3.5 w-3.5 shrink-0 text-rose-400" aria-hidden="true" />
+                    ) : bossSnap.activeAttackId === 'boss_tail_sweep' ? (
+                      <RotateCcw className="h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
+                    ) : (
+                      <Waves className="h-3.5 w-3.5 shrink-0 text-cyan-300" aria-hidden="true" />
+                    )}
+                    <span className="font-bold tracking-wide text-white whitespace-nowrap">
+                      {bossSnap.activeAttackName}
+                    </span>
+                    <span className="text-[10px] text-slate-300 whitespace-nowrap">
+                      {bossSnap.activeAttackId === 'boss_bite'
+                        ? '侧闪 / 正面举盾'
+                        : bossSnap.activeAttackId === 'boss_tail_sweep'
+                          ? '跳跃 / 闪避脱离'
+                          : '跳跃越浪 / 远闪'}
+                    </span>
+                  </div>
+                  <span
+                    className={`font-bold tabular-nums whitespace-nowrap ${
+                      bossSnap.activeAttackId === 'boss_bite'
+                        ? 'text-rose-300'
+                        : bossSnap.activeAttackId === 'boss_tail_sweep'
+                          ? 'text-amber-300'
+                          : 'text-cyan-200'
+                    }`}
+                  >
+                    {bossSnap.telegraphRemainingSec.toFixed(1)}s
+                  </span>
+                </div>
+                <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/15">
+                  <div
+                    style={{
+                      width: `${Math.max(
+                        0,
+                        Math.min(100, (1 - bossSnap.telegraphProgress) * 100),
+                      )}%`,
+                    }}
+                    className={`h-full ${
+                      bossSnap.activeAttackId === 'boss_bite'
+                        ? 'bg-gradient-to-r from-rose-500 via-orange-400 to-amber-300'
+                        : bossSnap.activeAttackId === 'boss_tail_sweep'
+                          ? 'bg-gradient-to-r from-orange-500 via-amber-400 to-yellow-200'
+                          : 'bg-gradient-to-r from-cyan-500 via-sky-400 to-teal-200'
+                    }`}
+                  />
+                </div>
+              </div>
+            )}
+        </div>
+      )}
 
       {/* 手机端双拇指专属操作布局：左下虚拟摇杆 + 右下战斗与移动动作弧形区（pointerId 严格隔离，安全区适配） */}
       {isMobile && !initError && (
@@ -584,6 +794,7 @@ export function LakeExplorerView({
                 type="button"
                 onPointerDown={(e) => {
                   e.stopPropagation();
+                  lifecycleRef.current?.unlockAudio();
                   e.currentTarget.setPointerCapture(e.pointerId);
                   mobileInputRef.current?.startAttackTouch(e.pointerId);
                 }}
@@ -750,6 +961,21 @@ export function LakeExplorerView({
               </button>
               <button
                 type="button"
+                disabled={resettingRealmEntities}
+                onClick={() => {
+                  if (resettingRealmEntities || !lifecycleRef.current) return;
+                  setResettingRealmEntities(true);
+                  void lifecycleRef.current.resetRealmEnemiesAndBoss().finally(() => {
+                    setResettingRealmEntities(false);
+                  });
+                }}
+                className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-cyan-500/20 border border-cyan-300/35 px-2.5 py-1 text-xs font-medium text-cyan-100 hover:bg-cyan-500/32 disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <RotateCcw className="h-3.5 w-3.5 text-cyan-300" aria-hidden="true" />
+                {resettingRealmEntities ? '重置中...' : '重置怪与BOSS'}
+              </button>
+              <button
+                type="button"
                 onClick={() => lifecycleRef.current?.triggerDummyTestStrike()}
                 className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1 text-xs text-slate-100 hover:bg-white/18 cursor-pointer whitespace-nowrap shrink-0"
               >
@@ -763,6 +989,24 @@ export function LakeExplorerView({
               >
                 <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                 回观景台
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  lifecycleRef.current?.unlockAudio();
+                  const next = !audioMuted;
+                  setAudioMuted(next);
+                  lifecycleRef.current?.setAudioMuted(next);
+                }}
+                aria-label={audioMuted ? '开启战斗音效' : '静音战斗音效'}
+                className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1 text-xs text-slate-100 hover:bg-white/18 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                {audioMuted ? (
+                  <VolumeX className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                ) : (
+                  <Volume2 className="h-3.5 w-3.5 text-emerald-300" aria-hidden="true" />
+                )}
+                {audioMuted ? '静音' : '音效'}
               </button>
               <button
                 type="button"

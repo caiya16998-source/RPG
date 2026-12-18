@@ -27,7 +27,7 @@
       "key": "boss_deep_lake_croc",
       "scope": "lake_secret",
       "category": "boss",
-      "glbUrl": "/assets/models/lake_secret/deep_lake_croc.glb",
+      "glbUrl": "/assets/models/lake_secret/deep_lake_crocodile.glb",
       "externalEnabled": false,
       "proceduralFallbackKey": "procedural_deep_lake_croc",
       "scale": 1.0,
@@ -97,12 +97,120 @@
       "loop": false
     },
     {
+      "key": "sfx_heavy_charge",
+      "scope": "global",
+      "category": "sfx",
+      "url": "/assets/audio/sfx/heavy_charge.ogg",
+      "externalEnabled": false,
+      "proceduralSynthKey": "synth_sfx_heavy_charge",
+      "loop": false
+    },
+    {
+      "key": "sfx_heavy_release",
+      "scope": "global",
+      "category": "sfx",
+      "url": "/assets/audio/sfx/heavy_release.ogg",
+      "externalEnabled": false,
+      "proceduralSynthKey": "synth_sfx_heavy_release",
+      "loop": false
+    },
+    {
+      "key": "sfx_sword_hit",
+      "scope": "global",
+      "category": "sfx",
+      "url": "/assets/audio/sfx/sword_hit.ogg",
+      "externalEnabled": false,
+      "proceduralSynthKey": "synth_sfx_sword_hit",
+      "loop": false
+    },
+    {
       "key": "sfx_shield_block",
       "scope": "global",
       "category": "sfx",
       "url": "/assets/audio/sfx/shield_block.ogg",
       "externalEnabled": false,
       "proceduralSynthKey": "synth_sfx_shield_block",
+      "loop": false
+    },
+    {
+      "key": "sfx_player_hit",
+      "scope": "global",
+      "category": "sfx",
+      "url": "/assets/audio/sfx/player_hit.ogg",
+      "externalEnabled": false,
+      "proceduralSynthKey": "synth_sfx_player_hit",
+      "loop": false
+    },
+    {
+      "key": "sfx_dodge_whoosh",
+      "scope": "global",
+      "category": "sfx",
+      "url": "/assets/audio/sfx/dodge_whoosh.ogg",
+      "externalEnabled": false,
+      "proceduralSynthKey": "synth_sfx_dodge_whoosh",
+      "loop": false
+    },
+    {
+      "key": "sfx_boss_awakening",
+      "scope": "lake_secret",
+      "category": "sfx",
+      "url": "/assets/audio/sfx/boss_awakening.ogg",
+      "externalEnabled": false,
+      "proceduralSynthKey": "synth_sfx_boss_awakening",
+      "loop": false
+    },
+    {
+      "key": "sfx_boss_bite",
+      "scope": "lake_secret",
+      "category": "sfx",
+      "url": "/assets/audio/sfx/boss_bite.ogg",
+      "externalEnabled": false,
+      "proceduralSynthKey": "synth_sfx_boss_bite",
+      "loop": false
+    },
+    {
+      "key": "sfx_boss_tail_sweep",
+      "scope": "lake_secret",
+      "category": "sfx",
+      "url": "/assets/audio/sfx/boss_tail_sweep.ogg",
+      "externalEnabled": false,
+      "proceduralSynthKey": "synth_sfx_boss_tail_sweep",
+      "loop": false
+    },
+    {
+      "key": "sfx_boss_water_wave",
+      "scope": "lake_secret",
+      "category": "sfx",
+      "url": "/assets/audio/sfx/boss_water_wave.ogg",
+      "externalEnabled": false,
+      "proceduralSynthKey": "synth_sfx_boss_water_wave",
+      "loop": false
+    },
+    {
+      "key": "sfx_boss_hit",
+      "scope": "lake_secret",
+      "category": "sfx",
+      "url": "/assets/audio/sfx/boss_hit.ogg",
+      "externalEnabled": false,
+      "proceduralSynthKey": "synth_sfx_boss_hit",
+      "loop": false
+    },
+    {
+      "key": "sfx_boss_roar",
+      "scope": "lake_secret",
+      "category": "sfx",
+      "url": "/assets/audio/sfx/boss_roar.ogg",
+      "externalEnabled": false,
+      "proceduralSynthKey": "synth_sfx_boss_roar",
+      "loop": false
+    },
+    {
+      "key": "sfx_boss_death",
+      "scope": "lake_secret",
+      "category": "sfx",
+      "url": "/assets/audio/sfx/boss_death.ogg",
+      "externalEnabled": false,
+      "proceduralSynthKey": "synth_sfx_boss_death",
       "loop": false
     }
   ]

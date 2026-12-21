@@ -25,6 +25,9 @@ interface StartScreenProps {
   lastVisitedRealmId: RealmId | null;
   heroSnapshot: HeroProfileSnapshot;
   settings: GameUserSettings;
+  compactLandscape?: boolean;
+  isTouchDevice?: boolean;
+  onRequestLandscapeFullscreen?: () => void;
   onStartNewOrMap: () => void;
   onContinueAdventure: () => void;
   onResetSave: () => void;
@@ -45,6 +48,9 @@ export function StartScreen({
   lastVisitedRealmId,
   heroSnapshot,
   settings,
+  compactLandscape = false,
+  isTouchDevice = false,
+  onRequestLandscapeFullscreen,
   onStartNewOrMap,
   onContinueAdventure,
   onResetSave,
@@ -67,7 +73,11 @@ export function StartScreen({
     void (async () => {
       try {
         if (!document.fullscreenElement) {
-          await document.documentElement.requestFullscreen();
+          if (onRequestLandscapeFullscreen) {
+            onRequestLandscapeFullscreen();
+          } else {
+            await document.documentElement.requestFullscreen();
+          }
         } else {
           await document.exitFullscreen();
         }
@@ -82,7 +92,13 @@ export function StartScreen({
     : '湖泊秘境';
 
   return (
-    <div className="relative flex min-h-screen w-full flex-col justify-between overflow-hidden bg-slate-950 text-white select-none">
+    <div
+      className={`relative flex w-full flex-col justify-between bg-slate-950 text-white select-none ${
+        compactLandscape || isTouchDevice
+          ? 'h-full overflow-y-auto overflow-x-hidden'
+          : 'min-h-screen overflow-hidden'
+      }`}
+    >
       {/* 全幅梦幻世界背景画卷与层次暗幕（保证文字高对比度，无噪点无炫光滥用） */}
       <img
         src="/assets/world-map-bg.jpg"
@@ -103,7 +119,13 @@ export function StartScreen({
       />
 
       {/* 顶部极简功能条 */}
-      <header className="relative z-10 flex items-center justify-between px-6 sm:px-12 pt-6">
+      <header
+        className={`relative z-10 flex items-center justify-between ${
+          compactLandscape
+            ? 'px-4 pt-2.5 pb-1'
+            : 'px-6 sm:px-12 pt-6'
+        }`}
+      >
         <div className="text-xs font-medium tracking-widest text-sky-200/90 tabular-nums">
           DREAMLAND JOURNEY · v{CLIENT_VERSION}
         </div>
@@ -113,7 +135,7 @@ export function StartScreen({
               type="button"
               onClick={onOpenDesignDocs}
               aria-label="打开设计文档下载中心"
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-sky-300/35 bg-sky-950/65 px-3 py-1.5 text-xs font-medium text-sky-100 transition-colors hover:bg-sky-900/85 cursor-pointer"
+              className="inline-flex min-h-8 sm:min-h-9 items-center gap-1.5 rounded-lg border border-sky-300/35 bg-sky-950/65 px-2.5 sm:px-3 py-1 sm:py-1.5 text-xs font-medium text-sky-100 transition-colors hover:bg-sky-900/85 cursor-pointer"
             >
               <BookOpen className="h-3.5 w-3.5 text-sky-300" aria-hidden="true" />
               <span>设计文档</span>
@@ -123,20 +145,22 @@ export function StartScreen({
             type="button"
             onClick={() => onUpdateSettings({ audioMuted: !settings.audioMuted })}
             aria-label={settings.audioMuted ? '开启音频' : '静音'}
-            className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-white/15 bg-slate-950/65 px-3 py-1.5 text-xs font-medium text-slate-100 transition-colors hover:bg-slate-900/90 cursor-pointer"
+            className="inline-flex min-h-8 sm:min-h-9 items-center gap-1.5 rounded-lg border border-white/15 bg-slate-950/65 px-2.5 sm:px-3 py-1 sm:py-1.5 text-xs font-medium text-slate-100 transition-colors hover:bg-slate-900/90 cursor-pointer"
           >
             {settings.audioMuted ? (
               <VolumeX className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
             ) : (
               <Volume2 className="h-3.5 w-3.5 text-emerald-300" aria-hidden="true" />
             )}
-            <span>{settings.audioMuted ? '已静音' : '音效开启'}</span>
+            <span className={compactLandscape ? 'hidden sm:inline' : ''}>
+              {settings.audioMuted ? '已静音' : '音效开启'}
+            </span>
           </button>
           <button
             type="button"
             onClick={handleToggleFullscreen}
             aria-label={isFullscreen ? '退出全屏' : '进入全屏'}
-            className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-white/15 bg-slate-950/65 px-3 py-1.5 text-xs font-medium text-slate-100 transition-colors hover:bg-slate-900/90 cursor-pointer"
+            className="inline-flex min-h-8 sm:min-h-9 items-center gap-1.5 rounded-lg border border-white/15 bg-slate-950/65 px-2.5 sm:px-3 py-1 sm:py-1.5 text-xs font-medium text-slate-100 transition-colors hover:bg-slate-900/90 cursor-pointer"
           >
             {isFullscreen ? (
               <Minimize2 className="h-3.5 w-3.5 text-sky-300" aria-hidden="true" />
@@ -149,22 +173,55 @@ export function StartScreen({
       </header>
 
       {/* 主体左侧编排：大标题 + 存档进度摘要 + 四大主菜单 */}
-      <main className="relative z-10 mx-auto flex w-full max-w-6xl flex-1 items-center px-6 sm:px-12 py-10">
-        <div className="w-full max-w-md space-y-7">
-          <div className="space-y-3">
-            <p className="text-xs font-semibold tracking-[0.26em] text-amber-300 uppercase">
+      <main
+        className={`relative z-10 mx-auto flex w-full max-w-6xl flex-1 items-center ${
+          compactLandscape ? 'px-5 py-2' : 'px-6 sm:px-12 py-10'
+        }`}
+      >
+        <div
+          className={`w-full ${
+            compactLandscape
+              ? 'flex flex-row items-center justify-between gap-6'
+              : 'max-w-md space-y-7'
+          }`}
+        >
+          <div className={compactLandscape ? 'flex-1 space-y-1.5 min-w-0' : 'space-y-3'}>
+            <p className="text-[11px] sm:text-xs font-semibold tracking-[0.26em] text-amber-300 uppercase">
               3D Fantasy Action RPG
             </p>
-            <h1 className="text-5xl sm:text-6xl font-bold tracking-tight text-white">
+            <h1
+              className={`font-bold tracking-tight text-white ${
+                compactLandscape ? 'text-4xl' : 'text-5xl sm:text-6xl'
+              }`}
+            >
               幻境之旅
             </h1>
-            <p className="text-sm sm:text-base leading-relaxed text-slate-200/90">
+            <p
+              className={`leading-relaxed text-slate-200/90 ${
+                compactLandscape ? 'text-xs max-w-sm' : 'text-sm sm:text-base'
+              }`}
+            >
               踏入湖泊秘境、天瀑山谷、晶露森林、琥珀风谷与冰雪王国，挥剑破境，迎战五大秘境守护首领。
             </p>
+            {compactLandscape && hasSavedAdventure && (
+              <div className="mt-2 border-t border-white/15 pt-2 text-[11px] text-slate-200 tabular-nums">
+                <span className="font-semibold text-sky-200">「{lastRealmName}」</span>
+                <span className="mx-1.5 text-white/25" aria-hidden="true">·</span>
+                <span>Lv.{heroSnapshot.level}</span>
+                <span className="mx-1.5 text-white/25" aria-hidden="true">·</span>
+                <span>{heroSnapshot.gold}G</span>
+                <span className="mx-1.5 text-white/25" aria-hidden="true">·</span>
+                <span>击杀 {heroSnapshot.totalKills}</span>
+                <span className="mx-1.5 text-white/25" aria-hidden="true">·</span>
+                <span>首领 {heroSnapshot.totalBossKills}</span>
+              </div>
+            )}
           </div>
 
-          {/* 存档进度单行摘要（仅在已有存档时展示，清爽无冗余卡片框） */}
-          {hasSavedAdventure && (
+          <div className={compactLandscape ? 'w-[280px] shrink-0 space-y-2' : 'space-y-7'}>
+
+          {/* 存档进度单行摘要（仅在已有存档且非紧凑横屏时在此展示） */}
+          {!compactLandscape && hasSavedAdventure && (
             <div className="border-y border-white/15 py-3 text-xs text-slate-200 tabular-nums">
               <div className="font-semibold text-sky-200">
                 当前冒险档案 · 上次区域「{lastRealmName}」
@@ -267,12 +324,21 @@ export function StartScreen({
               </button>
             </div>
           </nav>
+          </div>
         </div>
       </main>
 
       {/* 底部极简操控速览 */}
-      <footer className="relative z-10 flex flex-wrap items-center justify-between gap-2 px-6 sm:px-12 pb-6 text-xs text-slate-300/85">
-        <span>WASD 移动 · 左键点击三连斩 · 右键/Q 格挡 · 1-5 释放技能 · F 喝药</span>
+      <footer
+        className={`relative z-10 flex flex-wrap items-center justify-between gap-2 text-slate-300/85 ${
+          compactLandscape ? 'px-5 pb-2.5 text-[11px]' : 'px-6 sm:px-12 pb-6 text-xs'
+        }`}
+      >
+        <span>
+          {isTouchDevice
+            ? '左摇杆移动 · 右侧双环普攻/格挡/闪避/跳跃与五大技能 · 拖拽空白旋转视角'
+            : 'WASD 移动 · 左键点击三连斩 · 右键/Q 格挡 · 1-5 释放技能 · F 喝药'}
+        </span>
         <span>单机本地自动保存 · 跨区域无缝继承</span>
       </footer>
 

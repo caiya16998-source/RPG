@@ -22,12 +22,19 @@ export class ResizeManager {
     if (typeof window !== 'undefined') {
       window.addEventListener('resize', this.handleWindowEvent, { passive: true });
       window.addEventListener('orientationchange', this.handleWindowEvent, { passive: true });
+      window.visualViewport?.addEventListener('resize', this.handleWindowEvent, { passive: true });
     }
     this.measureNow();
   }
 
   measureNow(): void {
     if (this.disposed) return;
+    const cw = this.target.clientWidth;
+    const ch = this.target.clientHeight;
+    if (cw > 0 && ch > 0) {
+      this.onResize(Math.max(1, Math.floor(cw)), Math.max(1, Math.floor(ch)));
+      return;
+    }
     const rect = this.target.getBoundingClientRect();
     const width = Math.max(1, Math.floor(rect.width || window.innerWidth || 1));
     const height = Math.max(1, Math.floor(rect.height || window.innerHeight || 1));
@@ -48,6 +55,7 @@ export class ResizeManager {
     if (typeof window !== 'undefined') {
       window.removeEventListener('resize', this.handleWindowEvent);
       window.removeEventListener('orientationchange', this.handleWindowEvent);
+      window.visualViewport?.removeEventListener('resize', this.handleWindowEvent);
     }
   }
 

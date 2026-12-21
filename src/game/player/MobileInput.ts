@@ -1,4 +1,5 @@
 import type { CombatInput } from '../combat/CombatInput.ts';
+import { mapScreenDeltaToLocal } from '../platform/landscapeViewport.ts';
 import type { PlayerInput } from './PlayerInput.ts';
 
 export interface JoystickKnobState {
@@ -26,10 +27,19 @@ export class MobileInput {
 
   private readonly cameraTouches = new Map<number, { x: number; y: number }>();
   private lastPinchDist: number | null = null;
+  private forceLandscapeRotated = false;
 
   constructor(playerInput: PlayerInput, combatInput: CombatInput | null = null) {
     this.playerInput = playerInput;
     this.combatInput = combatInput;
+  }
+
+  setForceLandscapeRotated(rotated: boolean): void {
+    this.forceLandscapeRotated = rotated;
+  }
+
+  isForceLandscapeRotated(): boolean {
+    return this.forceLandscapeRotated;
   }
 
   getStickPointerId(): number | null {
@@ -70,8 +80,11 @@ export class MobileInput {
     if (this.stickPointerId !== pointerId) {
       return { knobX: 0, knobY: 0, active: false };
     }
-    const dx = clientX - this.stickOriginX;
-    const dy = clientY - this.stickOriginY;
+    const rawDx = clientX - this.stickOriginX;
+    const rawDy = clientY - this.stickOriginY;
+    const local = mapScreenDeltaToLocal(rawDx, rawDy, this.forceLandscapeRotated);
+    const dx = local.x;
+    const dy = local.y;
     const dist = Math.hypot(dx, dy);
     const clamped = Math.min(dist, this.stickMaxRadius);
     const angle = Math.atan2(dy, dx);
@@ -201,9 +214,10 @@ export class MobileInput {
       return;
     }
 
-    const dx = clientX - prev.x;
-    const dy = clientY - prev.y;
-    this.playerInput.addCameraRotation(-dx * 0.0062, dy * 0.005);
+    const rawDx = clientX - prev.x;
+    const rawDy = clientY - prev.y;
+    const local = mapScreenDeltaToLocal(rawDx, rawDy, this.forceLandscapeRotated);
+    this.playerInput.addCameraRotation(-local.x * 0.0062, local.y * 0.005);
   }
 
   handleCameraTouchEnd(pointerId: number): void {

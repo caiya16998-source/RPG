@@ -45,6 +45,10 @@ import { S05_EXPECTED_COUNTS } from './game/enemies/s05Roster.ts';
 import { HeroProfileStore } from './game/rpg/HeroProfileStore.ts';
 import type { HeroProfileSnapshot } from './game/rpg/HeroProfileTypes.ts';
 import {
+  tryLockLandscapeOrientation,
+  useLandscapeAdaptation,
+} from './game/platform/landscapeViewport.ts';
+import {
   LocalSaveManager,
   loadGameUserSettings,
   saveGameUserSettings,
@@ -151,6 +155,17 @@ function FoundationShell() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('world');
   const [selectedRealmId, setSelectedRealmId] = useState<RealmId>('lake_secret');
   const [activeWorldRealmId, setActiveWorldRealmId] = useState<SceneViewId | null>(null);
+  const landscape = useLandscapeAdaptation();
+  const effectiveViewportHeight = landscape.isForceRotated
+    ? landscape.viewportWidth
+    : landscape.viewportHeight;
+  const compactLandscape = landscape.isTouchDevice && effectiveViewportHeight <= 540;
+  const stageClassName = landscape.isForceRotated
+    ? 'landscape-force-stage'
+    : landscape.isTouchDevice
+      ? 'landscape-natural-stage'
+      : 'min-h-screen w-full';
+
   const [lastUnloadReport, setLastUnloadReport] = useState<{
     scene: SceneDisposeStats;
     assets: ReleaseScopeStats;
@@ -190,6 +205,9 @@ function FoundationShell() {
   };
 
   const handleEnterRealm = (target: SceneViewId) => {
+    if (landscape.isTouchDevice) {
+      void tryLockLandscapeOrientation();
+    }
     if (target !== ICE_CROWN_FORTRESS_SCENE_ID) {
       setSelectedRealmId(target);
       saveManagerRef.current?.setLastVisitedRealmId(target);
@@ -265,26 +283,36 @@ function FoundationShell() {
 
   if (screenMode === 'start') {
     return (
-      <StartScreen
-        hasSavedAdventure={hasSavedAdventure}
-        lastVisitedRealmId={lastVisitedRealmId}
-        heroSnapshot={heroSnapshot}
-        settings={userSettings}
-        onStartNewOrMap={() => {
-          if (hasSavedAdventure) {
-            setScreenMode('world_map');
-          } else {
-            handleEnterRealm('lake_secret');
-          }
-        }}
-        onContinueAdventure={() => {
-          const target = lastVisitedRealmId ?? 'lake_secret';
-          handleEnterRealm(target);
-        }}
-        onResetSave={handleResetSave}
-        onUpdateSettings={handleUpdateSettings}
-        onOpenDesignDocs={openDesignDocs}
-      />
+      <div className={stageClassName}>
+        <StartScreen
+          hasSavedAdventure={hasSavedAdventure}
+          lastVisitedRealmId={lastVisitedRealmId}
+          heroSnapshot={heroSnapshot}
+          settings={userSettings}
+          compactLandscape={compactLandscape}
+          isTouchDevice={landscape.isTouchDevice}
+          onRequestLandscapeFullscreen={() => {
+            void landscape.requestLandscapeFullscreen();
+          }}
+          onStartNewOrMap={() => {
+            if (landscape.isTouchDevice) {
+              void tryLockLandscapeOrientation();
+            }
+            if (hasSavedAdventure) {
+              setScreenMode('world_map');
+            } else {
+              handleEnterRealm('lake_secret');
+            }
+          }}
+          onContinueAdventure={() => {
+            const target = lastVisitedRealmId ?? 'lake_secret';
+            handleEnterRealm(target);
+          }}
+          onResetSave={handleResetSave}
+          onUpdateSettings={handleUpdateSettings}
+          onOpenDesignDocs={openDesignDocs}
+        />
+      </div>
     );
   }
 
@@ -296,34 +324,38 @@ function FoundationShell() {
     heroProfileRef.current
   ) {
     return (
-      <Suspense
-        fallback={
-          <div className="fixed inset-0 flex items-center justify-center bg-slate-950 text-sky-100">
-            <div className="rounded-2xl border border-sky-400/25 bg-slate-900/95 px-6 py-4 text-sm font-medium shadow-xl">
-              正在载入 3D 幻境引擎与场景模块…
+      <div className={landscape.isForceRotated ? 'landscape-force-stage' : 'fixed inset-0 h-dvh w-dvw overflow-hidden'}>
+        <Suspense
+          fallback={
+            <div className="flex h-full w-full items-center justify-center bg-slate-950 text-sky-100">
+              <div className="rounded-2xl border border-sky-400/25 bg-slate-900/95 px-6 py-4 text-sm font-medium shadow-xl">
+                正在载入 3D 幻境引擎与场景模块…
+              </div>
             </div>
-          </div>
-        }
-      >
-        <LakeExplorerView
-          assetManager={assetManagerRef.current}
-          saveManager={saveManagerRef.current}
-          heroProfile={heroProfileRef.current}
-          realmId={activeWorldRealmId}
-          initialAudioMuted={userSettings.audioMuted}
-          initialQualityTier={userSettings.qualityTier}
-          onSettingsChange={handleUpdateSettings}
-          onSwitchRealm={(target) => {
-            handleEnterRealm(target);
-          }}
-          onExit={(report) => {
-            setLastUnloadReport(report);
-            setActiveWorldRealmId(null);
-            setScreenMode('world_map');
-            setSaveRevision((v) => v + 1);
-          }}
-        />
-      </Suspense>
+          }
+        >
+          <LakeExplorerView
+            assetManager={assetManagerRef.current}
+            saveManager={saveManagerRef.current}
+            heroProfile={heroProfileRef.current}
+            realmId={activeWorldRealmId}
+            initialAudioMuted={userSettings.audioMuted}
+            initialQualityTier={userSettings.qualityTier}
+            forceLandscapeRotated={landscape.isForceRotated}
+            isTouchDevice={landscape.isTouchDevice}
+            onSettingsChange={handleUpdateSettings}
+            onSwitchRealm={(target) => {
+              handleEnterRealm(target);
+            }}
+            onExit={(report) => {
+              setLastUnloadReport(report);
+              setActiveWorldRealmId(null);
+              setScreenMode('world_map');
+              setSaveRevision((v) => v + 1);
+            }}
+          />
+        </Suspense>
+      </div>
     );
   }
 
@@ -333,7 +365,12 @@ function FoundationShell() {
   }));
 
   return (
-    <div className="min-h-screen w-full bg-gradient-to-b from-sky-50 via-white to-sky-50/40 text-slate-900">
+    <div className={landscape.isForceRotated ? 'landscape-force-stage' : 'min-h-screen w-full'}>
+      <div
+        className={`${
+          landscape.isForceRotated ? 'h-full w-full overflow-y-auto overflow-x-hidden' : 'min-h-screen w-full'
+        } bg-gradient-to-b from-sky-50 via-white to-sky-50/40 text-slate-900`}
+      >
       {/* Three-zone Top Bar Contract */}
       <header className="sticky top-0 z-20 border-b border-sky-100 bg-white/95">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-8 px-4 sm:px-6 py-3.5">
@@ -1012,6 +1049,7 @@ function FoundationShell() {
           />
         </Suspense>
       )}
+      </div>
     </div>
   );
 }

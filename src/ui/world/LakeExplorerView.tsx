@@ -44,6 +44,7 @@ import {
 } from '../../game/enemies/EnemyTypes.ts';
 import { DesktopInput } from '../../game/player/DesktopInput.ts';
 import { MobileInput } from '../../game/player/MobileInput.ts';
+import { tryLockLandscapeOrientation } from '../../game/platform/landscapeViewport.ts';
 import type { HeroProfileStore } from '../../game/rpg/HeroProfileStore.ts';
 import type { LocalSaveManager } from '../../game/save/LocalSaveManager.ts';
 import { PotionIconBadge, SkillIconBadge } from '../rpg/RpgItemIcons.tsx';
@@ -105,6 +106,8 @@ interface LakeExplorerViewProps {
   realmId?: SceneViewId;
   initialAudioMuted?: boolean;
   initialQualityTier?: 'auto' | QualityTier;
+  forceLandscapeRotated?: boolean;
+  isTouchDevice?: boolean;
   onSettingsChange?: (patch: { audioMuted?: boolean; qualityTier?: 'auto' | QualityTier }) => void;
   onExit: (report: { scene: SceneDisposeStats; assets: ReleaseScopeStats } | null) => void;
   onSwitchRealm?: (targetRealmId: SceneViewId) => void;
@@ -134,6 +137,8 @@ export function LakeExplorerView({
   realmId = 'lake_secret',
   initialAudioMuted = false,
   initialQualityTier = 'auto',
+  forceLandscapeRotated = false,
+  isTouchDevice = false,
   onSettingsChange,
   onExit,
   onSwitchRealm,
@@ -208,6 +213,9 @@ export function LakeExplorerView({
         if (!document.fullscreenElement) {
           const target = rootRef.current ?? document.documentElement;
           await target.requestFullscreen();
+          if (isTouchDevice) {
+            await tryLockLandscapeOrientation();
+          }
         } else {
           await document.exitFullscreen();
         }
@@ -217,6 +225,10 @@ export function LakeExplorerView({
     };
     void run();
   };
+
+  useEffect(() => {
+    mobileInputRef.current?.setForceLandscapeRotated(forceLandscapeRotated);
+  }, [forceLandscapeRotated]);
 
   // 初始化 Three.js 场景生命周期与双端输入控制器（仅挂载一次，绝不因 React 重渲染重建 Renderer）
   useEffect(() => {
@@ -263,6 +275,7 @@ export function LakeExplorerView({
         lifecycle.combatInput,
       );
       mobileInputRef.current = new MobileInput(lifecycle.playerInput, lifecycle.combatInput);
+      mobileInputRef.current.setForceLandscapeRotated(forceLandscapeRotated);
 
       const unsubscribe = lifecycle.subscribeTelemetry((snap) => {
         if (!disposed) {
@@ -390,7 +403,7 @@ export function LakeExplorerView({
     onExit(report);
   };
 
-  const isMobile = telemetry?.quality.device === 'mobile';
+  const isMobile = telemetry?.quality.device === 'mobile' || isTouchDevice;
   const playerSnap = telemetry?.player ?? null;
   const combatSnap = telemetry?.combat ?? null;
   const enemySnap = telemetry?.enemies ?? null;
@@ -497,7 +510,7 @@ export function LakeExplorerView({
   return (
     <div
       ref={rootRef}
-      className="relative h-screen w-screen overflow-hidden bg-sky-200 select-none touch-none"
+      className="relative h-full w-full overflow-hidden bg-sky-200 select-none touch-none"
     >
       {/* 全屏 Three.js WebGL 容器（独立于 React 覆盖层，禁止默认右键菜单与手势冲突） */}
       <div
@@ -792,7 +805,7 @@ export function LakeExplorerView({
       )}
 
       {/* 顶部透明双区布局：左上精简角色属性（等级/HP/暴击/XP） + 最上方透明系统功能与提示 */}
-      <div className="pointer-events-none absolute top-2.5 left-3 right-3 z-20 flex items-start justify-between gap-2">
+      <div className="pointer-events-none absolute top-[max(0.625rem,env(safe-area-inset-top))] left-[max(0.75rem,env(safe-area-inset-left))] right-[max(0.75rem,env(safe-area-inset-right))] z-20 flex items-start justify-between gap-2">
         {/* 左上角精简角色面板（透明无黑底：仅等级、血量、暴击条、经验值 + 生效增益倒计时） */}
         <div
           aria-label="角色精简状态栏"
@@ -1625,11 +1638,12 @@ export function LakeExplorerView({
               e.stopPropagation();
               e.currentTarget.setPointerCapture(e.pointerId);
               const rect = e.currentTarget.getBoundingClientRect();
+              const radius = (e.currentTarget.clientWidth || rect.width) * 0.38;
               const state = mobileInputRef.current?.startStick(
                 e.pointerId,
                 rect.left + rect.width / 2,
                 rect.top + rect.height / 2,
-                rect.width * 0.38,
+                radius,
                 e.clientX,
                 e.clientY,
               );
@@ -1653,7 +1667,7 @@ export function LakeExplorerView({
               setStickKnob({ x: state.knobX, y: state.knobY, active: state.active });
             }}
             aria-label="移动虚拟摇杆"
-            className="absolute bottom-[calc(0.9rem+env(safe-area-inset-bottom))] left-4 z-20 flex h-28 w-28 items-center justify-center rounded-full border-2 border-white/38 bg-white/10 backdrop-blur-[2px] touch-none"
+            className="absolute bottom-[calc(0.9rem+env(safe-area-inset-bottom))] left-[max(1rem,env(safe-area-inset-left))] z-20 flex h-28 w-28 items-center justify-center rounded-full border-2 border-white/38 bg-white/10 backdrop-blur-[2px] touch-none"
           >
             <div className="pointer-events-none h-16 w-16 rounded-full border border-white/25" />
             <div
@@ -1669,7 +1683,7 @@ export function LakeExplorerView({
           {/* 右下角双环动作轮盘 */}
           <div
             aria-label="右手战斗双环控制区"
-            className="pointer-events-none absolute right-3 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] z-20 h-[212px] w-[256px] touch-none"
+            className="pointer-events-none absolute right-[max(0.75rem,env(safe-area-inset-right))] bottom-[calc(0.75rem+env(safe-area-inset-bottom))] z-20 h-[212px] w-[256px] touch-none"
           >
             {/* 中心主按键：攻击（已去除重击，纯普攻连斩） */}
             <button

@@ -71,7 +71,9 @@ export class GameRenderer {
 
     this.applyQuality(qualityInfo);
     const rect = container.getBoundingClientRect();
-    this.resize(Math.max(1, Math.floor(rect.width)), Math.max(1, Math.floor(rect.height)));
+    const initialW = container.clientWidth > 0 ? container.clientWidth : rect.width;
+    const initialH = container.clientHeight > 0 ? container.clientHeight : rect.height;
+    this.resize(Math.max(1, Math.floor(initialW)), Math.max(1, Math.floor(initialH)));
   }
 
   applyQuality(info: QualityRuntimeInfo): void {

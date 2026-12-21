@@ -29,7 +29,6 @@ import { TrainingDummy, TrainingDummyBatch } from '../src/game/combat/CombatTarg
 import {
   COMBAT_RULES,
   SOFT_LOCK_ON_CONFIG,
-  SWORD_ATTACK_CONFIGS,
 } from '../src/game/combat/CombatTypes.ts';
 import { EnemyManager } from '../src/game/enemies/EnemyManager.ts';
 import { LakeBubbleSprite } from '../src/game/enemies/LakeBubbleSprite.ts';
@@ -113,10 +112,6 @@ function createFlatCollisionWorld(): CollisionWorld {
 function triggerLightTap(combat: CombatController): void {
   combat.combatInput.beginAttackPress('desktop_left');
   combat.combatInput.endAttackPress('desktop_left');
-}
-
-function triggerHeavyAttack(combat: CombatController): void {
-  combat.combatInput.requestDedicatedHeavyAttack();
 }
 
 function createAwakenedBoss(spawnPos = { x: 0, y: 0, z: 0 }): DeepLakeCrocodile {
@@ -366,12 +361,12 @@ describe('PHASE 05-B-FIX 任务 A — 战斗软锁定、攻击位移收敛与防
     expect(comboDist).toBeLessThanOrEqual(0.45);
     expect(movement.getFacingYaw()).toBeCloseTo(0, 4);
 
-    // 2. 空地重攻击严格受 maxLungeDistance（0.55m）约束，绝不长距离冲出
+    // 2. 废弃重击接口不再触发攻击或位移（重击已取消）
     movement.reset(0, 0, 0, 0, 'island');
     combat.resetStateOnly();
-    triggerHeavyAttack(combat);
-    for (let i = 0; i < 70; i += 1) {
-      combat.update({
+    expect(combat.combatInput.requestDedicatedHeavyAttack()).toBe(false);
+    for (let i = 0; i < 30; i += 1) {
+      const snap = combat.update({
         dtSec: dt,
         playerPos: movement.getPosition(),
         playerFacingYaw: movement.getFacingYaw(),
@@ -379,6 +374,7 @@ describe('PHASE 05-B-FIX 任务 A — 战斗软锁定、攻击位移收敛与防
         playerIsDodging: false,
         collisionWorld: cw,
       });
+      expect(snap.attackId).toBeNull();
       const mods = combat.getPlayerModifiers(movement.getPosition(), movement.getFacingYaw());
       movement.step(
         dt,
@@ -389,8 +385,7 @@ describe('PHASE 05-B-FIX 任务 A — 战斗软锁定、攻击位移收敛与防
       );
     }
     const heavyDist = Math.hypot(movement.getPosition().x, movement.getPosition().z);
-    expect(heavyDist).toBeLessThanOrEqual(SWORD_ATTACK_CONFIGS.HeavyAttack.maxLungeDistance + 0.08);
-    expect(heavyDist).toBeGreaterThan(0.12);
+    expect(heavyDist).toBe(0);
   });
 
   it('面对湖泡精灵与深湖巨鳄 BOSS 连续按住 W 挥砍三连与重击，均绝不穿过模型跑到敌人身后且全部正常命中', () => {
@@ -457,7 +452,7 @@ describe('PHASE 05-B-FIX 任务 A — 战斗软锁定、攻击位移收敛与防
       expect(combat.getSnapshot().totalHitsLanded).toBeGreaterThanOrEqual(2);
     }
 
-    // 场景 B：深湖巨鳄 BOSS（放置在 z = 3.2，主角从 z = 0 面向 +Z 按住 W 三连+重击）
+    // 场景 B：深湖巨鳄 BOSS（放置在 z = 3.2，主角从 z = 0 面向 +Z 按住 W 连续四段挥砍）
     {
       const cw = createFlatCollisionWorld();
       const combat = new CombatController();
@@ -481,7 +476,7 @@ describe('PHASE 05-B-FIX 任务 A — 战斗软锁定、攻击位移收敛与防
       triggerLightTap(combat);
       let c2 = false;
       let c3 = false;
-      let heavyTriggered = false;
+      let c4 = false;
       for (let i = 0; i < 190; i += 1) {
         const snap = combat.update({
           dtSec: dt,
@@ -500,9 +495,9 @@ describe('PHASE 05-B-FIX 任务 A — 战斗软锁定、攻击位移收敛与防
           triggerLightTap(combat);
           c3 = true;
         }
-        if (c3 && !heavyTriggered && snap.attackId === null && i > 110) {
-          triggerHeavyAttack(combat);
-          heavyTriggered = true;
+        if (c3 && !c4 && snap.attackId === null && i > 110) {
+          triggerLightTap(combat);
+          c4 = true;
         }
         const mods = combat.getPlayerModifiers(movement.getPosition(), movement.getFacingYaw());
         const step = movement.step(

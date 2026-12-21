@@ -12,9 +12,8 @@ export type CombatAttackSource = 'desktop_left' | 'mobile_attack';
 
 /**
  * 统一战斗输入聚合器（CombatInput）：
- * - 严格按 240ms 阈值区分“短按普攻”与“长按重攻击”；
+ * - 统一响应短按/点击普通攻击（已去除角色重击与蓄力）；
  * - 同一按下→松开周期最多触发一次攻击，彻底杜绝事件顺序重复触发；
- * - 支持手机端独立重攻击备用按钮（与普攻按钮长按互斥，绝不双重触发）；
  * - 支持 PC Q 键、PC 可配置右键备用格挡与手机独立格挡按键；
  * - 窗口失焦 / 暂停 / 断线时一键 reset() 清空全部按压态防止卡键。
  */
@@ -24,10 +23,8 @@ export class CombatInput {
 
   private activePressSource: CombatAttackSource | null = null;
   private pressElapsedMs = 0;
-  private heavyFiredInCurrentPress = false;
 
   private lightAttackBufferSec = 0;
-  private heavyAttackBufferSec = 0;
 
   private desktopBlockKeyHeld = false;
   private desktopRightClickHeld = false;
@@ -41,13 +38,14 @@ export class CombatInput {
     this.allowRightClickBlock = allowRightClickBlock;
   }
 
-  /** 按下普攻/长按重攻复用键（PC 鼠标左键或手机普攻键） */
+  /** 按下普通攻击键（PC 鼠标左键或手机攻击键；手机触控立即缓冲一次普攻，PC 鼠标等待松开以区分拖拽视角） */
   beginAttackPress(source: CombatAttackSource): void {
-    // 已有有效按压时不覆盖，防止双端或抖动重复开启
     if (this.activePressSource !== null) return;
     this.activePressSource = source;
     this.pressElapsedMs = 0;
-    this.heavyFiredInCurrentPress = false;
+    if (source === 'mobile_attack') {
+      this.lightAttackBufferSec = 0.14;
+    }
   }
 
   /** 若 PC 鼠标按下后转为拖拽旋转镜头，可温和取消本次待发攻击而不触发误砍 */
@@ -55,37 +53,25 @@ export class CombatInput {
     if (this.activePressSource === source) {
       this.activePressSource = null;
       this.pressElapsedMs = 0;
-      this.heavyFiredInCurrentPress = false;
     }
   }
 
-  /** 松开普攻/长按重攻键：依据真实按压时长判定短按普攻或长按重攻击（一次周期严格仅触发一次） */
-  endAttackPress(source: CombatAttackSource): 'light' | 'heavy' | 'none' {
+  /** 松开攻击键：PC 鼠标左键松开时缓冲一次普通攻击；手机触控已在按下时缓冲 */
+  endAttackPress(source: CombatAttackSource): 'light' | 'none' {
     if (this.activePressSource !== source) return 'none';
-    const alreadyFiredHeavy = this.heavyFiredInCurrentPress;
-    const heldMs = this.pressElapsedMs;
     this.activePressSource = null;
     this.pressElapsedMs = 0;
-    this.heavyFiredInCurrentPress = false;
 
-    if (alreadyFiredHeavy) {
-      return 'none';
-    }
-    if (heldMs >= this.heavyHoldThresholdMs) {
-      this.heavyAttackBufferSec = 0.14;
-      this.lightAttackBufferSec = 0;
-      return 'heavy';
+    if (source === 'mobile_attack') {
+      return 'light';
     }
     this.lightAttackBufferSec = 0.14;
     return 'light';
   }
 
-  /** 手机端独立重攻击备用按钮（若主普攻键正在蓄力则忽略，绝不双重触发） */
+  /** 已去除角色重击，保留空方法以兼容旧调用 */
   requestDedicatedHeavyAttack(): boolean {
-    if (this.activePressSource !== null) return false;
-    this.heavyAttackBufferSec = 0.14;
-    this.lightAttackBufferSec = 0;
-    return true;
+    return false;
   }
 
   setDesktopBlockKey(held: boolean): void {
@@ -119,9 +105,7 @@ export class CombatInput {
   reset(): void {
     this.activePressSource = null;
     this.pressElapsedMs = 0;
-    this.heavyFiredInCurrentPress = false;
     this.lightAttackBufferSec = 0;
-    this.heavyAttackBufferSec = 0;
     this.desktopBlockKeyHeld = false;
     this.desktopRightClickHeld = false;
     this.mobileBlockHeld = false;
@@ -129,37 +113,19 @@ export class CombatInput {
 
   consumeFrameCommand(dtSec: number): CombatFrameCommand {
     const safeDt = Math.min(Math.max(dtSec, 0), 0.1);
-    if (this.activePressSource !== null && !this.heavyFiredInCurrentPress) {
+    if (this.activePressSource !== null) {
       this.pressElapsedMs += safeDt * 1000;
-      if (this.pressElapsedMs >= this.heavyHoldThresholdMs) {
-        this.heavyFiredInCurrentPress = true;
-        this.heavyAttackBufferSec = 0.14;
-        this.lightAttackBufferSec = 0;
-      }
     }
 
-    const heavyRequested = this.heavyAttackBufferSec > 0;
-    const lightRequested = !heavyRequested && this.lightAttackBufferSec > 0;
-
-    // 边沿消费后立即清零，杜绝一帧多发或下一帧重复触发
-    this.heavyAttackBufferSec = heavyRequested ? 0 : Math.max(0, this.heavyAttackBufferSec - safeDt);
+    const lightRequested = this.lightAttackBufferSec > 0;
     this.lightAttackBufferSec = lightRequested ? 0 : Math.max(0, this.lightAttackBufferSec - safeDt);
-
-    const isCharging =
-      this.activePressSource !== null &&
-      !this.heavyFiredInCurrentPress &&
-      this.pressElapsedMs >= 80;
-    const heavyChargeRatio =
-      this.activePressSource !== null && !this.heavyFiredInCurrentPress
-        ? Math.min(1, this.pressElapsedMs / this.heavyHoldThresholdMs)
-        : 0;
 
     return {
       lightAttackRequested: lightRequested,
-      heavyAttackRequested: heavyRequested,
+      heavyAttackRequested: false,
       blockHeld: this.isBlockHeld(),
-      isChargingHeavy: isCharging,
-      heavyChargeRatio,
+      isChargingHeavy: false,
+      heavyChargeRatio: 0,
     };
   }
 }

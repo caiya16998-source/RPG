@@ -359,68 +359,30 @@ describe('Phase 04-C — 战斗动画、视觉特效、受击反馈、音效接�
     disposeAll();
   });
 
-  it('2. 重击蓄力前姿、240ms 单次触发、蓄力→重劈→收势骨骼变化与 2.15x 倍率保护', async () => {
+  it('2. 去除重击输入：长按左键不再蓄力或触发 HeavyAttack，松开触发标准普攻且内部终结动画仍有效', async () => {
     const { player, combatInput, audio, stepBoth, disposeAll } = await createHeroCombatRig();
-    expect(COMBAT_RULES.heavyAttackHoldMs).toBe(240);
-    expect(SWORD_ATTACK_CONFIGS.HeavyAttack.damageMultiplier).toBe(2.15);
 
-    const idleChestY = player.model.joints.chest.rotation.y;
-
-    // 按住鼠标左键进入 80~240ms 蓄力准备（尚未触发重击，状态仍为 Idle 但已有蓄力后拉肩胸姿态）
+    // 按住鼠标左键持续 240ms+ 不应进入重击蓄力，也不得播重击蓄力音
     combatInput.beginAttackPress('desktop_left');
-    let sawPreCharge = false;
-    let preChargeChestY = 0;
-    for (let i = 0; i < 10; i += 1) {
-      const { playerSnap, combatSnap } = stepBoth(0.02); // 累计 200ms < 240ms
-      if (combatSnap.isChargingHeavy) {
-        sawPreCharge = true;
-        preChargeChestY = player.model.joints.chest.rotation.y;
-      }
+    for (let i = 0; i < 14; i += 1) {
+      const { playerSnap, combatSnap } = stepBoth(0.02);
+      expect(combatSnap.isChargingHeavy).toBe(false);
       expect(playerSnap.animationState).toBe('Idle');
     }
-    expect(sawPreCharge).toBe(true);
-    expect(preChargeChestY).toBeLessThan(idleChestY - 0.05);
-    expect(audio.getPlayCount('heavy_charge')).toBeGreaterThanOrEqual(1);
+    expect(audio.getPlayCount('heavy_charge')).toBe(0);
+    expect(audio.getPlayCount('heavy_release')).toBe(0);
 
-    // 继续按住跨越 240ms 阈值 -> 仅触发一次 HeavyAttack
-    let minWindupChestY = Infinity;
-    let maxActiveChestY = -Infinity;
-    let minWindupHipsY = Infinity;
-    let sawRecovery = false;
-    let heavyStarts = 0;
-    let prevState: FullAnimationState = 'Idle';
-
-    for (let i = 0; i < 42; i += 1) {
-      if (i === 12) {
-        // 即使长按期间松开，也绝不可二次重复触发
-        expect(combatInput.endAttackPress('desktop_left')).toBe('none');
-      }
-      const { playerSnap, combatSnap } = stepBoth(0.02);
+    // 松开后正常触发标准 Attack_1 并在收招后回到 Idle
+    expect(combatInput.endAttackPress('desktop_left')).toBe('light');
+    let sawAttack1 = false;
+    for (let i = 0; i < 30; i += 1) {
+      const { playerSnap } = stepBoth(0.02);
       assertAllJointsFinite(player);
-      if (playerSnap.animationState === 'HeavyAttack' && prevState !== 'HeavyAttack') {
-        heavyStarts += 1;
-      }
-      prevState = playerSnap.animationState;
-
-      if (playerSnap.animationState === 'HeavyAttack') {
-        if (combatSnap.attackPhase === 'windup') {
-          minWindupChestY = Math.min(minWindupChestY, player.model.joints.chest.rotation.y);
-          minWindupHipsY = Math.min(minWindupHipsY, player.model.joints.hips.position.y);
-        } else if (combatSnap.attackPhase === 'active') {
-          maxActiveChestY = Math.max(maxActiveChestY, player.model.joints.chest.rotation.y);
-        } else if (combatSnap.attackPhase === 'recovery') {
-          sawRecovery = true;
-        }
-      }
+      if (playerSnap.animationState === 'Attack_1') sawAttack1 = true;
     }
-
-    expect(heavyStarts).toBe(1);
-    expect(minWindupHipsY).toBeLessThan(0.5);
-    expect(minWindupChestY).toBeLessThan(-0.45);
-    expect(maxActiveChestY).toBeGreaterThan(0.45);
-    expect(sawRecovery).toBe(true);
-    expect(audio.getPlayCount('heavy_release')).toBe(1);
+    expect(sawAttack1).toBe(true);
     expect(player.getSnapshot().animationState).toBe('Idle');
+    expect(combatInput.requestDedicatedHeavyAttack()).toBe(false);
 
     disposeAll();
   });
@@ -518,7 +480,7 @@ describe('Phase 04-C — 战斗动画、视觉特效、受击反馈、音效接�
   });
 
   it('5. 普攻剑光、重击宽弧与地面视觉冲击波、命中星芒火花完整生命周期与纯视觉边界校验', async () => {
-    const { combat, combatInput, dummyA, dummyB, stepBoth, disposeAll } =
+    const { player, combat, combatInput, dummyA, dummyB, stepBoth, disposeAll } =
       await createHeroCombatRig(true);
 
     // 5A. 普攻在进入 active 窗口时才释放剑光，且不误伤远处的 dummyB
@@ -544,18 +506,11 @@ describe('Phase 04-C — 战斗动画、视觉特效、受击反馈、音效接�
     expect(combat.feedback.getActiveVfxCount()).toBe(0);
     expect(combat.feedback.vfxMesh.count).toBe(0);
 
-    // 5B. 重击释放重斩弧 + 地面视觉冲击波，仍绝不增加范围外 AoE 伤害（dummyB 满血）
-    combatInput.requestDedicatedHeavyAttack();
-    let sawHeavySlash = false;
-    let sawGroundRing = false;
-    for (let i = 0; i < 36; i += 1) {
-      stepBoth(0.02);
-      const kinds = combat.feedback.getActiveVfxKinds();
-      if (kinds.includes('heavy_slash')) sawHeavySlash = true;
-      if (kinds.includes('heavy_ground_ring')) sawGroundRing = true;
-    }
-    expect(sawHeavySlash).toBe(true);
-    expect(sawGroundRing).toBe(true);
+    // 5B. 内部终结重斩弧 + 地面视觉冲击波（供技能5终结技演出使用）仍可正常生成并回收，且不造成范围外 AoE 伤害
+    combat.feedback.spawnSwordSlash('HeavyAttack', player.getSnapshot().position, 0);
+    const kinds = combat.feedback.getActiveVfxKinds();
+    expect(kinds.includes('heavy_slash')).toBe(true);
+    expect(kinds.includes('heavy_ground_ring')).toBe(true);
     expect(dummyB!.getHp()).toBe(dummyB!.maxHp);
 
     // 所有特效到期自动回收到 count = 0
@@ -702,43 +657,41 @@ describe('Phase 04-C — 战斗动画、视觉特效、受击反馈、音效接�
       targetDefense: dummyA!.defense,
       isFrontBlocked: false,
     }).finalDamage;
-    const expectedHeavy = DamageCalculator.calculate({
+    const expectedA3 = DamageCalculator.calculate({
       baseAttack: COMBAT_RULES.defaultHeroAttack,
-      attackMultiplier: SWORD_ATTACK_CONFIGS.HeavyAttack.damageMultiplier,
+      attackMultiplier: SWORD_ATTACK_CONFIGS.Attack_3.damageMultiplier,
       targetDefense: dummyA!.defense,
       isFrontBlocked: false,
     }).finalDamage;
 
-    // 快速触发 Attack_1 -> Attack_2
+    // 快速触发 Attack_1 -> Attack_2 -> Attack_3 三连斩（飘字约 0.85s 后淡出，过程中采集完整三段飘字）
+    const seenNormalPopups: Array<{ text: string; worldX: number }> = [];
+    const seenTexts = new Set<string>();
     combatInput.beginAttackPress('desktop_left');
     combatInput.endAttackPress('desktop_left');
-    for (let i = 0; i < 28; i += 1) {
-      if (i === 11) {
+    for (let i = 0; i < 75; i += 1) {
+      if (i === 11 || i === 32) {
         combatInput.beginAttackPress('desktop_left');
         combatInput.endAttackPress('desktop_left');
       }
       stepBoth(0.02);
+      for (const p of combat.feedback.getPopups()) {
+        if (p.kind === 'normal' && !seenTexts.has(`${p.text}@${p.worldX.toFixed(3)}`)) {
+          seenTexts.add(`${p.text}@${p.worldX.toFixed(3)}`);
+          seenNormalPopups.push({ text: p.text, worldX: p.worldX });
+        }
+      }
     }
 
-    const comboPopups = combat.feedback.getPopups().filter((p) => p.kind === 'normal');
-    expect(comboPopups.length).toBe(2);
-    expect(comboPopups[0].text).toBe(`-${expectedA1}`);
-    expect(comboPopups[1].text).toBe(`-${expectedA2}`);
+    expect(seenNormalPopups.length).toBe(3);
+    expect(seenNormalPopups[0].text).toBe(`-${expectedA1}`);
+    expect(seenNormalPopups[1].text).toBe(`-${expectedA2}`);
+    expect(seenNormalPopups[2].text).toBe(`-${expectedA3}`);
     // 确定性水平错位，防重叠
-    expect(comboPopups[0].worldX).not.toBeCloseTo(comboPopups[1].worldX, 3);
-    expect(dummyA!.getHp()).toBe(dummyA!.maxHp - expectedA1 - expectedA2);
-
-    // 等前序攻击结束后执行重击
-    for (let i = 0; i < 18; i += 1) stepBoth(0.02);
-    combatInput.requestDedicatedHeavyAttack();
-    for (let i = 0; i < 24; i += 1) stepBoth(0.02);
-
-    const heavyPopup = combat.feedback.getPopups().find((p) => p.kind === 'heavy');
-    expect(heavyPopup).toBeDefined();
-    expect(heavyPopup!.text).toBe(`重击 -${expectedHeavy}`);
-    expect(heavyPopup!.text).not.toContain('暴击');
-    expect(heavyPopup!.text).not.toContain('NaN');
-    expect(dummyA!.getHp()).toBe(dummyA!.maxHp - expectedA1 - expectedA2 - expectedHeavy);
+    expect(seenNormalPopups[0].worldX).not.toBeCloseTo(seenNormalPopups[1].worldX, 3);
+    expect(seenNormalPopups[2].text).not.toContain('暴击');
+    expect(seenNormalPopups[2].text).not.toContain('NaN');
+    expect(dummyA!.getHp()).toBe(dummyA!.maxHp - expectedA1 - expectedA2 - expectedA3);
 
     disposeAll();
   });
@@ -837,8 +790,9 @@ describe('Phase 04-C — 战斗动画、视觉特效、受击反馈、音效接�
   it('11. 暂停重置与资源卸载：resetStateOnly 立即清空活跃特效与飘字，dispose 完整释放资源', async () => {
     const { combat, combatInput, stepBoth, disposeAll } = await createHeroCombatRig(true);
 
-    combatInput.requestDedicatedHeavyAttack();
-    for (let i = 0; i < 16; i += 1) {
+    combatInput.beginAttackPress('desktop_left');
+    combatInput.endAttackPress('desktop_left');
+    for (let i = 0; i < 11; i += 1) {
       stepBoth(0.02);
     }
     expect(combat.feedback.getActiveVfxCount()).toBeGreaterThan(0);
@@ -886,10 +840,10 @@ describe('Phase 04-C — 战斗动画、视觉特效、受击反馈、音效接�
     }
     verifyPostRun();
 
-    // (2) Run -> HeavyAttack -> Run
-    combatInput.requestDedicatedHeavyAttack();
-    expect(stepBoth(0.02, { forward: 1 }).playerSnap.animationState).toBe('HeavyAttack');
-    for (let i = 0; i < 38; i += 1) stepBoth(0.02, { forward: 1 });
+    // (2) Run -> Attack_1 -> Run
+    triggerLight();
+    expect(stepBoth(0.02, { forward: 1 }).playerSnap.animationState).toBe('Attack_1');
+    for (let i = 0; i < 32; i += 1) stepBoth(0.02, { forward: 1 });
     verifyPostRun();
 
     // (3) Run -> Block -> Run
@@ -971,22 +925,28 @@ describe('Phase 04-C — 战斗动画、视觉特效、受击反馈、音效接�
     expect(dummyA!.getHp()).toBeLessThan(dummyA!.maxHp);
     combat.resetAllTargets();
     expect(dummyA!.getHp()).toBe(dummyA!.maxHp);
-    combatInput.requestDedicatedHeavyAttack();
-    for (let i = 0; i < 36; i += 1) stepBoth(0.02);
+    triggerLight();
+    for (let i = 0; i < 26; i += 1) stepBoth(0.02);
     expect(dummyA!.getHp()).toBeLessThan(dummyA!.maxHp);
 
     disposeAll();
   });
 
   it('13. PC/手机双端输入兼容 + 完整湖泊秘境四档画质 Draw Calls 预算严格 < 80（含活跃战斗特效）', async () => {
-    // 13A. 双端输入校验：PC 左键短按/长按、Q 键格挡 与 手机普攻键/独立重击键/手机格挡键完全等价且不冲突
+    // 13A. 双端输入校验：手机按下攻击键立即响应普攻、长按绝不触发重击，且 Q 键 / 手机格挡等价不冲突
     const ci = new CombatInput();
     ci.beginAttackPress('mobile_attack');
+    const firstCmd = ci.consumeFrameCommand(0.02);
+    expect(firstCmd.lightAttackRequested).toBe(true);
+    expect(firstCmd.heavyAttackRequested).toBe(false);
     for (let i = 0; i < 13; i += 1) {
       const cmd = ci.consumeFrameCommand(0.02);
-      if (i === 11) expect(cmd.heavyAttackRequested).toBe(true);
+      expect(cmd.heavyAttackRequested).toBe(false);
+      expect(cmd.isChargingHeavy).toBe(false);
     }
-    expect(ci.endAttackPress('mobile_attack')).toBe('none'); // 不重复触发
+    expect(ci.endAttackPress('mobile_attack')).toBe('light');
+    expect(ci.consumeFrameCommand(0.02).lightAttackRequested).toBe(false); // 松手不重复触发
+    expect(ci.requestDedicatedHeavyAttack()).toBe(false);
     ci.setMobileBlock(true);
     expect(ci.isBlockHeld()).toBe(true);
     ci.setMobileBlock(false);

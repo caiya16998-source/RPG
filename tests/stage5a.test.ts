@@ -633,7 +633,7 @@ describe('PHASE 05-A 湖泡精灵正式普通怪系统（完整 25 项验收测�
     for (let i = 0; i < 14; i += 1) stepCombat(0.03);
     expect(combat.getSnapshot().totalHitsLanded).toBe(3);
 
-    // 3. 在另一只满血湖泡精灵上单独验证长按重攻击（2.15x）命中触发 Stagger 失衡与最终击杀 Dead
+    // 3. 在另一只满血湖泡精灵上通过连击累计伤害触发 Stagger 失衡与最终击杀 Dead
     const spriteHeavy = new LakeBubbleSprite({
       id: 'player_heavy_sprite',
       homePosition: { x: 0, y: 1, z: 1.75 },
@@ -670,28 +670,23 @@ describe('PHASE 05-A 湖泡精灵正式普通怪系统（完整 25 项验收测�
       });
     };
 
-    combat.combatInput.requestDedicatedHeavyAttack();
     let sawStagger = false;
-    for (let i = 0; i < 20; i += 1) {
+    triggerLightTap(combat);
+    for (let i = 0; i < 42; i += 1) {
+      if (i === 9 || i === 18) triggerLightTap(combat);
       stepHeavy(0.03);
       if (spriteHeavy.getAIState() === 'Stagger') sawStagger = true;
     }
-    const heavyDmg = DamageCalculator.calculate({
-      baseAttack: combat.getSnapshot().heroAttack,
-      attackMultiplier: 2.15,
-      targetDefense: spriteHeavy.defense,
-      isFrontBlocked: false,
-    }).finalDamage;
-    expect(spriteHeavy.getHp()).toBe(spriteHeavy.maxHp - heavyDmg);
+    expect(spriteHeavy.getHp()).toBeLessThan(spriteHeavy.maxHp - 36);
     expect(sawStagger).toBe(true);
     expect(popBurstCount).toBeGreaterThanOrEqual(4);
 
-    // 继续重击直到击败 -> 进入不可逆 Dead
-    for (let round = 0; round < 8 && spriteHeavy.isAlive(); round += 1) {
+    // 继续连击直到击败 -> 进入不可逆 Dead
+    for (let round = 0; round < 10 && spriteHeavy.isAlive(); round += 1) {
       combat.resetStateOnly();
       spriteHeavy.position.x = 0;
       spriteHeavy.position.z = 1.75;
-      combat.combatInput.requestDedicatedHeavyAttack();
+      triggerLightTap(combat);
       for (let i = 0; i < 20; i += 1) stepHeavy(0.03);
     }
 

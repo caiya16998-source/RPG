@@ -1,6 +1,7 @@
 import { Component, Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import type { ErrorInfo, ReactNode } from 'react';
 import {
+  BookOpen,
   CheckCircle2,
   Compass,
   Home,
@@ -58,6 +59,9 @@ const LakeExplorerView = lazy(() =>
 const RpgManagementDrawer = lazy(() =>
   import('./ui/rpg/RpgManagementDrawer.tsx').then((m) => ({ default: m.RpgManagementDrawer })),
 );
+const DesignDocsCenter = lazy(() =>
+  import('./ui/docs/DesignDocsCenter.tsx').then((m) => ({ default: m.DesignDocsCenter })),
+);
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -101,6 +105,22 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryS
 type ActiveTab = 'world' | 'foundation';
 type AppScreenMode = 'start' | 'world_map' | 'realm';
 
+function isDesignDocsUrl(): boolean {
+  if (typeof window === 'undefined') return false;
+  const path = window.location.pathname.toLowerCase();
+  if (/^\/(?:design-docs|docs)(?:\/.*)?$/.test(path)) {
+    return true;
+  }
+  const hash = window.location.hash.toLowerCase();
+  if (/^#\/?(?:design-docs|docs)(?:\/.*)?$/.test(hash)) {
+    return true;
+  }
+  const params = new URLSearchParams(window.location.search);
+  const page = params.get('page')?.toLowerCase();
+  const view = params.get('view')?.toLowerCase();
+  return page === 'design-docs' || page === 'docs' || view === 'design-docs' || view === 'docs';
+}
+
 function FoundationShell() {
   const assetManagerRef = useRef<AssetManager | null>(null);
   if (!assetManagerRef.current) {
@@ -122,6 +142,7 @@ function FoundationShell() {
   const [heroSnapshot, setHeroSnapshot] = useState<HeroProfileSnapshot>(() =>
     heroProfileRef.current!.getSnapshot(),
   );
+  const [designDocsOpen, setDesignDocsOpen] = useState<boolean>(() => isDesignDocsUrl());
   const [screenMode, setScreenMode] = useState<AppScreenMode>('start');
   const [userSettings, setUserSettings] = useState<GameUserSettings>(() => loadGameUserSettings());
   const [saveRevision, setSaveRevision] = useState(0);
@@ -134,6 +155,31 @@ function FoundationShell() {
     scene: SceneDisposeStats;
     assets: ReleaseScopeStats;
   } | null>(null);
+
+  const openDesignDocs = () => {
+    if (typeof window !== 'undefined' && !isDesignDocsUrl()) {
+      window.history.pushState({ page: 'design-docs' }, '', '/design-docs');
+    }
+    setDesignDocsOpen(true);
+  };
+
+  const closeDesignDocs = () => {
+    if (typeof window !== 'undefined' && isDesignDocsUrl()) {
+      window.history.pushState({ page: 'game' }, '', '/');
+    }
+    setDesignDocsOpen(false);
+  };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncRoute = () => setDesignDocsOpen(isDesignDocsUrl());
+    window.addEventListener('popstate', syncRoute);
+    window.addEventListener('hashchange', syncRoute);
+    return () => {
+      window.removeEventListener('popstate', syncRoute);
+      window.removeEventListener('hashchange', syncRoute);
+    };
+  }, []);
 
   const handleUpdateSettings = (patch: Partial<GameUserSettings>) => {
     setUserSettings((prev) => {
@@ -201,6 +247,22 @@ function FoundationShell() {
     return saveManagerRef.current?.getLastVisitedRealmId() ?? null;
   }, [saveRevision]);
 
+  if (designDocsOpen) {
+    return (
+      <Suspense
+        fallback={
+          <div className="min-h-screen flex items-center justify-center bg-slate-50 text-slate-700">
+            <div className="rounded-2xl border border-slate-200 bg-white px-6 py-4 text-sm font-medium shadow-sm">
+              正在加载《幻境之旅》设计文档下载中心…
+            </div>
+          </div>
+        }
+      >
+        <DesignDocsCenter onBackToGame={closeDesignDocs} />
+      </Suspense>
+    );
+  }
+
   if (screenMode === 'start') {
     return (
       <StartScreen
@@ -221,6 +283,7 @@ function FoundationShell() {
         }}
         onResetSave={handleResetSave}
         onUpdateSettings={handleUpdateSettings}
+        onOpenDesignDocs={openDesignDocs}
       />
     );
   }
@@ -306,6 +369,15 @@ function FoundationShell() {
           </nav>
 
           <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={openDesignDocs}
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs font-semibold text-sky-800 hover:bg-sky-100 cursor-pointer whitespace-nowrap"
+            >
+              <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden md:inline">设计文档中心</span>
+              <span className="md:hidden">文档</span>
+            </button>
             <button
               type="button"
               onClick={() => setScreenMode('start')}

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  BookOpen,
   Compass,
   Maximize2,
   Minimize2,
@@ -28,6 +29,7 @@ interface StartScreenProps {
   onContinueAdventure: () => void;
   onResetSave: () => void;
   onUpdateSettings: (patch: Partial<GameUserSettings>) => void;
+  onOpenDesignDocs?: () => void;
 }
 
 const QUALITY_OPTIONS: readonly { id: 'auto' | QualityTier; label: string }[] = [
@@ -47,6 +49,7 @@ export function StartScreen({
   onContinueAdventure,
   onResetSave,
   onUpdateSettings,
+  onOpenDesignDocs,
 }: StartScreenProps) {
   const [showSettings, setShowSettings] = useState(false);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
@@ -105,6 +108,17 @@ export function StartScreen({
           DREAMLAND JOURNEY · v{CLIENT_VERSION}
         </div>
         <div className="flex items-center gap-2">
+          {onOpenDesignDocs && (
+            <button
+              type="button"
+              onClick={onOpenDesignDocs}
+              aria-label="打开设计文档下载中心"
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-sky-300/35 bg-sky-950/65 px-3 py-1.5 text-xs font-medium text-sky-100 transition-colors hover:bg-sky-900/85 cursor-pointer"
+            >
+              <BookOpen className="h-3.5 w-3.5 text-sky-300" aria-hidden="true" />
+              <span>设计文档</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onUpdateSettings({ audioMuted: !settings.audioMuted })}
@@ -258,7 +272,7 @@ export function StartScreen({
 
       {/* 底部极简操控速览 */}
       <footer className="relative z-10 flex flex-wrap items-center justify-between gap-2 px-6 sm:px-12 pb-6 text-xs text-slate-300/85">
-        <span>WASD 移动 · 左键轻点三连/长按重击 · 右键/Q 格挡 · 1-5 释放技能 · F 喝药</span>
+        <span>WASD 移动 · 左键点击三连斩 · 右键/Q 格挡 · 1-5 释放技能 · F 喝药</span>
         <span>单机本地自动保存 · 跨区域无缝继承</span>
       </footer>
 
@@ -384,7 +398,7 @@ export function StartScreen({
                   <div>WASD / 方向键：移动</div>
                   <div>空格 Space：跳跃 / 二段跳</div>
                   <div>Shift：高速闪避位移</div>
-                  <div>鼠标左键：轻点连斩 / 长按重击</div>
+                  <div>鼠标左键：点击连斩 / 拖拽旋转视角</div>
                   <div>鼠标右键 / Q：正面举盾格挡</div>
                   <div>数字键 1–5：释放五大技能</div>
                   <div>F：快捷生命药水</div>

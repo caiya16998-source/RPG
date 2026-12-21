@@ -109,7 +109,7 @@ export class MobileInput {
     this.playerInput.requestDodge();
   }
 
-  /** 普攻 / 长按重攻击复用触控键（按住格挡期间忽略，确保格挡与攻击严格互斥） */
+  /** 普攻触控键（按住格挡期间忽略，确保格挡与攻击严格互斥） */
   startAttackTouch(pointerId: number): boolean {
     if (
       this.attackPointerId !== null ||
@@ -123,7 +123,7 @@ export class MobileInput {
     return true;
   }
 
-  endAttackTouch(pointerId: number): 'light' | 'heavy' | 'none' {
+  endAttackTouch(pointerId: number): 'light' | 'none' {
     if (this.attackPointerId !== pointerId) return 'none';
     this.attackPointerId = null;
     return this.combatInput ? this.combatInput.endAttackPress('mobile_attack') : 'none';
@@ -135,10 +135,9 @@ export class MobileInput {
     this.combatInput?.cancelAttackPress('mobile_attack');
   }
 
-  /** 独立重攻击备用按钮（与普攻按压及格挡严格互斥，绝不重复触发） */
+  /** 已去除重击，保留兼容接口 */
   tapHeavyAttack(): boolean {
-    if (this.attackPointerId !== null || this.blockPointerId !== null) return false;
-    return this.combatInput ? this.combatInput.requestDedicatedHeavyAttack() : false;
+    return false;
   }
 
   /** 独立格挡触控键（按住举盾、松开立即解除） */

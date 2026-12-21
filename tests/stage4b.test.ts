@@ -167,22 +167,23 @@ describe('Phase 04-B — 基础战斗系统（单手剑三连/长按重击/盾�
     combat.dispose();
   });
 
-  it('3. 长按重攻击（>=240ms）与短按普攻清晰区分，且松手后绝不重复触发', () => {
+  it('3. 去除长按重攻击：无论短按或长按均仅触发普攻，绝不进入蓄力状态或触发重击', () => {
     const input = new CombatInput();
 
-    // 短按（100ms < 240ms）：释放时仅触发 1 次普攻
+    // 短按与长按桌面左键均不进入蓄力，松手后仅触发 1 次普攻
     input.beginAttackPress('desktop_left');
     const holdShort = input.consumeFrameCommand(0.1);
     expect(holdShort.lightAttackRequested).toBe(false);
     expect(holdShort.heavyAttackRequested).toBe(false);
-    expect(holdShort.isChargingHeavy).toBe(true);
+    expect(holdShort.isChargingHeavy).toBe(false);
+    expect(holdShort.heavyChargeRatio).toBe(0);
 
     input.endAttackPress('desktop_left');
     const releaseShort = input.consumeFrameCommand(0.016);
     expect(releaseShort.lightAttackRequested).toBe(true);
     expect(releaseShort.heavyAttackRequested).toBe(false);
 
-    // 长按（累计 >= 240ms）：满阈值立即触发 1 次重攻击，松手后不再补发普攻或第二次重攻击
+    // 长按超过 400ms 同样不触发重击，松手触发标准普攻且不重复
     input.beginAttackPress('desktop_left');
     let heavyCount = 0;
     let lightCount = 0;
@@ -190,23 +191,26 @@ describe('Phase 04-B — 基础战斗系统（单手剑三连/长按重击/盾�
       const cmd = input.consumeFrameCommand(0.04); // 10 * 40ms = 400ms
       if (cmd.heavyAttackRequested) heavyCount += 1;
       if (cmd.lightAttackRequested) lightCount += 1;
+      expect(cmd.isChargingHeavy).toBe(false);
     }
-    expect(heavyCount).toBe(1);
+    expect(heavyCount).toBe(0);
     expect(lightCount).toBe(0);
 
-    expect(input.endAttackPress('desktop_left')).toBe('none');
+    expect(input.endAttackPress('desktop_left')).toBe('light');
     const afterRelease = input.consumeFrameCommand(0.016);
     expect(afterRelease.heavyAttackRequested).toBe(false);
-    expect(afterRelease.lightAttackRequested).toBe(false);
+    expect(afterRelease.lightAttackRequested).toBe(true);
+    expect(input.requestDedicatedHeavyAttack()).toBe(false);
   });
 
-  it('4. 重攻击动作期间无法重复触发重攻击或普攻', () => {
+  it('4. 普攻动作期间无法被废弃重击接口打断，进度单调前进', () => {
     const world = createFlatCollisionWorld();
     const input = new CombatInput();
     const combat = new CombatController(input);
     const pos = { x: 0, y: 1, z: 0 };
 
-    input.requestDedicatedHeavyAttack();
+    input.beginAttackPress('desktop_left');
+    input.endAttackPress('desktop_left');
     const s0 = combat.update({
       dtSec: 0.02,
       playerPos: pos,
@@ -215,11 +219,11 @@ describe('Phase 04-B — 基础战斗系统（单手剑三连/长按重击/盾�
       playerIsDodging: false,
       collisionWorld: world,
     });
-    expect(s0.attackId).toBe('HeavyAttack');
+    expect(s0.attackId).toBe('Attack_1');
 
-    // 动作期间再次请求重击/普攻，进度必须单调前进、绝不重头触发
+    // 动作期间废弃重击接口返回 false，进度单调前进且绝不切为 HeavyAttack
     const prevProgress = combat.swordCombat.getProgress();
-    input.requestDedicatedHeavyAttack();
+    expect(input.requestDedicatedHeavyAttack()).toBe(false);
     const s1 = combat.update({
       dtSec: 0.05,
       playerPos: pos,
@@ -228,7 +232,7 @@ describe('Phase 04-B — 基础战斗系统（单手剑三连/长按重击/盾�
       playerIsDodging: false,
       collisionWorld: world,
     });
-    expect(s1.attackId).toBe('HeavyAttack');
+    expect(s1.attackId).toBe('Attack_1');
     expect(combat.swordCombat.getProgress()).toBeGreaterThan(prevProgress);
 
     combat.dispose();
@@ -429,9 +433,10 @@ describe('Phase 04-B — 基础战斗系统（单手剑三连/长按重击/盾�
     combat.registerTarget(dummyA);
     combat.registerTarget(dummyB);
 
-    // 发动重攻击（宽扇形覆盖两个木桩）
-    input.requestDedicatedHeavyAttack();
-    for (let i = 0; i < 20; i++) {
+    // 发动一段横扫（扇形覆盖两个木桩）
+    input.beginAttackPress('desktop_left');
+    input.endAttackPress('desktop_left');
+    for (let i = 0; i < 16; i++) {
       combat.update({
         dtSec: 0.04,
         playerPos: { x: 0, y: 1, z: 0 },
@@ -442,15 +447,15 @@ describe('Phase 04-B — 基础战斗系统（单手剑三连/长按重击/盾�
       });
     }
 
-    const expectedHeavy = DamageCalculator.calculate({
+    const expectedLight = DamageCalculator.calculate({
       baseAttack: COMBAT_RULES.defaultHeroAttack,
-      attackMultiplier: SWORD_ATTACK_CONFIGS.HeavyAttack.damageMultiplier,
+      attackMultiplier: SWORD_ATTACK_CONFIGS.Attack_1.damageMultiplier,
       targetDefense: 8,
       isFrontBlocked: false,
     }).finalDamage;
 
-    expect(dummyA.getHp()).toBe(240 - expectedHeavy);
-    expect(dummyB.getHp()).toBe(240 - expectedHeavy);
+    expect(dummyA.getHp()).toBe(240 - expectedLight);
+    expect(dummyB.getHp()).toBe(240 - expectedLight);
     expect(combat.getSnapshot().totalHitsLanded).toBe(2);
 
     combat.dispose();
@@ -520,7 +525,7 @@ describe('Phase 04-B — 基础战斗系统（单手剑三连/长按重击/盾�
     selfDummy.dispose();
   });
 
-  it('10. 空中严禁普通攻击与重攻击（grounded === false）', () => {
+  it('10. 空中严禁普通攻击（grounded === false）且废弃重击接口返回 false', () => {
     const world = createFlatCollisionWorld();
     const input = new CombatInput();
     const combat = new CombatController(input);
@@ -538,7 +543,7 @@ describe('Phase 04-B — 基础战斗系统（单手剑三连/长按重击/盾�
     });
     expect(airLight.attackId).toBeNull();
 
-    input.requestDedicatedHeavyAttack();
+    expect(input.requestDedicatedHeavyAttack()).toBe(false);
     const airHeavy = combat.update({
       dtSec: 0.02,
       playerPos: pos,

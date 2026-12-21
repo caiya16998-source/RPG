@@ -461,16 +461,28 @@ describe('Phase 04-B-A — 角色步行动画稳定性与 Draw Calls 专项修�
     disposeAll();
   });
 
-  it('9. HeavyAttack 结束后立即恢复移动与腿部摆动', async () => {
-    const { player, combatInput, stepBoth, disposeAll } = await createHeroAndCombat();
+  it('9. HeavyAttack 终结动画覆盖结束后立即恢复移动与腿部摆动', async () => {
+    const { player, world, stepBoth, disposeAll } = await createHeroAndCombat();
 
-    combatInput.requestDedicatedHeavyAttack();
-    expect(stepBoth(0.02, { forward: 1 }).animationState).toBe('HeavyAttack');
-
-    // 推进重击总时长（~0.64s -> 36 帧 * 0.02s = 0.72s）
-    for (let i = 0; i < 38; i += 1) {
-      stepBoth(0.02, { forward: 1 });
+    // 通过动画覆盖进入 HeavyAttack（技能5终结一击使用），再退出覆盖恢复奔跑
+    for (let i = 0; i < 18; i += 1) {
+      const snap = player.update(
+        0.02,
+        { forward: 1, right: 0, walkOnly: false, jumpRequested: false, dodgeRequested: false },
+        0,
+        world,
+        undefined,
+        {
+          state: 'HeavyAttack',
+          progress: Math.min(1, i / 18),
+          phase: i < 6 ? 'windup' : i < 12 ? 'active' : 'recovery',
+          phaseProgress: 0.5,
+          heavyChargeRatio: 0,
+        },
+      );
+      expect(snap.animationState).toBe('HeavyAttack');
     }
+
     const postHeavy = sampleLegMotion(player, 50, 0.02, () => stepBoth(0.02, { forward: 1 }));
     expect(postHeavy.hasNaN).toBe(false);
     expect(postHeavy.lastState).toBe('Run');
@@ -618,14 +630,21 @@ describe('Phase 04-B-A — 角色步行动画稳定性与 Draw Calls 专项修�
       for (let i = 0; i < 18; i += 1) {
         stepBoth(0.02, { forward: 1 });
       }
-      // 3) 普攻或重击
+      // 3) 单段或两段普攻连斩
       if (cycle % 2 === 0) {
         combatInput.beginAttackPress('desktop_left');
         combatInput.endAttackPress('desktop_left');
         for (let i = 0; i < 24; i += 1) stepBoth(0.02, { forward: 1 });
       } else {
-        combatInput.requestDedicatedHeavyAttack();
-        for (let i = 0; i < 36; i += 1) stepBoth(0.02, { forward: 1 });
+        combatInput.beginAttackPress('desktop_left');
+        combatInput.endAttackPress('desktop_left');
+        for (let i = 0; i < 36; i += 1) {
+          if (i === 11) {
+            combatInput.beginAttackPress('desktop_left');
+            combatInput.endAttackPress('desktop_left');
+          }
+          stepBoth(0.02, { forward: 1 });
+        }
       }
       // 4) 短暂格挡再释放
       combatInput.setDesktopBlockKey(true);

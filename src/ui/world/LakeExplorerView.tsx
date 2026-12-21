@@ -3,8 +3,6 @@ import {
   ArrowLeft,
   ArrowUp,
   Backpack,
-  ChevronDown,
-  ChevronUp,
   Compass,
   Flame,
   Maximize2,
@@ -22,6 +20,7 @@ import {
   VolumeX,
   Waves,
   Wind,
+  X,
 } from 'lucide-react';
 import { QUALITY_ORDER, QUALITY_PRESETS } from '../../data/quality.data.ts';
 import { REALM_BY_ID } from '../../data/realms.data.ts';
@@ -32,7 +31,6 @@ import {
 } from '../../data/sceneViewTypes.ts';
 import type { QualityTier } from '../../data/types.ts';
 import type { AssetManager, ReleaseScopeStats } from '../../engine/AssetManager.ts';
-import { SURFACE_TYPE_LABELS } from '../../engine/collision/types.ts';
 import {
   SceneLifecycle,
   type RealmSceneBuildContext,
@@ -40,7 +38,6 @@ import {
   type WorldRuntimeTelemetry,
 } from '../../engine/rendering/SceneLifecycle.ts';
 import type { SceneDisposeStats } from '../../engine/rendering/SceneManager.ts';
-import type { UnifiedPlayerAnimationState } from '../../game/combat/CombatTypes.ts';
 import {
   resolveHpBarScreenStacking,
   resolveVisibleEnemyHpBars,
@@ -113,23 +110,6 @@ interface LakeExplorerViewProps {
   onSwitchRealm?: (targetRealmId: SceneViewId) => void;
 }
 
-const ANIMATION_STATE_LABELS: Record<UnifiedPlayerAnimationState, string> = {
-  Idle: '待机',
-  Walk: '行走',
-  Run: '奔跑',
-  Jump: '跳跃',
-  Fall: '下落',
-  Land: '落地',
-  Dodge: '闪避',
-  Turn: '转向',
-  Attack_1: '一段横斩',
-  Attack_2: '二段反斩',
-  Attack_3: '三段终结',
-  HeavyAttack: '重攻击',
-  Block: '盾牌格挡',
-  HitReact: '受击反馈',
-};
-
 const ENEMY_STATE_LABELS: Record<string, string> = {
   Alert: '警戒',
   Chase: '追击',
@@ -137,6 +117,15 @@ const ENEMY_STATE_LABELS: Record<string, string> = {
   Stagger: '失衡',
   Return: '回归',
 };
+
+// 手机端右下角双环操作盘：中心为攻击键，内圈为格挡/闪避/跳跃，外圈（第二圈）为5技能+附近药水
+const MOBILE_RING2_SKILL_POS: ReadonlyArray<{ rightPx: number; bottomPx: number }> = [
+  { rightPx: 144, bottomPx: 14 }, // 1 盾击 (182°)
+  { rightPx: 135, bottomPx: 64 }, // 2 突刺 (158°)
+  { rightPx: 106, bottomPx: 107 }, // 3 坚毅 (134°)
+  { rightPx: 62, bottomPx: 135 }, // 4 狂暴 (110°)
+  { rightPx: 9, bottomPx: 142 }, // 5 星辉终结 (85°)
+];
 
 export function LakeExplorerView({
   assetManager,
@@ -190,12 +179,11 @@ export function LakeExplorerView({
   heroProfileRef.current = heroProfile;
 
   const stickBaseRef = useRef<HTMLDivElement | null>(null);
-  const hasAutoCollapsedMobileRef = useRef(false);
   const visibleHpBarIdsRef = useRef<Set<string>>(new Set());
 
   const [telemetry, setTelemetry] = useState<WorldRuntimeTelemetry | null>(null);
   const [initError, setInitError] = useState<string | null>(null);
-  const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [topMenuOpen, setTopMenuOpen] = useState(false);
   const [rpgDrawerTab, setRpgDrawerTab] = useState<RpgDrawerTab | null>(null);
   const [audioMuted, setAudioMuted] = useState(initialAudioMuted);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -259,7 +247,7 @@ export function LakeExplorerView({
       desktopInputRef.current = new DesktopInput(
         lifecycle.playerInput,
         {
-          onToggleHud: () => setDockCollapsed((prev) => !prev),
+          onToggleHud: () => setTopMenuOpen((prev) => !prev),
           onResetToSpawn: () => lifecycleRef.current?.resetExplorerToSpawn(),
           onCastSkill: (slotIndex) => {
             lifecycleRef.current?.castSkillByIndex(slotIndex);
@@ -315,14 +303,6 @@ export function LakeExplorerView({
     }
   }, [realmId]);
 
-  // 手机端进入时默认收起底部工具栏，给左下摇杆与右下战斗/跳跃按钮留出完整舒适操作区
-  useEffect(() => {
-    if (telemetry?.quality.device === 'mobile' && !hasAutoCollapsedMobileRef.current) {
-      hasAutoCollapsedMobileRef.current = true;
-      setDockCollapsed(true);
-    }
-  }, [telemetry?.quality.device]);
-
   // PC 键盘控制（WASD / Space 跳跃 / Shift 闪避 / Q 格挡 / T 重置木桩 / G 试击测格挡 / Alt 慢走 / R 回观景台 / H 隐藏栏）
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -373,7 +353,7 @@ export function LakeExplorerView({
     };
   }, []);
 
-  // Canvas 指针事件：按 pointerType 自动分流 PC 鼠标（左键轻点普攻/长按重击/拖拽视角，右键格挡）与手机滑屏/双指捏合
+  // Canvas 指针事件：按 pointerType 自动分流 PC 鼠标（左键点击连斩/拖拽视角，右键格挡）与手机滑屏/双指捏合
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     lifecycleRef.current?.unlockAudio();
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -411,7 +391,6 @@ export function LakeExplorerView({
   };
 
   const isMobile = telemetry?.quality.device === 'mobile';
-  const surfaceLabel = telemetry ? SURFACE_TYPE_LABELS[telemetry.surfaceType] : '加载中';
   const playerSnap = telemetry?.player ?? null;
   const combatSnap = telemetry?.combat ?? null;
   const enemySnap = telemetry?.enemies ?? null;
@@ -487,13 +466,9 @@ export function LakeExplorerView({
                   ? '狂暴阶段'
                   : null
     : null;
-  const animLabel = playerSnap ? ANIMATION_STATE_LABELS[playerSnap.animationState] : '待机';
   const canDoubleJump = playerSnap?.canDoubleJump ?? false;
   const dodgeCoolingDown = (playerSnap?.dodgeCooldownRemaining ?? 0) > 0.05;
   const isBlocking = combatSnap?.isBlocking ?? false;
-  const isChargingHeavy = combatSnap?.isChargingHeavy ?? false;
-  const heavyChargeRatio = combatSnap?.heavyChargeRatio ?? 0;
-  const showHeavyChargeHud = isChargingHeavy && heavyChargeRatio >= 0.62;
   const heroHpPct = combatSnap
     ? Math.max(0, Math.min(100, (combatSnap.heroHp / Math.max(1, combatSnap.heroMaxHp)) * 100))
     : 100;
@@ -718,25 +693,25 @@ export function LakeExplorerView({
         </div>
       )}
 
-      {/* BOSS 控制技能命中主角时的边缘状态提示与倒计时（防连控保护透明可见） */}
+      {/* BOSS 控制技能命中主角时的边缘状态提示与倒计时（透明轻底，不遮挡中央视野） */}
       {!initError && activePlayerCc && (
         <div className="pointer-events-none absolute inset-0 z-15">
           <div
             className={`absolute inset-0 border-4 transition-opacity ${
               activePlayerCc.kind === 'petrify'
-                ? 'border-amber-400/55 bg-amber-950/12'
+                ? 'border-amber-400/55 bg-amber-500/8'
                 : activePlayerCc.kind === 'freeze'
-                  ? 'border-cyan-300/60 bg-cyan-950/14'
+                  ? 'border-cyan-300/60 bg-cyan-500/8'
                   : activePlayerCc.kind === 'root'
-                    ? 'border-emerald-400/55 bg-emerald-950/10'
-                    : 'border-violet-400/55 bg-violet-950/12'
+                    ? 'border-emerald-400/55 bg-emerald-500/8'
+                    : 'border-violet-400/55 bg-violet-500/8'
             }`}
             aria-hidden="true"
           />
           <div
             role="status"
             aria-label="主角受控状态"
-            className="absolute top-28 sm:top-24 left-1/2 -translate-x-1/2 rounded-xl border border-white/25 bg-slate-950/92 px-4 py-2 text-center text-white shadow-lg"
+            className="absolute top-12 left-1/2 -translate-x-1/2 rounded-xl border border-white/30 bg-white/14 px-4 py-1.5 text-center text-white backdrop-blur-[3px] [text-shadow:0_1px_3px_rgba(15,23,42,0.92)]"
           >
             <div className="flex items-center justify-center gap-1.5 text-xs font-bold">
               <ShieldAlert className="h-4 w-4 text-amber-300" aria-hidden="true" />
@@ -745,7 +720,7 @@ export function LakeExplorerView({
                 {activePlayerCc.remainingSec.toFixed(1)}s
               </span>
             </div>
-            <div className="mt-1 h-1.5 w-44 overflow-hidden rounded-full bg-white/15">
+            <div className="mt-1 h-1.5 w-40 overflow-hidden rounded-full bg-white/20">
               <div
                 style={{
                   width: `${Math.max(
@@ -767,7 +742,7 @@ export function LakeExplorerView({
                 }`}
               />
             </div>
-            <div className="mt-1 text-[10px] text-slate-300">
+            <div className="mt-0.5 text-[10px] text-white/90">
               {activePlayerCc.kind === 'root'
                 ? '移动受限 · 仍可挥剑攻击与举盾格挡'
                 : '解除后立即获得 8.5s 免控保护'}
@@ -776,23 +751,23 @@ export function LakeExplorerView({
         </div>
       )}
 
-      {/* 5 秒星辉暴击终结华丽连招横幅（连击期间怪物冻结，结束时爆发巨额暴击伤害） */}
+      {/* 5 秒星辉暴击终结华丽连招横幅（置于顶部透明区） */}
       {!initError && finisherSnap?.active && (
         <div
           role="status"
           aria-label="星辉暴击终结连招演出"
-          className="pointer-events-none absolute top-24 sm:top-20 left-1/2 z-25 w-[min(90vw,380px)] -translate-x-1/2 rounded-2xl border border-amber-300/75 bg-slate-950/92 px-5 py-3 text-center text-white shadow-2xl"
+          className="pointer-events-none absolute top-11 left-1/2 z-25 w-[min(86vw,350px)] -translate-x-1/2 rounded-xl border border-amber-300/65 bg-amber-500/18 px-4 py-2 text-center text-white backdrop-blur-[3px] [text-shadow:0_1px_3px_rgba(15,23,42,0.92)]"
         >
           <div className="flex items-center justify-between text-xs">
-            <span className="inline-flex items-center gap-1.5 font-extrabold tracking-wide text-amber-300">
-              <Sparkles className="h-4 w-4" aria-hidden="true" />
+            <span className="inline-flex items-center gap-1.5 font-extrabold tracking-wide text-amber-200">
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
               星辉暴击终结
             </span>
-            <span className="font-black text-base text-amber-200 tabular-nums">
+            <span className="font-black text-sm text-amber-200 tabular-nums">
               连斩 ×{finisherSnap.comboCount}
             </span>
           </div>
-          <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-800 border border-amber-300/35">
+          <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-white/20">
             <div
               style={{
                 width: `${Math.max(
@@ -800,375 +775,651 @@ export function LakeExplorerView({
                   Math.min(100, (finisherSnap.elapsedSec / Math.max(0.1, finisherSnap.durationSec)) * 100),
                 )}%`,
               }}
-              className="h-full bg-gradient-to-r from-amber-500 via-yellow-300 to-white transition-[width] duration-75"
+              className="h-full bg-gradient-to-r from-amber-400 via-yellow-200 to-white transition-[width] duration-75"
             />
           </div>
-          <div className="mt-1 flex items-center justify-between text-[11px] text-slate-200 tabular-nums">
+          <div className="mt-1 flex items-center justify-between text-[10px] text-white/95 tabular-nums">
             <span>
               {finisherSnap.targetName
-                ? `锁定目标「${finisherSnap.targetName}」· 怪物定身冻结`
-                : '周身怪物定身冻结 · 终结蓄力中'}
+                ? `锁定「${finisherSnap.targetName}」· 怪物定身`
+                : '周身怪物定身 · 终结连斩中'}
             </span>
-            <span className="text-amber-300 font-semibold">
+            <span className="text-amber-200 font-bold">
               {Math.max(0, finisherSnap.durationSec - finisherSnap.elapsedSec).toFixed(1)}s
             </span>
           </div>
         </div>
       )}
 
-      {/* 顶部极简区域与主角状态栏（不遮挡中央 3D 视野，无 backdrop-blur，无精力条） */}
-      <div className="pointer-events-none absolute top-3 left-3 right-3 z-20 flex items-start justify-between gap-3">
-        <div className="pointer-events-auto relative flex w-[min(94vw,430px)] flex-col gap-1.5 overflow-hidden rounded-xl bg-slate-900/84 px-3.5 py-2 text-white shadow-sm border border-white/15">
-          <div className="flex items-center gap-2.5">
-            <button
-              type="button"
-              onClick={handleExitClick}
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-white/12 px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-white/22 cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-              退出场景
-            </button>
-            <button
-              type="button"
-              onClick={handleToggleFullscreen}
-              aria-label={isFullscreen ? '退出全屏' : '进入全屏'}
-              title={isFullscreen ? '退出全屏' : '全屏显示'}
-              className="inline-flex min-h-9 items-center gap-1 rounded-lg bg-white/12 px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-white/22 cursor-pointer whitespace-nowrap shrink-0"
-            >
-              {isFullscreen ? (
-                <Minimize2 className="h-3.5 w-3.5 text-sky-300" aria-hidden="true" />
-              ) : (
-                <Maximize2 className="h-3.5 w-3.5 text-sky-300" aria-hidden="true" />
-              )}
-              <span className="hidden sm:inline">{isFullscreen ? '退出全屏' : '全屏'}</span>
-            </button>
-            <div className="h-4 w-px shrink-0 bg-white/20" aria-hidden="true" />
-            <div className="min-w-0 flex-1 text-xs sm:text-sm leading-tight">
-              <div className="font-semibold whitespace-nowrap flex items-center gap-2 truncate">
-                <span>{activeRealmConfig.name}</span>
-                {rpgSnap && (
-                  <span className="text-[11px] font-bold text-amber-300 tabular-nums">
-                    Lv.{rpgSnap.level} · {rpgSnap.gold}G
-                  </span>
-                )}
-                {playerSnap && (
-                  <span className="hidden sm:inline text-[11px] font-normal text-sky-200 truncate">
-                    {playerSnap.costumeName}
-                  </span>
-                )}
-              </div>
-              <div className="text-[11px] text-slate-300 whitespace-nowrap tabular-nums truncate">
-                地表：{surfaceLabel} · 状态：
-                {showHeavyChargeHud ? (
-                  <span className="text-amber-300 font-semibold">重击蓄力</span>
-                ) : isBlocking ? (
-                  <span className="text-sky-200 font-semibold">格挡 -65%</span>
-                ) : (
-                  animLabel
-                )}
-                {rpgSnap && (
-                  <span className="ml-1.5 text-sky-200">
-                    · 攻 {rpgSnap.stats.total.attack} / 防 {rpgSnap.stats.total.defense}
-                  </span>
-                )}
-                {combatSnap && combatSnap.comboStep > 0 && (
-                  <span className="ml-1.5 text-amber-300 font-semibold">
-                    连击 {combatSnap.comboStep}/3
-                  </span>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* 主角生命条、暴击条（攻击造成25次伤害集满，可释放星辉暴击终结）与经验细条（严格无精力条） */}
+      {/* 顶部透明双区布局：左上精简角色属性（等级/HP/暴击/XP） + 最上方透明系统功能与提示 */}
+      <div className="pointer-events-none absolute top-2.5 left-3 right-3 z-20 flex items-start justify-between gap-2">
+        {/* 左上角精简角色面板（透明无黑底：仅等级、血量、暴击条、经验值 + 生效增益倒计时） */}
+        <div
+          aria-label="角色精简状态栏"
+          className="flex w-[184px] sm:w-[220px] shrink-0 flex-col gap-1 text-white [text-shadow:0_1px_3px_rgba(15,23,42,0.95)]"
+        >
           {combatSnap && (
-            <div className="space-y-1.5">
-              {/* 生命值行（固定单行等宽，绝不因蓄力/格挡徽标抖动或折行） */}
-              <div className="flex items-center gap-2 text-[11px]">
-                <span className="w-24 shrink-0 font-semibold text-emerald-300 whitespace-nowrap tabular-nums">
+            <>
+              {/* 等级 + 血量 */}
+              <div className="flex items-center justify-between gap-1.5 text-[11px] font-bold tabular-nums leading-none">
+                <span className="text-amber-300 shrink-0">
+                  Lv.{rpgSnap?.level ?? 1}
+                </span>
+                <span className="text-emerald-300 whitespace-nowrap">
                   HP {combatSnap.heroHp}/{combatSnap.heroMaxHp}
                 </span>
-                <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-slate-800/95 border border-emerald-300/25">
-                  <div
-                    style={{ width: `${heroHpPct}%` }}
-                    className="h-full bg-gradient-to-r from-emerald-500 to-emerald-300 transition-[width] duration-150"
-                  />
-                </div>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/20 shadow-[0_1px_2px_rgba(15,23,42,0.45)]">
+                <div
+                  style={{ width: `${heroHpPct}%` }}
+                  className="h-full bg-gradient-to-r from-emerald-400 to-emerald-200 transition-[width] duration-150"
+                />
               </div>
 
-              {/* 专属角色暴击条（独立整行，与血量条严格同宽对齐，绝不闪烁跳动） */}
+              {/* 暴击条 */}
               {rpgSnap && (
-                <div
-                  aria-label="角色暴击条"
-                  className="flex items-center gap-2 text-[11px]"
-                >
-                  <span
-                    className={`inline-flex w-24 shrink-0 items-center gap-1 font-semibold whitespace-nowrap tabular-nums ${
-                      critGaugeReady ? 'text-amber-300' : 'text-amber-200/95'
-                    }`}
-                  >
-                    <Sparkles className="h-3 w-3 shrink-0 text-amber-300" aria-hidden="true" />
-                    暴击 {critHits}/{critHitsMax}
-                  </span>
+                <>
                   <div
-                    className={`relative h-2.5 flex-1 overflow-hidden rounded-full bg-slate-800/95 border ${
-                      critGaugeReady
-                        ? 'border-amber-300 shadow-[0_0_8px_rgba(251,191,36,0.65)]'
-                        : 'border-amber-300/40'
+                    aria-label="角色暴击条"
+                    className="mt-0.5 flex items-center justify-between gap-1.5 text-[10px] font-semibold tabular-nums leading-none"
+                  >
+                    <span className={critGaugeReady ? 'text-amber-200' : 'text-amber-100/95'}>
+                      暴击 {critHits}/{critHitsMax}
+                    </span>
+                    {critGaugeReady && (
+                      <span className="text-[10px] font-bold text-amber-200">
+                        {isMobile ? '终结技就绪' : '[5] 可释放'}
+                      </span>
+                    )}
+                  </div>
+                  <div
+                    className={`h-1.5 w-full overflow-hidden rounded-full bg-white/20 ${
+                      critGaugeReady ? 'ring-1 ring-amber-300/90' : ''
                     }`}
                   >
                     <div
                       style={{ width: `${critGaugePct}%` }}
                       className={`h-full transition-[width] duration-150 ${
                         critGaugeReady
-                          ? 'bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-100'
-                          : 'bg-gradient-to-r from-orange-500 via-amber-400 to-yellow-300'
+                          ? 'bg-gradient-to-r from-amber-300 via-yellow-200 to-white'
+                          : 'bg-gradient-to-r from-orange-400 via-amber-300 to-yellow-200'
                       }`}
                     />
-                    {/* 5/10/15/20 次命中刻度线 */}
-                    <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-[20%] w-px bg-slate-950/55" />
-                    <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-[40%] w-px bg-slate-950/55" />
-                    <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-[60%] w-px bg-slate-950/55" />
-                    <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-[80%] w-px bg-slate-950/55" />
-                    {critGaugeReady && (
-                      <span className="pointer-events-none absolute inset-y-0 right-2 flex items-center text-[9px] font-bold leading-none text-slate-950">
-                        [5] 可释放
-                      </span>
-                    )}
                   </div>
-                </div>
-              )}
 
-              {rpgSnap && (
-                <div className="flex items-center gap-2 text-[10px] text-slate-300 tabular-nums">
-                  <span className="whitespace-nowrap">
-                    XP {rpgSnap.xpToNext > 0 ? `${rpgSnap.xp}/${rpgSnap.xpToNext}` : 'MAX'}
-                  </span>
-                  <div className="h-1 flex-1 min-w-24 overflow-hidden rounded-full bg-white/10">
+                  {/* 经验值 */}
+                  <div className="mt-0.5 flex items-center justify-between gap-1.5 text-[10px] text-sky-100/95 tabular-nums leading-none">
+                    <span>XP</span>
+                    <span>{rpgSnap.xpToNext > 0 ? `${rpgSnap.xp}/${rpgSnap.xpToNext}` : 'MAX'}</span>
+                  </div>
+                  <div className="h-1 w-full overflow-hidden rounded-full bg-white/15">
                     <div
                       style={{ width: `${Math.round(rpgSnap.xpProgressRatio * 100)}%` }}
-                      className="h-full bg-sky-400 transition-[width] duration-200"
+                      className="h-full bg-sky-300 transition-[width] duration-200"
                     />
                   </div>
-                </div>
+                </>
               )}
 
-              {/* 角色状态栏：增益药水与技能状态实时倒计时 */}
+              {/* 药水增益 / 技能持续 / 免控透明倒计时标签 */}
               {rpgSnap &&
                 (rpgSnap.activeBuffs.length > 0 ||
                   (!activePlayerCc && ccImmunityRemainingSec > 0.2)) && (
                   <div
                     role="status"
                     aria-label="药水与状态效果倒计时"
-                    className="flex flex-wrap items-center gap-1.5 pt-0.5 tabular-nums"
+                    className="mt-0.5 flex flex-wrap items-center gap-1 tabular-nums"
                   >
                     {rpgSnap.activeBuffs.map((b) => {
-                      const pct =
-                        b.durationSec > 0
-                          ? Math.max(0, Math.min(100, (b.remainingSec / b.durationSec) * 100))
-                          : 0;
                       const isAtkPotion = b.kind === 'attack_boost';
                       const isDefPotion = b.kind === 'defense_boost';
-                      const isPotion = isAtkPotion || isDefPotion;
-                      const label = isAtkPotion
-                        ? `攻击药水 +${Math.round(b.multiplierBonus * 100)}%`
+                      const shortName = isAtkPotion
+                        ? '攻+30%'
                         : isDefPotion
-                          ? `防御药水 +${Math.round(b.multiplierBonus * 100)}%`
+                          ? '防+30%'
                           : b.kind === 'damage_reduction'
-                            ? `坚毅 -${Math.round(b.multiplierBonus * 100)}%`
-                            : '狂暴 ×2';
-                      const boxClass = isAtkPotion
-                        ? 'border-amber-400/55 bg-amber-950/80 text-amber-100'
+                            ? '坚毅'
+                            : '狂暴';
+                      const borderTone = isAtkPotion
+                        ? 'border-amber-300/60 text-amber-100'
                         : isDefPotion
-                          ? 'border-sky-400/55 bg-sky-950/80 text-sky-100'
+                          ? 'border-sky-300/60 text-sky-100'
                           : b.kind === 'damage_reduction'
-                            ? 'border-emerald-400/55 bg-emerald-950/80 text-emerald-100'
-                            : 'border-rose-400/55 bg-rose-950/80 text-rose-100';
-                      const barClass = isAtkPotion
-                        ? 'bg-amber-400'
-                        : isDefPotion
-                          ? 'bg-sky-400'
-                          : b.kind === 'damage_reduction'
-                            ? 'bg-emerald-400'
-                            : 'bg-rose-400';
-
+                            ? 'border-emerald-300/60 text-emerald-100'
+                            : 'border-rose-300/60 text-rose-100';
                       return (
-                        <div
+                        <span
                           key={`${b.kind}-${b.name}`}
-                          className={`relative overflow-hidden rounded-md border px-2 py-0.5 text-[10px] font-semibold ${boxClass}`}
-                          title={`${b.name} · 剩余 ${b.remainingSec.toFixed(1)} 秒`}
+                          className={`inline-flex items-center gap-1 rounded-md border bg-white/12 px-1.5 py-0.5 text-[10px] font-semibold backdrop-blur-[2px] ${borderTone}`}
                         >
-                          <div className="relative z-10 flex items-center gap-1 whitespace-nowrap">
-                            {isAtkPotion && (
-                              <Sword className="h-2.5 w-2.5 text-amber-300" aria-hidden="true" />
-                            )}
-                            {isDefPotion && (
-                              <Shield className="h-2.5 w-2.5 text-sky-300" aria-hidden="true" />
-                            )}
-                            {!isPotion && (
-                              <Flame className="h-2.5 w-2.5 text-rose-300" aria-hidden="true" />
-                            )}
-                            <span>{label}</span>
-                            <span className="font-bold text-white">
-                              {b.remainingSec.toFixed(1)}s
-                            </span>
-                          </div>
-                          <div
-                            aria-hidden="true"
-                            className="absolute inset-x-0 bottom-0 h-0.5 bg-white/15"
-                          >
-                            <div
-                              style={{ width: `${pct}%` }}
-                              className={`h-full transition-[width] duration-100 ${barClass}`}
-                            />
-                          </div>
-                        </div>
+                          <span>{shortName}</span>
+                          <span className="text-white">{b.remainingSec.toFixed(1)}s</span>
+                        </span>
                       );
                     })}
                     {!activePlayerCc && ccImmunityRemainingSec > 0.2 && (
-                      <div className="rounded-md border border-cyan-300/45 bg-cyan-950/75 px-2 py-0.5 text-[10px] font-semibold text-cyan-100 whitespace-nowrap">
+                      <span className="inline-flex items-center rounded-md border border-cyan-300/55 bg-white/12 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-100 backdrop-blur-[2px]">
                         免控 {ccImmunityRemainingSec.toFixed(1)}s
-                      </div>
+                      </span>
                     )}
                   </div>
                 )}
-            </div>
-          )}
-
-          {/* 角色成长管理入口（面板 / 技能加点 / 背包 / 商店） */}
-          {rpgSnap && (
-            <div className="flex flex-wrap items-center gap-1.5 border-t border-white/10 pt-1.5">
-              <button
-                type="button"
-                onClick={() => setRpgDrawerTab('profile')}
-                className="inline-flex min-h-7 items-center gap-1 rounded-md bg-white/10 px-2 py-1 text-[11px] font-medium text-slate-100 hover:bg-white/18 cursor-pointer whitespace-nowrap"
-              >
-                <User className="h-3 w-3 text-sky-300" aria-hidden="true" />
-                面板
-              </button>
-              <button
-                type="button"
-                onClick={() => setRpgDrawerTab('skills')}
-                className={`inline-flex min-h-7 items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold cursor-pointer whitespace-nowrap ${
-                  rpgSnap.skillPoints > 0
-                    ? 'bg-emerald-500/85 text-slate-950 hover:bg-emerald-400'
-                    : 'bg-white/10 text-slate-100 hover:bg-white/18'
-                }`}
-              >
-                <Sparkles className="h-3 w-3" aria-hidden="true" />
-                技能{rpgSnap.skillPoints > 0 ? ` +${rpgSnap.skillPoints}` : ''} (C)
-              </button>
-              <button
-                type="button"
-                onClick={() => setRpgDrawerTab('bag')}
-                className="inline-flex min-h-7 items-center gap-1 rounded-md bg-white/10 px-2 py-1 text-[11px] font-medium text-slate-100 hover:bg-white/18 cursor-pointer whitespace-nowrap"
-              >
-                <Backpack className="h-3 w-3 text-amber-300" aria-hidden="true" />
-                背包 ({rpgSnap.equipmentBag.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setRpgDrawerTab('shop')}
-                className="inline-flex min-h-7 items-center gap-1 rounded-md bg-white/10 px-2 py-1 text-[11px] font-medium text-slate-100 hover:bg-white/18 cursor-pointer whitespace-nowrap"
-              >
-                <ShoppingBag className="h-3 w-3 text-emerald-300" aria-hidden="true" />
-                商店 (P)
-              </button>
-            </div>
-          )}
-
-          {/* 当前区域普通/精英怪与专属首领进度（永久击败持久化） */}
-          {enemySnap && enemySnap.totalCount > 0 && (
-            <div className="flex flex-wrap items-center gap-2 text-[11px] text-cyan-200 border-t border-white/10 pt-1">
-              <span className="whitespace-nowrap tabular-nums">
-                {realmEnemyLabel} 已击败 {enemySnap.defeatedCount}/{enemySnap.totalCount}
-                {enemySnap.aliveCount > 0 ? ` · 尚存 ${enemySnap.aliveCount} 只` : ''}
-                {(enemySnap.eliteTotalCount ?? 0) > 0 && (
-                  <span className="text-amber-300">
-                    {' '}
-                    (精英 {enemySnap.eliteDefeatedCount ?? 0}/{enemySnap.eliteTotalCount})
-                  </span>
-                )}
-              </span>
-              {(enemySnap.allNormalEnemiesDefeated || bossSnap?.permanentlyDefeated) && (
-                <span
-                  className={`text-[10px] font-semibold whitespace-nowrap ${
-                    bossSnap?.permanentlyDefeated
-                      ? 'text-emerald-300'
-                      : bossSnap?.isEnraged
-                        ? 'text-cyan-200'
-                        : 'text-amber-300'
-                  }`}
-                >
-                  ·{' '}
-                  {bossSnap?.permanentlyDefeated
-                    ? `${realmBossLabel} 已击败`
-                    : bossSnap?.visible
-                      ? `首领现身 · ${bossSnap.displayTitle}`
-                      : '区域全清 · 首领即将现身'}
-                </span>
-              )}
-            </div>
+            </>
           )}
         </div>
 
-        {/* 右上状态提醒：碰撞边界/深水禁入、战斗反馈与 RPG 击杀/升级/掉落播报 */}
-        <div className="flex flex-col items-end gap-1.5 max-w-[min(46vw,340px)]">
-          {telemetry?.blockedReason && (
-            <div
-              role="status"
-              className="rounded-xl bg-amber-600/95 px-3.5 py-2 text-xs font-medium text-white shadow-sm"
-            >
-              {telemetry.blockedReason}
+        {/* 画面最上方系统功能栏 + 区域进度与提示（无黑底、透明轻玻璃，PC 按钮更小更简洁） */}
+        <div className="flex min-w-0 flex-1 flex-col items-end gap-1.5">
+          <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-1 sm:gap-1.5 text-white [text-shadow:0_1px_3px_rgba(15,23,42,0.92)]">
+            {/* 区域、金币与进度纯文本信息（无胶囊边框） */}
+            <div className="mr-1 hidden md:flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap tabular-nums">
+              <span className="font-semibold text-white">{activeRealmConfig.name}</span>
+              {rpgSnap && (
+                <>
+                  <span aria-hidden="true" className="text-white/50">·</span>
+                  <span className="text-amber-200 font-semibold">{rpgSnap.gold}G</span>
+                </>
+              )}
+              {enemySnap && enemySnap.totalCount > 0 && (
+                <>
+                  <span aria-hidden="true" className="text-white/50">·</span>
+                  <span className="text-cyan-100">
+                    {realmEnemyLabel} {enemySnap.defeatedCount}/{enemySnap.totalCount}
+                    {(enemySnap.eliteTotalCount ?? 0) > 0 &&
+                      ` (精英 ${enemySnap.eliteDefeatedCount ?? 0}/${enemySnap.eliteTotalCount})`}
+                  </span>
+                </>
+              )}
+              {(enemySnap?.allNormalEnemiesDefeated || bossSnap?.permanentlyDefeated) && (
+                <>
+                  <span aria-hidden="true" className="text-white/50">·</span>
+                  <span className={bossSnap?.permanentlyDefeated ? 'text-emerald-200 font-semibold' : 'text-amber-200 font-semibold'}>
+                    {bossSnap?.permanentlyDefeated
+                      ? `${realmBossLabel} 已击败`
+                      : bossSnap?.visible
+                        ? bossSnap.displayTitle
+                        : '首领即将现身'}
+                  </span>
+                </>
+              )}
             </div>
-          )}
-          {combatSnap?.lastEventMessage && (
-            <div
-              role="status"
-              className="rounded-xl bg-slate-900/88 border border-sky-300/35 px-3.5 py-1.5 text-xs font-medium text-sky-100 shadow-sm"
-            >
-              {combatSnap.lastEventMessage}
+
+            {/* 移动横屏精简进度文本 */}
+            {isMobile && (
+              <div className="mr-0.5 flex items-center gap-1 text-[10px] font-medium whitespace-nowrap tabular-nums">
+                <span className="font-semibold">{activeRealmConfig.name}</span>
+                {rpgSnap && <span className="text-amber-200">{rpgSnap.gold}G</span>}
+                {enemySnap && enemySnap.totalCount > 0 && (
+                  <span className="text-cyan-100">
+                    {enemySnap.defeatedCount}/{enemySnap.totalCount}
+                  </span>
+                )}
+              </div>
+            )}
+
+            {/* 角色成长抽屉小按钮（面板 / 技能 / 背包 / 商店） */}
+            {rpgSnap && (
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setRpgDrawerTab('profile')}
+                  className="inline-flex h-7 items-center gap-1 rounded-md border border-white/22 bg-white/12 px-2 text-[11px] font-medium text-white backdrop-blur-[2px] hover:bg-white/24 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <User className="h-3 w-3 text-sky-200" aria-hidden="true" />
+                  <span>面板</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRpgDrawerTab('skills')}
+                  className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-semibold backdrop-blur-[2px] cursor-pointer whitespace-nowrap shrink-0 ${
+                    rpgSnap.skillPoints > 0
+                      ? 'border-emerald-200 bg-emerald-400/85 text-slate-950 hover:bg-emerald-300'
+                      : 'border-white/22 bg-white/12 text-white hover:bg-white/24'
+                  }`}
+                >
+                  <Sparkles className="h-3 w-3" aria-hidden="true" />
+                  <span>
+                    技能{rpgSnap.skillPoints > 0 ? `+${rpgSnap.skillPoints}` : ''}
+                    {!isMobile ? '(C)' : ''}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRpgDrawerTab('bag')}
+                  className="inline-flex h-7 items-center gap-1 rounded-md border border-white/22 bg-white/12 px-2 text-[11px] font-medium text-white backdrop-blur-[2px] hover:bg-white/24 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Backpack className="h-3 w-3 text-amber-200" aria-hidden="true" />
+                  <span>背包{rpgSnap.equipmentBag.length > 0 ? `(${rpgSnap.equipmentBag.length})` : ''}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRpgDrawerTab('shop')}
+                  className="inline-flex h-7 items-center gap-1 rounded-md border border-white/22 bg-white/12 px-2 text-[11px] font-medium text-white backdrop-blur-[2px] hover:bg-white/24 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <ShoppingBag className="h-3 w-3 text-emerald-200" aria-hidden="true" />
+                  <span>商店{!isMobile ? '(P)' : ''}</span>
+                </button>
+              </div>
+            )}
+
+            {/* 系统快捷按钮（回入口 / 画质与传送菜单 / 音效 / 全屏 / 退出） */}
+            <div className="relative flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => lifecycleRef.current?.resetExplorerToSpawn()}
+                title="返回区域入口"
+                aria-label="返回区域入口"
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-white/22 bg-white/12 px-2 text-[11px] font-medium text-white backdrop-blur-[2px] hover:bg-white/24 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                <span className="hidden lg:inline">回入口</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTopMenuOpen((prev) => !prev)}
+                aria-expanded={topMenuOpen}
+                aria-label="画质与传送设置"
+                title="画质、传送与操控提示"
+                className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-medium backdrop-blur-[2px] cursor-pointer whitespace-nowrap shrink-0 ${
+                  topMenuOpen
+                    ? 'border-amber-200 bg-amber-400/80 text-slate-950 font-semibold'
+                    : 'border-white/22 bg-white/12 text-white hover:bg-white/24'
+                }`}
+              >
+                <SlidersHorizontal className="h-3 w-3" aria-hidden="true" />
+                <span className="hidden sm:inline">设置</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  lifecycleRef.current?.unlockAudio();
+                  const next = !audioMuted;
+                  setAudioMuted(next);
+                  lifecycleRef.current?.setAudioMuted(next);
+                  onSettingsChange?.({ audioMuted: next });
+                }}
+                aria-label={audioMuted ? '开启战斗音效' : '静音战斗音效'}
+                title={audioMuted ? '开启音效' : '静音'}
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-white/22 bg-white/12 px-2 text-[11px] font-medium text-white backdrop-blur-[2px] hover:bg-white/24 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                {audioMuted ? (
+                  <VolumeX className="h-3 w-3 text-slate-300" aria-hidden="true" />
+                ) : (
+                  <Volume2 className="h-3 w-3 text-emerald-200" aria-hidden="true" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleFullscreen}
+                aria-label={isFullscreen ? '退出全屏' : '进入全屏'}
+                title={isFullscreen ? '退出全屏' : '全屏显示'}
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-white/22 bg-white/12 px-2 text-[11px] font-medium text-white backdrop-blur-[2px] hover:bg-white/24 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                {isFullscreen ? (
+                  <Minimize2 className="h-3 w-3 text-sky-200" aria-hidden="true" />
+                ) : (
+                  <Maximize2 className="h-3 w-3 text-sky-200" aria-hidden="true" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={handleExitClick}
+                aria-label="退出场景"
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-white/22 bg-white/12 px-2 text-[11px] font-medium text-white backdrop-blur-[2px] hover:bg-white/24 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <ArrowLeft className="h-3 w-3" aria-hidden="true" />
+                <span>退出</span>
+              </button>
+
+              {/* 顶部下拉轻浮层：画质切换 + 跨秘境传送 + 坐标与操作说明 */}
+              {topMenuOpen && (
+                <div
+                  role="dialog"
+                  aria-label="画质与场景控制"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  className="absolute top-9 right-0 z-30 w-[min(86vw,340px)] rounded-xl border border-white/25 bg-slate-900/55 p-3 text-xs text-white shadow-lg backdrop-blur-md"
+                >
+                  <div className="flex items-center justify-between pb-2 border-b border-white/15">
+                    <span className="font-semibold text-white">画面与区域传送</span>
+                    <button
+                      type="button"
+                      onClick={() => setTopMenuOpen(false)}
+                      aria-label="关闭菜单"
+                      className="inline-flex h-6 w-6 items-center justify-center rounded bg-white/10 hover:bg-white/20 cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+
+                  {/* 画质档位 */}
+                  <div className="mt-2.5">
+                    <div className="mb-1 text-[10px] text-white/75">渲染画质</div>
+                    <div className="flex items-center gap-1">
+                      {QUALITY_ORDER.map((tier: QualityTier) => {
+                        const active = telemetry?.quality.tier === tier;
+                        return (
+                          <button
+                            key={tier}
+                            type="button"
+                            onClick={() => {
+                              lifecycleRef.current?.setQualityTier(tier);
+                              onSettingsChange?.({ qualityTier: tier });
+                            }}
+                            className={`flex-1 rounded-md py-1 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                              active
+                                ? 'bg-amber-400 text-slate-950 font-semibold'
+                                : 'bg-white/12 text-white hover:bg-white/22'
+                            }`}
+                          >
+                            {QUALITY_PRESETS[tier].label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 快捷跨秘境切换 */}
+                  {onSwitchRealm && (
+                    <div className="mt-2.5">
+                      <div className="mb-1 text-[10px] text-white/75">快捷前往相邻秘境</div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {!isHeavenfall &&
+                        !isCrystalDew &&
+                        !isAmberCanyon &&
+                        !isIceKingdom &&
+                        !isIceCrown &&
+                        !isAzureSea &&
+                        !isStellarDune &&
+                        !isSkyRealm &&
+                        !isSkyTemple ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTopMenuOpen(false);
+                              onSwitchRealm('whisper_meadow');
+                            }}
+                            className="rounded-md border border-teal-300/40 bg-teal-400/20 px-2.5 py-1 text-[11px] font-medium text-teal-100 hover:bg-teal-400/35 cursor-pointer"
+                          >
+                            前往天瀑山谷
+                          </button>
+                        ) : isHeavenfall ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTopMenuOpen(false);
+                                onSwitchRealm('lake_secret');
+                              }}
+                              className="rounded-md border border-sky-300/40 bg-sky-400/20 px-2.5 py-1 text-[11px] text-sky-100 hover:bg-sky-400/35 cursor-pointer"
+                            >
+                              返回湖泊秘境
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTopMenuOpen(false);
+                                onSwitchRealm('crystal_grove');
+                              }}
+                              className="rounded-md border border-fuchsia-300/40 bg-fuchsia-400/20 px-2.5 py-1 text-[11px] text-fuchsia-100 hover:bg-fuchsia-400/35 cursor-pointer"
+                            >
+                              前往晶露森林
+                            </button>
+                          </>
+                        ) : isCrystalDew ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTopMenuOpen(false);
+                                onSwitchRealm('whisper_meadow');
+                              }}
+                              className="rounded-md border border-teal-300/40 bg-teal-400/20 px-2.5 py-1 text-[11px] text-teal-100 hover:bg-teal-400/35 cursor-pointer"
+                            >
+                              返回天瀑山谷
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTopMenuOpen(false);
+                                onSwitchRealm('amber_canyon');
+                              }}
+                              className="rounded-md border border-amber-300/40 bg-amber-400/20 px-2.5 py-1 text-[11px] text-amber-100 hover:bg-amber-400/35 cursor-pointer"
+                            >
+                              前往琥珀风谷
+                            </button>
+                          </>
+                        ) : isAmberCanyon ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTopMenuOpen(false);
+                                onSwitchRealm('crystal_grove');
+                              }}
+                              className="rounded-md border border-fuchsia-300/40 bg-fuchsia-400/20 px-2.5 py-1 text-[11px] text-fuchsia-100 hover:bg-fuchsia-400/35 cursor-pointer"
+                            >
+                              返回晶露森林
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTopMenuOpen(false);
+                                onSwitchRealm('frost_mirror');
+                              }}
+                              className="rounded-md border border-sky-300/40 bg-sky-400/20 px-2.5 py-1 text-[11px] text-sky-100 hover:bg-sky-400/35 cursor-pointer"
+                            >
+                              前往冰雪王国
+                            </button>
+                          </>
+                        ) : isIceKingdom ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTopMenuOpen(false);
+                                onSwitchRealm('amber_canyon');
+                              }}
+                              className="rounded-md border border-amber-300/40 bg-amber-400/20 px-2.5 py-1 text-[11px] text-amber-100 hover:bg-amber-400/35 cursor-pointer"
+                            >
+                              返回琥珀风谷
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTopMenuOpen(false);
+                                onSwitchRealm('moonlit_marsh');
+                              }}
+                              className="rounded-md border border-cyan-300/40 bg-cyan-400/20 px-2.5 py-1 text-[11px] text-cyan-100 hover:bg-cyan-400/35 cursor-pointer"
+                            >
+                              前往冰冠堡垒
+                            </button>
+                          </>
+                        ) : isIceCrown ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTopMenuOpen(false);
+                                onSwitchRealm('frost_mirror');
+                              }}
+                              className="rounded-md border border-sky-300/40 bg-sky-400/20 px-2.5 py-1 text-[11px] text-sky-100 hover:bg-sky-400/35 cursor-pointer"
+                            >
+                              返回冰雪王国
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTopMenuOpen(false);
+                                onSwitchRealm('coral_coast');
+                              }}
+                              className="rounded-md border border-teal-300/40 bg-teal-400/20 px-2.5 py-1 text-[11px] text-teal-100 hover:bg-teal-400/35 cursor-pointer"
+                            >
+                              前往碧海群岛
+                            </button>
+                          </>
+                        ) : isAzureSea ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTopMenuOpen(false);
+                                onSwitchRealm('moonlit_marsh');
+                              }}
+                              className="rounded-md border border-cyan-300/40 bg-cyan-400/20 px-2.5 py-1 text-[11px] text-cyan-100 hover:bg-cyan-400/35 cursor-pointer"
+                            >
+                              返回冰冠堡垒
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTopMenuOpen(false);
+                                onSwitchRealm('starlight_ruins');
+                              }}
+                              className="rounded-md border border-amber-300/40 bg-amber-400/20 px-2.5 py-1 text-[11px] text-amber-100 hover:bg-amber-400/35 cursor-pointer"
+                            >
+                              前往星沙圣域
+                            </button>
+                          </>
+                        ) : isStellarDune ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTopMenuOpen(false);
+                                onSwitchRealm('coral_coast');
+                              }}
+                              className="rounded-md border border-teal-300/40 bg-teal-400/20 px-2.5 py-1 text-[11px] text-teal-100 hover:bg-teal-400/35 cursor-pointer"
+                            >
+                              返回碧海群岛
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTopMenuOpen(false);
+                                onSwitchRealm('sky_realm');
+                              }}
+                              className="rounded-md border border-sky-200/40 bg-sky-400/20 px-2.5 py-1 text-[11px] text-sky-100 hover:bg-sky-400/35 cursor-pointer"
+                            >
+                              前往天空之境
+                            </button>
+                          </>
+                        ) : isSkyRealm ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTopMenuOpen(false);
+                                onSwitchRealm('starlight_ruins');
+                              }}
+                              className="rounded-md border border-amber-300/40 bg-amber-400/20 px-2.5 py-1 text-[11px] text-amber-100 hover:bg-amber-400/35 cursor-pointer"
+                            >
+                              返回星沙圣域
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTopMenuOpen(false);
+                                onSwitchRealm('cloud_terrace');
+                              }}
+                              className="rounded-md border border-indigo-300/40 bg-indigo-400/20 px-2.5 py-1 text-[11px] text-indigo-100 hover:bg-indigo-400/35 cursor-pointer"
+                            >
+                              前往天空神殿
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTopMenuOpen(false);
+                              onSwitchRealm('sky_realm');
+                            }}
+                            className="rounded-md border border-sky-200/40 bg-sky-400/20 px-2.5 py-1 text-[11px] text-sky-100 hover:bg-sky-400/35 cursor-pointer"
+                          >
+                            返回天空之境
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 操控提示与坐标 */}
+                  <div className="mt-2.5 border-t border-white/15 pt-2 text-[10px] text-white/80 space-y-1">
+                    <div>
+                      {isMobile
+                        ? '左摇杆移动 · 右下中心攻击 · 内圈格挡/闪避/跳跃 · 外圈五技能与生命药水'
+                        : 'WASD 移动 · 左键连斩 · Q/右键格挡 · Space 跳 · Shift 闪 · 1-5 技能 · F 回血'}
+                    </div>
+                    {telemetry && (
+                      <div className="tabular-nums text-sky-200">
+                        坐标 ({telemetry.explorerPosition.x.toFixed(1)},{' '}
+                        {telemetry.explorerPosition.y.toFixed(1)},{' '}
+                        {telemetry.explorerPosition.z.toFixed(1)})
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
-          )}
-          {recentFreshToasts.map((toast) => (
-            <div
-              key={toast.id}
-              role="status"
-              className={`rounded-xl border px-3.5 py-1.5 text-xs shadow-sm ${
-                toast.kind === 'level_up'
-                  ? 'bg-amber-950/92 border-amber-300/60 text-amber-100'
-                  : toast.kind === 'drop'
-                    ? 'bg-indigo-950/92 border-sky-300/55 text-sky-100'
-                    : 'bg-slate-900/88 border-white/15 text-slate-100'
-              }`}
-            >
-              <div className="font-semibold">{toast.title}</div>
-              {toast.detail && <div className="text-[11px] opacity-85">{toast.detail}</div>}
-            </div>
-          ))}
+          </div>
+
+          {/* 顶部右侧轻量透明播报：碰撞边界、战斗事件与升级/掉落提示（无黑底） */}
+          <div className="flex flex-col items-end gap-1 max-w-[min(46vw,300px)] [text-shadow:0_1px_3px_rgba(15,23,42,0.95)]">
+            {telemetry?.blockedReason && (
+              <div
+                role="status"
+                className="rounded-lg border border-amber-300/60 bg-amber-500/25 px-2.5 py-1 text-[11px] font-medium text-amber-100 backdrop-blur-[2px]"
+              >
+                {telemetry.blockedReason}
+              </div>
+            )}
+            {combatSnap?.lastEventMessage && (
+              <div
+                role="status"
+                className="rounded-lg border border-sky-200/35 bg-white/12 px-2.5 py-1 text-[11px] font-medium text-sky-100 backdrop-blur-[2px]"
+              >
+                {combatSnap.lastEventMessage}
+              </div>
+            )}
+            {recentFreshToasts.map((toast) => (
+              <div
+                key={toast.id}
+                role="status"
+                className={`rounded-lg border px-2.5 py-1 text-[11px] backdrop-blur-[2px] ${
+                  toast.kind === 'level_up'
+                    ? 'border-amber-300/65 bg-amber-400/20 text-amber-100'
+                    : toast.kind === 'drop'
+                      ? 'border-sky-300/60 bg-sky-400/20 text-sky-100'
+                      : 'border-white/25 bg-white/12 text-white'
+                }`}
+              >
+                <div className="font-semibold">{toast.title}</div>
+                {toast.detail && <div className="text-[10px] opacity-90">{toast.detail}</div>}
+              </div>
+            ))}
+          </div>
         </div>
       </div>
 
-      {/* 剩余 ≤ 3 只怪物顶部方位提示条（助玩家精准定位最后几只残余怪物） */}
+      {/* 剩余 ≤ 3 只怪物顶部透明方位提示条 */}
       {!initError && remainingHints.length > 0 && !bossSnap?.visible && !finisherSnap?.active && (
         <div
           role="status"
           aria-label="残余怪物方位提示"
-          className="pointer-events-none absolute top-[6.6rem] sm:top-3 left-1/2 z-20 w-[min(92vw,460px)] -translate-x-1/2 rounded-xl border border-cyan-300/45 bg-slate-950/88 px-3.5 py-2 text-white shadow-md"
+          className="pointer-events-none absolute top-11 sm:top-10 left-1/2 z-20 w-[min(86vw,400px)] -translate-x-1/2 rounded-xl border border-cyan-200/40 bg-cyan-950/20 px-3 py-1.5 text-white backdrop-blur-[3px] [text-shadow:0_1px_3px_rgba(15,23,42,0.92)]"
         >
-          <div className="flex items-center justify-between text-[11px] font-semibold text-cyan-200">
-            <span className="inline-flex items-center gap-1.5">
-              <Compass className="h-3.5 w-3.5 text-cyan-300" aria-hidden="true" />
+          <div className="flex items-center justify-between text-[10px] font-semibold text-cyan-100">
+            <span className="inline-flex items-center gap-1">
+              <Compass className="h-3 w-3 text-cyan-200" aria-hidden="true" />
               仅剩 {remainingHints.length} 只怪物 · 已标出方位
             </span>
-            <span className="text-[10px] text-slate-300">全部击败后将唤醒区域首领</span>
+            <span className="text-white/80">全清唤醒首领</span>
           </div>
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] tabular-nums">
+          <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] tabular-nums">
             {remainingHints.map((hint) => (
-              <div key={hint.id} className="inline-flex items-center gap-1 text-slate-100">
+              <div key={hint.id} className="inline-flex items-center gap-1 text-white">
                 <Navigation
-                  className={`h-3 w-3 shrink-0 ${
-                    hint.tier === 'elite' ? 'text-amber-300' : 'text-cyan-300'
+                  className={`h-2.5 w-2.5 shrink-0 ${
+                    hint.tier === 'elite' ? 'text-amber-200' : 'text-cyan-200'
                   }`}
                   style={{ transform: `rotate(${hint.bearingDeg}deg)` }}
                   aria-hidden="true"
@@ -1176,126 +1427,124 @@ export function LakeExplorerView({
                 <span className={hint.tier === 'elite' ? 'font-bold text-amber-200' : ''}>
                   {hint.name}
                 </span>
-                <span className="text-slate-300">{hint.distanceMeters}m</span>
+                <span className="text-white/85">{hint.distanceMeters}m</span>
               </div>
             ))}
           </div>
         </div>
       )}
 
-      {/* BOSS 击败后传送门激活距离指引条 */}
+      {/* BOSS 击败后传送门激活距离指引条（画面最上方透明提示） */}
       {!initError && portalSnap?.activated && !portalSnap.promptOpen && !bossSnap?.visible && (
         <div
           role="status"
           aria-label="秘境传送门已激活"
-          className="pointer-events-none absolute top-[6.6rem] sm:top-3 left-1/2 z-20 w-[min(90vw,420px)] -translate-x-1/2 rounded-xl border border-sky-300/55 bg-slate-950/88 px-4 py-2 text-center text-xs text-sky-100 shadow-md"
+          className="pointer-events-none absolute top-11 sm:top-10 left-1/2 z-20 w-[min(86vw,380px)] -translate-x-1/2 rounded-xl border border-sky-200/45 bg-sky-950/20 px-3 py-1.5 text-center text-[11px] text-white backdrop-blur-[3px] [text-shadow:0_1px_3px_rgba(15,23,42,0.92)]"
         >
-          <span className="font-bold text-amber-300">秘境传送门已激活</span>
-          <span className="mx-1.5 text-slate-500">·</span>
-          <span>进入传送门前往「{portalSnap.nextRealmName}」</span>
-          <span className="ml-1.5 font-semibold text-cyan-200 tabular-nums">
+          <span className="font-bold text-amber-200">秘境传送门已激活</span>
+          <span className="mx-1.5 text-white/60">·</span>
+          <span>前往「{portalSnap.nextRealmName}」</span>
+          <span className="ml-1 font-semibold text-cyan-200 tabular-nums">
             ({portalSnap.distanceMeters}m)
           </span>
         </div>
       )}
 
-      {/* 深湖巨鳄专属顶部中央 BOSS 血条（仅登场后至击败消散前显示，不遮挡中央战斗视野） */}
+      {/* 顶部中央透明 BOSS 血条与招式预警（无厚重黑底） */}
       {!initError && bossSnap && bossSnap.visible && (
         <div
           aria-label="首领生命值"
-          className="pointer-events-none absolute top-[6.2rem] sm:top-3 left-1/2 z-20 w-[min(90vw,420px)] -translate-x-1/2"
+          className="pointer-events-none absolute top-11 sm:top-10 left-1/2 z-20 w-[min(86vw,390px)] -translate-x-1/2 [text-shadow:0_1px_3px_rgba(15,23,42,0.95)]"
         >
           <div
-            className={`rounded-xl border px-4 py-2 text-white shadow-md ${
+            className={`rounded-xl border px-3.5 py-1.5 text-white backdrop-blur-[3px] ${
               bossSnap.isEnraged
-                ? 'bg-slate-950/88 border-cyan-300/60'
-                : 'bg-slate-900/86 border-sky-300/35'
+                ? 'bg-cyan-950/22 border-cyan-200/55'
+                : 'bg-slate-900/20 border-white/30'
             }`}
           >
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="text-xs sm:text-sm font-bold tracking-wide text-white whitespace-nowrap">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="text-xs font-bold tracking-wide text-white whitespace-nowrap">
                   {bossSnap.displayTitle}
                 </span>
                 {bossStatusBadge && (
                   <span
                     className={`rounded px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap ${
                       bossSnap.attackSubPhase === 'telegraph'
-                        ? 'bg-rose-600/90 text-amber-100'
+                        ? 'bg-rose-500/80 text-white'
                         : bossSnap.isStaggered
-                          ? 'bg-amber-500/90 text-slate-950'
+                          ? 'bg-amber-400/85 text-slate-950'
                           : bossSnap.isEnraged || bossSnap.isPhaseTransitioning
-                            ? 'bg-cyan-500/85 text-slate-950'
-                            : 'bg-sky-600/85 text-white'
+                            ? 'bg-cyan-400/85 text-slate-950'
+                            : 'bg-sky-500/75 text-white'
                     }`}
                   >
                     {bossStatusBadge}
                   </span>
                 )}
               </div>
-              <span className="text-[11px] font-semibold text-cyan-200 tabular-nums whitespace-nowrap">
+              <span className="text-[11px] font-semibold text-cyan-100 tabular-nums whitespace-nowrap">
                 {bossSnap.hp} / {bossSnap.maxHp}
               </span>
             </div>
 
-            <div className="relative mt-1.5 h-2.5 w-full overflow-hidden rounded-full bg-slate-800/95 border border-white/15">
+            <div className="relative mt-1 h-2 w-full overflow-hidden rounded-full bg-white/20">
               <div
                 style={{ width: `${bossHpPct}%` }}
                 className={`h-full transition-[width] duration-100 ${
                   bossSnap.isEnraged
-                    ? 'bg-gradient-to-r from-sky-500 via-cyan-400 to-amber-300'
-                    : 'bg-gradient-to-r from-teal-500 via-cyan-400 to-emerald-300'
+                    ? 'bg-gradient-to-r from-sky-400 via-cyan-300 to-amber-200'
+                    : 'bg-gradient-to-r from-teal-400 via-cyan-300 to-emerald-200'
                 }`}
               />
-              {/* 阶段切换刻度线 */}
               {isThreePhaseBoss ? (
                 <>
                   <div
                     aria-hidden="true"
-                    className="absolute top-0 bottom-0 left-[35%] w-px bg-amber-200/60"
+                    className="absolute top-0 bottom-0 left-[35%] w-px bg-amber-200/75"
                   />
                   <div
                     aria-hidden="true"
-                    className="absolute top-0 bottom-0 left-[70%] w-px bg-white/50"
+                    className="absolute top-0 bottom-0 left-[70%] w-px bg-white/65"
                   />
                 </>
               ) : (
                 <div
                   aria-hidden="true"
-                  className="absolute top-0 bottom-0 left-1/2 w-px bg-white/45"
+                  className="absolute top-0 bottom-0 left-1/2 w-px bg-white/55"
                 />
               )}
             </div>
           </div>
 
-          {/* 统一动态 BOSS 招式预警倒计时条（直接读取 BOSS 单一状态机时间轴，绝不独立起定时器） */}
           {bossSnap.attackSubPhase === 'telegraph' &&
             bossSnap.activeAttackId &&
             bossSnap.telegraphRemainingSec > 0 && (
               <div
                 role="alert"
                 aria-label="首领招式预警倒计时"
-                className={`mt-1.5 rounded-xl border px-3.5 py-2 text-white shadow-md ${
+                className={`mt-1 rounded-xl border px-3 py-1.5 text-white backdrop-blur-[3px] ${
                   bossSnap.activeAttackId === 'boss_bite'
-                    ? 'bg-slate-950/92 border-rose-400/75'
+                    ? 'bg-rose-500/20 border-rose-300/70'
                     : bossSnap.activeAttackId === 'boss_tail_sweep'
-                      ? 'bg-slate-950/92 border-amber-400/75'
-                      : 'bg-slate-950/92 border-cyan-400/75'
+                      ? 'bg-amber-500/20 border-amber-300/70'
+                      : 'bg-cyan-500/20 border-cyan-300/70'
                 }`}
               >
-                <div className="flex items-center justify-between gap-2 text-xs">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
                   <div className="flex items-center gap-1.5 min-w-0">
                     {bossSnap.activeAttackId === 'boss_bite' ? (
-                      <Flame className="h-3.5 w-3.5 shrink-0 text-rose-400" aria-hidden="true" />
+                      <Flame className="h-3.5 w-3.5 shrink-0 text-rose-300" aria-hidden="true" />
                     ) : bossSnap.activeAttackId === 'boss_tail_sweep' ? (
-                      <RotateCcw className="h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
+                      <RotateCcw className="h-3.5 w-3.5 shrink-0 text-amber-200" aria-hidden="true" />
                     ) : (
-                      <Waves className="h-3.5 w-3.5 shrink-0 text-cyan-300" aria-hidden="true" />
+                      <Waves className="h-3.5 w-3.5 shrink-0 text-cyan-200" aria-hidden="true" />
                     )}
                     <span className="font-bold tracking-wide text-white whitespace-nowrap">
                       {bossSnap.activeAttackName}
                     </span>
-                    <span className="text-[10px] text-slate-300 whitespace-nowrap shrink-0">
+                    <span className="text-[10px] text-white/90 whitespace-nowrap shrink-0">
                       {bossSnap.activeAttackId === 'boss_bite' ||
                       bossSnap.activeAttackId === 'boss_wyrm_bite' ||
                       bossSnap.activeAttackId === 'boss_wyrm_claw' ||
@@ -1335,16 +1584,16 @@ export function LakeExplorerView({
                   <span
                     className={`font-bold tabular-nums whitespace-nowrap ${
                       bossSnap.activeAttackId === 'boss_bite'
-                        ? 'text-rose-300'
+                        ? 'text-rose-200'
                         : bossSnap.activeAttackId === 'boss_tail_sweep'
-                          ? 'text-amber-300'
-                          : 'text-cyan-200'
+                          ? 'text-amber-200'
+                          : 'text-cyan-100'
                     }`}
                   >
                     {bossSnap.telegraphRemainingSec.toFixed(1)}s
                   </span>
                 </div>
-                <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/15">
+                <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-white/20">
                   <div
                     style={{
                       width: `${Math.max(
@@ -1354,10 +1603,10 @@ export function LakeExplorerView({
                     }}
                     className={`h-full ${
                       bossSnap.activeAttackId === 'boss_bite'
-                        ? 'bg-gradient-to-r from-rose-500 via-orange-400 to-amber-300'
+                        ? 'bg-gradient-to-r from-rose-400 via-orange-300 to-amber-200'
                         : bossSnap.activeAttackId === 'boss_tail_sweep'
-                          ? 'bg-gradient-to-r from-orange-500 via-amber-400 to-yellow-200'
-                          : 'bg-gradient-to-r from-cyan-500 via-sky-400 to-teal-200'
+                          ? 'bg-gradient-to-r from-orange-400 via-amber-300 to-yellow-100'
+                          : 'bg-gradient-to-r from-cyan-400 via-sky-300 to-teal-100'
                     }`}
                   />
                 </div>
@@ -1366,10 +1615,10 @@ export function LakeExplorerView({
         </div>
       )}
 
-      {/* 手机端双拇指专属操作布局：左下虚拟摇杆 + 右下战斗与移动动作弧形区（pointerId 严格隔离，安全区适配） */}
+      {/* 手机端双拇指操作盘：左下透明摇杆 + 右下「中心攻击 → 第一圈格挡/闪避/跳跃 → 第二圈5技能 + 附近药水」 */}
       {isMobile && !initError && (
         <>
-          {/* 左下角虚拟摇杆 */}
+          {/* 左下角虚拟摇杆（透明无黑底） */}
           <div
             ref={stickBaseRef}
             onPointerDown={(e) => {
@@ -1404,185 +1653,115 @@ export function LakeExplorerView({
               setStickKnob({ x: state.knobX, y: state.knobY, active: state.active });
             }}
             aria-label="移动虚拟摇杆"
-            className="absolute bottom-[calc(4.5rem+env(safe-area-inset-bottom))] left-5 z-20 flex h-32 w-32 items-center justify-center rounded-full border-2 border-white/45 bg-slate-900/45 touch-none"
+            className="absolute bottom-[calc(0.9rem+env(safe-area-inset-bottom))] left-4 z-20 flex h-28 w-28 items-center justify-center rounded-full border-2 border-white/38 bg-white/10 backdrop-blur-[2px] touch-none"
           >
-            <div className="pointer-events-none h-20 w-20 rounded-full border border-white/20" />
+            <div className="pointer-events-none h-16 w-16 rounded-full border border-white/25" />
             <div
               style={{
                 transform: `translate3d(${stickKnob.x}px, ${stickKnob.y}px, 0)`,
               }}
-              className={`pointer-events-none absolute h-12 w-12 rounded-full shadow-md transition-colors ${
-                stickKnob.active ? 'bg-sky-300' : 'bg-white/85'
+              className={`pointer-events-none absolute h-11 w-11 rounded-full shadow-md transition-colors ${
+                stickKnob.active ? 'bg-sky-300/95' : 'bg-white/80'
               }`}
             />
           </div>
 
-          {/* 右下角拇指弧形动作键区：攻击（轻点三连/长按重击）+ 重击辅助 + 格挡（按住）+ 跳跃/二段跳 + 闪避 */}
-          <div className="absolute right-4 bottom-[calc(4.2rem+env(safe-area-inset-bottom))] z-20 flex flex-col items-end gap-2.5 touch-none">
-            {/* 上排：重击辅助 + 跳跃/二段跳 */}
-            <div className="flex items-end gap-2.5 pr-1">
-              <button
-                type="button"
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  mobileInputRef.current?.tapHeavyAttack();
-                }}
-                aria-label="重攻击"
-                className="flex h-12 w-12 flex-col items-center justify-center rounded-full border-2 border-amber-200/85 bg-amber-600/90 text-white shadow-lg transition-transform active:scale-95 touch-none"
-              >
-                <Flame className="h-4 w-4" aria-hidden="true" />
-                <span className="text-[10px] font-bold leading-none">重击</span>
-              </button>
-
-              <button
-                type="button"
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  mobileInputRef.current?.tapJump();
-                }}
-                aria-label={canDoubleJump ? '二段跳' : '跳跃'}
-                className={`flex h-16 w-16 flex-col items-center justify-center rounded-full border-2 text-white shadow-lg transition-transform active:scale-95 touch-none ${
-                  canDoubleJump
-                    ? 'border-cyan-200 bg-cyan-500/95'
-                    : 'border-sky-200/85 bg-sky-600/92'
-                }`}
-              >
-                <ArrowUp className="h-5 w-5" aria-hidden="true" />
-                <span className="mt-0.5 text-[11px] font-bold leading-none">
-                  {canDoubleJump ? '二段跳' : '跳跃'}
-                </span>
-              </button>
-            </div>
-
-            {/* 下排：闪避 + 按住格挡 + 主攻击（轻点连击/长按重击） */}
-            <div className="flex items-end gap-2.5">
-              <button
-                type="button"
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  mobileInputRef.current?.tapDodge();
-                }}
-                aria-label="闪避"
-                className={`flex h-14 w-14 flex-col items-center justify-center rounded-full border-2 shadow-lg transition-transform active:scale-95 touch-none ${
-                  dodgeCoolingDown
-                    ? 'border-white/30 bg-slate-800/75 text-slate-300'
-                    : 'border-amber-200/80 bg-amber-500/90 text-slate-950'
-                }`}
-              >
-                <Wind className="h-4 w-4" aria-hidden="true" />
-                <span className="mt-0.5 text-[10px] font-bold leading-none">闪避</span>
-              </button>
-
-              <button
-                type="button"
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                  mobileInputRef.current?.startBlockTouch(e.pointerId);
-                }}
-                onPointerUp={(e) => {
-                  e.stopPropagation();
-                  mobileInputRef.current?.endBlockTouch(e.pointerId);
-                }}
-                onPointerCancel={(e) => {
-                  e.stopPropagation();
-                  mobileInputRef.current?.endBlockTouch(e.pointerId);
-                }}
-                aria-label="按住格挡"
-                className={`flex h-16 w-16 flex-col items-center justify-center rounded-full border-2 text-white shadow-lg transition-transform active:scale-95 touch-none ${
-                  isBlocking
-                    ? 'border-sky-100 bg-sky-500 ring-2 ring-sky-200'
-                    : 'border-sky-200/80 bg-indigo-600/90'
-                }`}
-              >
-                <Shield className="h-5 w-5" aria-hidden="true" />
-                <span className="mt-0.5 text-[11px] font-bold leading-none">格挡</span>
-              </button>
-
-              <button
-                type="button"
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  lifecycleRef.current?.unlockAudio();
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                  mobileInputRef.current?.startAttackTouch(e.pointerId);
-                }}
-                onPointerUp={(e) => {
-                  e.stopPropagation();
-                  mobileInputRef.current?.endAttackTouch(e.pointerId);
-                }}
-                onPointerCancel={(e) => {
-                  e.stopPropagation();
-                  mobileInputRef.current?.cancelAttackTouch(e.pointerId);
-                }}
-                aria-label="轻点攻击或长按重击"
-                className={`flex h-20 w-20 flex-col items-center justify-center rounded-full border-2 text-white shadow-lg transition-transform active:scale-95 touch-none ${
-                  showHeavyChargeHud
-                    ? 'border-amber-100 bg-amber-500 ring-2 ring-amber-200'
-                    : 'border-rose-200/90 bg-rose-600/92'
-                }`}
-              >
-                <Sword className="h-6 w-6" aria-hidden="true" />
-                <span className="mt-0.5 text-xs font-bold leading-none">
-                  {showHeavyChargeHud ? '蓄力中' : '攻击'}
-                </span>
-              </button>
-            </div>
-          </div>
-        </>
-      )}
-
-      {/* 底部五技能图标快捷栏 + 快捷回血药水 + 可折叠控制坞（Zero Viewport Occlusion + 安全区适配） */}
-      <div className="pointer-events-none absolute bottom-[calc(0.75rem+env(safe-area-inset-bottom))] left-1/2 z-20 flex w-[min(96vw,880px)] -translate-x-1/2 flex-col items-center">
-        {!initError && rpgSnap && (
+          {/* 右下角双环动作轮盘 */}
           <div
-            aria-label="剑术技能与暴击条快捷栏"
-            className="pointer-events-auto mb-2 flex max-w-full flex-col gap-2 rounded-2xl border border-white/15 bg-slate-950/90 px-3 py-2.5 shadow-lg"
+            aria-label="右手战斗双环控制区"
+            className="pointer-events-none absolute right-3 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] z-20 h-[212px] w-[256px] touch-none"
           >
-            {/* 底部战斗区同步角色暴击条（0/25 -> 25/25 释放 [5] 星辉暴击终结） */}
-            <div className="flex items-center gap-2 px-0.5 text-[11px] tabular-nums">
-              <span
-                className={`inline-flex shrink-0 items-center gap-1 font-semibold whitespace-nowrap ${
-                  critGaugeReady ? 'text-amber-300' : 'text-amber-200'
-                }`}
-              >
-                <Sparkles className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
-                星辉暴击条
-              </span>
-              <div
-                className={`relative h-2.5 flex-1 min-w-28 overflow-hidden rounded-full bg-slate-800/95 border ${
-                  critGaugeReady
-                    ? 'border-amber-300 shadow-[0_0_10px_rgba(251,191,36,0.7)]'
-                    : 'border-amber-300/35'
-                }`}
-              >
-                <div
-                  style={{ width: `${critGaugePct}%` }}
-                  className={`h-full transition-[width] duration-150 ${
-                    critGaugeReady
-                      ? 'bg-gradient-to-r from-amber-400 via-yellow-300 to-white'
-                      : 'bg-gradient-to-r from-orange-500 via-amber-400 to-yellow-300'
-                  }`}
-                />
-                <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-[20%] w-px bg-slate-950/55" />
-                <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-[40%] w-px bg-slate-950/55" />
-                <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-[60%] w-px bg-slate-950/55" />
-                <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-[80%] w-px bg-slate-950/55" />
-              </div>
-              <span
-                className={`shrink-0 text-[10px] font-bold whitespace-nowrap ${
-                  critGaugeReady ? 'text-amber-300' : 'text-slate-300'
-                }`}
-              >
-                {critGaugeReady
-                  ? `${critHits}/${critHitsMax} · 按[5]释放终结技`
-                  : `${critHits}/${critHitsMax} 次伤害`}
-              </span>
-            </div>
+            {/* 中心主按键：攻击（已去除重击，纯普攻连斩） */}
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                lifecycleRef.current?.unlockAudio();
+                e.currentTarget.setPointerCapture(e.pointerId);
+                mobileInputRef.current?.startAttackTouch(e.pointerId);
+              }}
+              onPointerUp={(e) => {
+                e.stopPropagation();
+                mobileInputRef.current?.endAttackTouch(e.pointerId);
+              }}
+              onPointerCancel={(e) => {
+                e.stopPropagation();
+                mobileInputRef.current?.cancelAttackTouch(e.pointerId);
+              }}
+              aria-label="普通攻击"
+              className="pointer-events-auto absolute right-[10px] bottom-[8px] flex h-16 w-16 flex-col items-center justify-center rounded-full border-2 border-rose-200/90 bg-rose-500/85 text-white shadow-lg backdrop-blur-[2px] transition-transform active:scale-95 touch-none"
+            >
+              <Sword className="h-6 w-6" aria-hidden="true" />
+              <span className="mt-0.5 text-[11px] font-bold leading-none">攻击</span>
+            </button>
 
-            {/* 技能图标槽位（[1]盾击 [2]突刺 [3]坚毅 [4]狂暴 [5]星辉暴击终结 + [F]生命药水） */}
-            <div className="flex items-center justify-center gap-2 overflow-x-auto max-w-full">
-              {rpgSnap.skills.map((skill, idx) => {
+            {/* 第一圈（外围内环）：180° 格挡 / 135° 闪避 / 90° 跳跃 */}
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.currentTarget.setPointerCapture(e.pointerId);
+                mobileInputRef.current?.startBlockTouch(e.pointerId);
+              }}
+              onPointerUp={(e) => {
+                e.stopPropagation();
+                mobileInputRef.current?.endBlockTouch(e.pointerId);
+              }}
+              onPointerCancel={(e) => {
+                e.stopPropagation();
+                mobileInputRef.current?.endBlockTouch(e.pointerId);
+              }}
+              aria-label="按住格挡"
+              className={`pointer-events-auto absolute right-[87px] bottom-[17px] flex h-[46px] w-[46px] flex-col items-center justify-center rounded-full border-2 text-white shadow-md backdrop-blur-[2px] transition-transform active:scale-95 touch-none ${
+                isBlocking
+                  ? 'border-sky-100 bg-sky-500/95 ring-2 ring-sky-200'
+                  : 'border-sky-200/80 bg-indigo-500/75'
+              }`}
+            >
+              <Shield className="h-4 w-4" aria-hidden="true" />
+              <span className="mt-0.5 text-[9px] font-bold leading-none">格挡</span>
+            </button>
+
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                mobileInputRef.current?.tapDodge();
+              }}
+              aria-label="闪避"
+              className={`pointer-events-auto absolute right-[67px] bottom-[65px] flex h-[46px] w-[46px] flex-col items-center justify-center rounded-full border-2 shadow-md backdrop-blur-[2px] transition-transform active:scale-95 touch-none ${
+                dodgeCoolingDown
+                  ? 'border-white/30 bg-white/15 text-white/60'
+                  : 'border-amber-200/85 bg-amber-400/85 text-slate-950'
+              }`}
+            >
+              <Wind className="h-4 w-4" aria-hidden="true" />
+              <span className="mt-0.5 text-[9px] font-bold leading-none">闪避</span>
+            </button>
+
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                mobileInputRef.current?.tapJump();
+              }}
+              aria-label={canDoubleJump ? '二段跳' : '跳跃'}
+              className={`pointer-events-auto absolute right-[19px] bottom-[85px] flex h-[46px] w-[46px] flex-col items-center justify-center rounded-full border-2 text-white shadow-md backdrop-blur-[2px] transition-transform active:scale-95 touch-none ${
+                canDoubleJump
+                  ? 'border-cyan-100 bg-cyan-400/90 text-slate-950'
+                  : 'border-sky-200/85 bg-sky-500/80'
+              }`}
+            >
+              <ArrowUp className="h-4 w-4" aria-hidden="true" />
+              <span className="mt-0.5 text-[9px] font-bold leading-none">
+                {canDoubleJump ? '二段' : '跳跃'}
+              </span>
+            </button>
+
+            {/* 第二圈（围绕攻击按钮的外环）：角色 5 个技能 */}
+            {rpgSnap &&
+              rpgSnap.skills.map((skill, idx) => {
+                const pos = MOBILE_RING2_SKILL_POS[idx] ?? MOBILE_RING2_SKILL_POS[0];
                 const isFinisher = skill.requiresFullCritGauge;
                 const isCooling = skill.cooldownRemainingSec > 0.05;
                 const isReady = skill.canCastNow;
@@ -1593,441 +1772,230 @@ export function LakeExplorerView({
                       ? rpgSnap.activeBuffs.find((b) => b.kind === 'double_damage')
                       : undefined;
                 const shortLabel =
-                  skill.id === 'skill_dreamlight_finisher' ? '星辉终结' : skill.name;
+                  skill.id === 'skill_dreamlight_finisher' ? '终结' : skill.name;
                 const cdDisplay =
                   skill.cooldownRemainingSec >= 10
-                    ? `${Math.ceil(skill.cooldownRemainingSec)}s`
-                    : `${skill.cooldownRemainingSec.toFixed(1)}s`;
-                const tooltip = isFinisher
-                  ? `[${idx + 1}] ${skill.name}（暴击条 ${critHits}/${critHitsMax} · 倍率 ${Math.round(skill.damageMultiplier * 100)}% 必暴击）`
-                  : skill.kind === 'buff_skill'
-                    ? `[${idx + 1}] ${skill.name}（Lv.${skill.rank} · 持续 ${skill.buffDurationSec}s · 冷却 ${skill.cooldownSec}s）`
-                    : `[${idx + 1}] ${skill.name}（Lv.${skill.rank} · 倍率 ${Math.round(skill.damageMultiplier * 100)}%${skill.stunSec > 0 ? ` · 眩晕 ${skill.stunSec.toFixed(2).replace(/\.00$/, '')}s` : ''} · 冷却 ${skill.cooldownSec}s）`;
+                    ? `${Math.ceil(skill.cooldownRemainingSec)}`
+                    : `${skill.cooldownRemainingSec.toFixed(1)}`;
 
                 return (
                   <button
                     key={skill.id}
                     type="button"
                     disabled={!isReady}
-                    onClick={() => {
+                    style={{ right: `${pos.rightPx}px`, bottom: `${pos.bottomPx}px` }}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
                       lifecycleRef.current?.unlockAudio();
-                      lifecycleRef.current?.castSkillByIndex(idx as 0 | 1 | 2 | 3 | 4);
+                      if (isReady) {
+                        lifecycleRef.current?.castSkillByIndex(idx as 0 | 1 | 2 | 3 | 4);
+                      }
                     }}
-                    title={tooltip}
-                    aria-label={tooltip}
-                    className={`group relative flex w-[60px] sm:w-[66px] shrink-0 flex-col items-center gap-1 rounded-xl border p-1.5 transition-all cursor-pointer disabled:cursor-not-allowed ${
+                    aria-label={skill.name}
+                    className={`pointer-events-auto absolute flex h-11 w-11 items-center justify-center rounded-full border transition-transform active:scale-95 disabled:cursor-not-allowed touch-none ${
                       !skill.unlocked
-                        ? 'border-white/10 bg-slate-900/70 text-slate-500'
+                        ? 'border-white/25 bg-white/10 text-white/50'
                         : activeBuff
-                          ? 'border-emerald-300/80 bg-emerald-500/18 text-white shadow-[0_0_12px_rgba(52,211,153,0.35)]'
+                          ? 'border-emerald-300 bg-emerald-400/25 ring-2 ring-emerald-300/75'
                           : isReady
                             ? isFinisher
-                              ? 'border-amber-300 bg-amber-500/25 text-amber-100 shadow-[0_0_14px_rgba(251,191,36,0.45)] hover:bg-amber-500/35'
-                              : 'border-sky-300/50 bg-slate-900/90 text-white hover:border-sky-200 hover:bg-slate-800/95'
-                            : 'border-white/12 bg-slate-900/80 text-slate-400'
+                              ? 'border-amber-200 bg-amber-400/30 ring-2 ring-amber-300/90 shadow-[0_0_12px_rgba(251,191,36,0.6)]'
+                              : 'border-white/45 bg-white/15 backdrop-blur-[2px]'
+                            : 'border-white/25 bg-white/10 text-white/60'
                     }`}
                   >
-                    <div className="relative">
-                      <SkillIconBadge
-                        skillId={skill.id}
-                        size="lg"
-                        locked={!skill.unlocked}
-                        active={Boolean(activeBuff) || (isFinisher && critGaugeReady)}
-                      />
-
-                      {/* 左上角快捷键角标 */}
+                    <SkillIconBadge
+                      skillId={skill.id}
+                      size="md"
+                      shape="circle"
+                      locked={!skill.unlocked}
+                      active={Boolean(activeBuff) || (isFinisher && critGaugeReady)}
+                    />
+                    {/* 冷却 / 未解锁 / Buff 倒计时 */}
+                    {skill.unlocked && isCooling && (
+                      <span className="absolute inset-0 flex items-center justify-center rounded-full bg-slate-950/65 text-[11px] font-extrabold text-white tabular-nums">
+                        {cdDisplay}
+                      </span>
+                    )}
+                    {!skill.unlocked && (
+                      <span className="absolute inset-0 flex items-center justify-center rounded-full bg-slate-950/55 text-[9px] font-bold text-white tabular-nums">
+                        Lv.{skill.unlockLevel}
+                      </span>
+                    )}
+                    {activeBuff && (
+                      <span className="absolute -top-1 -right-1 rounded-full bg-emerald-400 px-1 py-0.5 text-[8px] font-extrabold leading-none text-slate-950 tabular-nums">
+                        {Math.ceil(activeBuff.remainingSec)}s
+                      </span>
+                    )}
+                    {isFinisher && skill.unlocked && !activeBuff && (
                       <span
-                        className={`absolute -top-1 -left-1 rounded bg-slate-950/92 px-1 py-0.5 font-mono text-[9px] font-bold leading-none border border-white/15 ${
-                          isFinisher ? 'text-amber-300' : 'text-sky-300'
+                        className={`absolute -top-1 -right-1 rounded-full px-1 py-0.5 text-[8px] font-extrabold leading-none tabular-nums ${
+                          critGaugeReady
+                            ? 'bg-amber-300 text-slate-950'
+                            : 'bg-white/25 text-white backdrop-blur-[2px]'
                         }`}
                       >
-                        {idx + 1}
+                        {critGaugeReady ? '满' : `${critHits}`}
                       </span>
-
-                      {/* 右上角等级 / 增益剩余时间角标 */}
-                      {activeBuff ? (
-                        <span className="absolute -top-1 -right-1 rounded bg-emerald-500 px-1 py-0.5 text-[9px] font-extrabold leading-none text-slate-950 tabular-nums">
-                          {Math.ceil(activeBuff.remainingSec)}s
-                        </span>
-                      ) : skill.unlocked ? (
-                        <span className="absolute -top-1 -right-1 rounded bg-slate-950/90 px-1 py-0.5 text-[9px] font-semibold leading-none text-slate-200 tabular-nums border border-white/10">
-                          {isFinisher ? `${critHits}` : `L${skill.rank}`}
-                        </span>
-                      ) : null}
-
-                      {/* 冷却遮罩与倒计时 */}
-                      {skill.unlocked && isCooling && (
-                        <div className="absolute inset-0 flex items-center justify-center rounded-xl bg-slate-950/76 text-xs font-extrabold text-white tabular-nums">
-                          {cdDisplay}
-                        </div>
-                      )}
-
-                      {/* 未解锁等级提示 */}
-                      {!skill.unlocked && (
-                        <div className="absolute inset-0 flex items-center justify-center rounded-xl bg-slate-950/65 text-[10px] font-bold text-slate-300 tabular-nums">
-                          Lv.{skill.unlockLevel}
-                        </div>
-                      )}
-
-                      {/* 暴击终结技充能底条 */}
-                      {isFinisher && (
-                        <div
-                          aria-hidden="true"
-                          className="absolute inset-x-0.5 bottom-0.5 h-1 overflow-hidden rounded-full bg-slate-950/90"
-                        >
-                          <div
-                            style={{ width: `${critGaugePct}%` }}
-                            className={`h-full transition-[width] duration-150 ${
-                              critGaugeReady ? 'bg-amber-300' : 'bg-amber-500'
-                            }`}
-                          />
-                        </div>
-                      )}
-                    </div>
-
-                    <span className="max-w-full truncate text-[10px] font-semibold leading-none whitespace-nowrap">
+                    )}
+                    <span className="pointer-events-none absolute -bottom-3 left-1/2 -translate-x-1/2 text-[9px] font-bold leading-none text-white whitespace-nowrap [text-shadow:0_1px_2px_rgba(15,23,42,0.95)]">
                       {shortLabel}
                     </span>
                   </button>
                 );
               })}
 
-              <div className="h-10 w-px bg-white/15 shrink-0" aria-hidden="true" />
-
-              {/* 快捷生命药水图标槽位 */}
+            {/* 药水按钮（置于第二圈技能旁近处，拇指顺手可点） */}
+            {rpgSnap && (
               <button
                 type="button"
                 disabled={totalHealPotions <= 0 || rpgSnap.potionCooldownRemainingSec > 0.05}
-                onClick={() => {
+                onPointerDown={(e) => {
+                  e.stopPropagation();
                   lifecycleRef.current?.unlockAudio();
-                  lifecycleRef.current?.useQuickHealPotion();
+                  if (totalHealPotions > 0 && rpgSnap.potionCooldownRemainingSec <= 0.05) {
+                    lifecycleRef.current?.useQuickHealPotion();
+                  }
                 }}
-                title={`[F] 快捷生命药水（剩余 ${totalHealPotions} 瓶）`}
                 aria-label={`快捷生命药水，剩余 ${totalHealPotions} 瓶`}
-                className="relative flex w-[60px] sm:w-[66px] shrink-0 flex-col items-center gap-1 rounded-xl border border-emerald-300/45 bg-slate-900/90 p-1.5 text-emerald-100 hover:border-emerald-200 hover:bg-slate-800/95 disabled:border-white/10 disabled:bg-slate-900/65 disabled:text-slate-500 cursor-pointer disabled:cursor-not-allowed transition-all"
+                className="pointer-events-auto absolute right-[194px] bottom-[14px] flex h-11 w-11 items-center justify-center rounded-full border border-emerald-200/75 bg-white/15 backdrop-blur-[2px] transition-transform active:scale-95 disabled:border-white/20 disabled:opacity-65 touch-none"
               >
-                <div className="relative">
-                  <PotionIconBadge
-                    effect="heal"
-                    size="lg"
-                    disabled={totalHealPotions <= 0}
-                  />
-                  <span className="absolute -top-1 -left-1 rounded bg-slate-950/92 px-1 py-0.5 font-mono text-[9px] font-bold leading-none text-emerald-300 border border-white/15">
-                    F
+                <PotionIconBadge
+                  effect="heal"
+                  size="md"
+                  shape="circle"
+                  disabled={totalHealPotions <= 0}
+                />
+                <span className="absolute -top-1 -right-1 rounded-full bg-emerald-400 px-1 py-0.5 text-[8px] font-extrabold leading-none text-slate-950 tabular-nums">
+                  ×{totalHealPotions}
+                </span>
+                {rpgSnap.potionCooldownRemainingSec > 0.05 && (
+                  <span className="absolute inset-0 flex items-center justify-center rounded-full bg-slate-950/65 text-[10px] font-extrabold text-white tabular-nums">
+                    {rpgSnap.potionCooldownRemainingSec.toFixed(1)}
                   </span>
-                  <span className="absolute -top-1 -right-1 rounded bg-slate-950/92 px-1 py-0.5 text-[9px] font-bold leading-none text-emerald-200 tabular-nums border border-white/15">
-                    ×{totalHealPotions}
-                  </span>
-                  {rpgSnap.potionCooldownRemainingSec > 0.05 && (
-                    <div className="absolute inset-0 flex items-center justify-center rounded-xl bg-slate-950/76 text-xs font-extrabold text-white tabular-nums">
-                      {rpgSnap.potionCooldownRemainingSec.toFixed(1)}s
-                    </div>
-                  )}
-                </div>
-                <span className="max-w-full truncate text-[10px] font-semibold leading-none whitespace-nowrap">
-                  生命药水
+                )}
+                <span className="pointer-events-none absolute -bottom-3 left-1/2 -translate-x-1/2 text-[9px] font-bold leading-none text-emerald-100 whitespace-nowrap [text-shadow:0_1px_2px_rgba(15,23,42,0.95)]">
+                  药水
                 </span>
               </button>
-            </div>
+            )}
           </div>
-        )}
-        <button
-          type="button"
-          onClick={() => setDockCollapsed((prev) => !prev)}
-          className="pointer-events-auto mb-1.5 inline-flex items-center gap-1 rounded-t-lg rounded-b-md border border-white/15 bg-slate-900/82 px-3 py-1 text-[11px] font-medium text-slate-100 hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+        </>
+      )}
+
+      {/* PC 端精简右下角技能与药水小按钮栏（无黑色大底框，按钮更小巧干净，释放画面中央与底部空间） */}
+      {!isMobile && !initError && rpgSnap && (
+        <div
+          aria-label="剑术技能与药水快捷栏"
+          className="pointer-events-auto absolute right-3 bottom-3 z-20 flex items-center gap-1.5"
         >
-          {dockCollapsed ? (
-            <>
-              <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
-              展开控制栏
-            </>
-          ) : (
-            <>
-              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-              收起控制栏
-            </>
-          )}
-        </button>
+          {rpgSnap.skills.map((skill, idx) => {
+            const isFinisher = skill.requiresFullCritGauge;
+            const isCooling = skill.cooldownRemainingSec > 0.05;
+            const isReady = skill.canCastNow;
+            const activeBuff =
+              skill.id === 'skill_fortitude'
+                ? rpgSnap.activeBuffs.find((b) => b.kind === 'damage_reduction')
+                : skill.id === 'skill_berserk'
+                  ? rpgSnap.activeBuffs.find((b) => b.kind === 'double_damage')
+                  : undefined;
+            const cdDisplay =
+              skill.cooldownRemainingSec >= 10
+                ? `${Math.ceil(skill.cooldownRemainingSec)}s`
+                : `${skill.cooldownRemainingSec.toFixed(1)}s`;
+            const tooltip = isFinisher
+              ? `[${idx + 1}] ${skill.name}（暴击条 ${critHits}/${critHitsMax} · 倍率 ${Math.round(skill.damageMultiplier * 100)}% 必暴击）`
+              : skill.kind === 'buff_skill'
+                ? `[${idx + 1}] ${skill.name}（Lv.${skill.rank} · 持续 ${skill.buffDurationSec}s · 冷却 ${skill.cooldownSec}s）`
+                : `[${idx + 1}] ${skill.name}（Lv.${skill.rank} · 倍率 ${Math.round(skill.damageMultiplier * 100)}%${skill.stunSec > 0 ? ` · 眩晕 ${skill.stunSec.toFixed(2).replace(/\.00$/, '')}s` : ''} · 冷却 ${skill.cooldownSec}s）`;
 
-        {!dockCollapsed && (
-          <div className="pointer-events-auto flex w-full flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/15 bg-slate-900/86 px-3.5 py-2.5 text-xs text-white shadow-lg">
-            {/* 动态画质切换 */}
-            <div className="flex items-center gap-1">
-              <SlidersHorizontal
-                className="mr-1 h-3.5 w-3.5 shrink-0 text-amber-300"
-                aria-hidden="true"
-              />
-              {QUALITY_ORDER.map((tier: QualityTier) => {
-                const active = telemetry?.quality.tier === tier;
-                return (
-                  <button
-                    key={tier}
-                    type="button"
-                    onClick={() => {
-                      lifecycleRef.current?.setQualityTier(tier);
-                      onSettingsChange?.({ qualityTier: tier });
-                    }}
-                    className={`min-h-8 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                      active
-                        ? 'bg-amber-500 text-slate-950 font-semibold'
-                        : 'bg-white/10 text-slate-200 hover:bg-white/18'
-                    }`}
-                  >
-                    {QUALITY_PRESETS[tier].label}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* 场景移动、音效与全屏控制 */}
-            <div className="flex items-center gap-1.5 flex-wrap">
+            return (
               <button
+                key={skill.id}
                 type="button"
-                onClick={() => lifecycleRef.current?.resetExplorerToSpawn()}
-                className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1 text-xs text-slate-100 hover:bg-white/18 cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                {isSkyTemple
-                  ? '回遗迹入口'
-                  : isSkyRealm
-                    ? '回云端入口'
-                    : isStellarDune
-                      ? '回沙海入口'
-                      : isAzureSea
-                        ? '回森林入口'
-                        : isIceCrown
-                          ? '回堡垒正门'
-                          : isIceKingdom
-                            ? '回雪山入口'
-                            : isAmberCanyon
-                              ? '回峡谷起点'
-                              : isCrystalDew
-                                ? '回晶露洞口'
-                                : isHeavenfall
-                                  ? '回翠水石阶'
-                                  : '回观景台'}
-              </button>
-              {onSwitchRealm && (
-                <>
-                  {!isHeavenfall &&
-                  !isCrystalDew &&
-                  !isAmberCanyon &&
-                  !isIceKingdom &&
-                  !isIceCrown &&
-                  !isAzureSea &&
-                  !isStellarDune &&
-                  !isSkyRealm &&
-                  !isSkyTemple ? (
-                    <button
-                      type="button"
-                      onClick={() => onSwitchRealm('whisper_meadow')}
-                      className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-teal-500/25 border border-teal-300/40 px-2.5 py-1 text-xs font-medium text-teal-100 hover:bg-teal-500/35 cursor-pointer whitespace-nowrap shrink-0"
-                    >
-                      前往天瀑山谷
-                    </button>
-                  ) : isHeavenfall ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => onSwitchRealm('lake_secret')}
-                        className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-sky-500/25 border border-sky-300/40 px-2.5 py-1 text-xs font-medium text-sky-100 hover:bg-sky-500/35 cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        返回湖泊秘境
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onSwitchRealm('crystal_grove')}
-                        className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-fuchsia-500/25 border border-fuchsia-300/40 px-2.5 py-1 text-xs font-medium text-fuchsia-100 hover:bg-fuchsia-500/35 cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        前往晶露森林
-                      </button>
-                    </>
-                  ) : isCrystalDew ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => onSwitchRealm('whisper_meadow')}
-                        className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-teal-500/25 border border-teal-300/40 px-2.5 py-1 text-xs font-medium text-teal-100 hover:bg-teal-500/35 cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        返回天瀑山谷
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onSwitchRealm('amber_canyon')}
-                        className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-amber-500/25 border border-amber-300/40 px-2.5 py-1 text-xs font-medium text-amber-100 hover:bg-amber-500/35 cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        前往琥珀风谷
-                      </button>
-                    </>
-                  ) : isAmberCanyon ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => onSwitchRealm('crystal_grove')}
-                        className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-fuchsia-500/25 border border-fuchsia-300/40 px-2.5 py-1 text-xs font-medium text-fuchsia-100 hover:bg-fuchsia-500/35 cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        返回晶露森林
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onSwitchRealm('frost_mirror')}
-                        className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-sky-500/25 border border-sky-300/40 px-2.5 py-1 text-xs font-medium text-sky-100 hover:bg-sky-500/35 cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        前往冰雪王国
-                      </button>
-                    </>
-                  ) : isIceKingdom ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => onSwitchRealm('amber_canyon')}
-                        className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-amber-500/25 border border-amber-300/40 px-2.5 py-1 text-xs font-medium text-amber-100 hover:bg-amber-500/35 cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        返回琥珀风谷
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onSwitchRealm('moonlit_marsh')}
-                        className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-cyan-500/25 border border-cyan-300/45 px-2.5 py-1 text-xs font-medium text-cyan-100 hover:bg-cyan-500/35 cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        前往冰冠堡垒
-                      </button>
-                    </>
-                  ) : isIceCrown ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => onSwitchRealm('frost_mirror')}
-                        className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-sky-500/25 border border-sky-300/40 px-2.5 py-1 text-xs font-medium text-sky-100 hover:bg-sky-500/35 cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        返回冰雪王国
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onSwitchRealm('coral_coast')}
-                        className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-teal-500/25 border border-teal-300/45 px-2.5 py-1 text-xs font-medium text-teal-100 hover:bg-teal-500/35 cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        前往碧海群岛
-                      </button>
-                    </>
-                  ) : isAzureSea ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => onSwitchRealm('moonlit_marsh')}
-                        className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-cyan-500/25 border border-cyan-300/40 px-2.5 py-1 text-xs font-medium text-cyan-100 hover:bg-cyan-500/35 cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        返回冰冠堡垒
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onSwitchRealm('starlight_ruins')}
-                        className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-amber-500/25 border border-amber-300/45 px-2.5 py-1 text-xs font-medium text-amber-100 hover:bg-amber-500/35 cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        前往星沙圣域
-                      </button>
-                    </>
-                  ) : isStellarDune ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => onSwitchRealm('coral_coast')}
-                        className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-teal-500/25 border border-teal-300/40 px-2.5 py-1 text-xs font-medium text-teal-100 hover:bg-teal-500/35 cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        返回碧海群岛
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onSwitchRealm('sky_realm')}
-                        className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-sky-400/25 border border-sky-200/50 px-2.5 py-1 text-xs font-medium text-sky-100 hover:bg-sky-400/35 cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        前往天空之境
-                      </button>
-                    </>
-                  ) : isSkyRealm ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => onSwitchRealm('starlight_ruins')}
-                        className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-amber-500/25 border border-amber-300/40 px-2.5 py-1 text-xs font-medium text-amber-100 hover:bg-amber-500/35 cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        返回星沙圣域
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onSwitchRealm('cloud_terrace')}
-                        className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-indigo-500/30 border border-indigo-300/50 px-2.5 py-1 text-xs font-medium text-indigo-100 hover:bg-indigo-500/45 cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        前往天空神殿
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => onSwitchRealm('sky_realm')}
-                      className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-sky-400/25 border border-sky-200/50 px-2.5 py-1 text-xs font-medium text-sky-100 hover:bg-sky-400/35 cursor-pointer whitespace-nowrap shrink-0"
-                    >
-                      返回天空之境
-                    </button>
-                  )}
-                </>
-              )}
-              <button
-                type="button"
+                disabled={!isReady}
                 onClick={() => {
                   lifecycleRef.current?.unlockAudio();
-                  const next = !audioMuted;
-                  setAudioMuted(next);
-                  lifecycleRef.current?.setAudioMuted(next);
-                  onSettingsChange?.({ audioMuted: next });
+                  lifecycleRef.current?.castSkillByIndex(idx as 0 | 1 | 2 | 3 | 4);
                 }}
-                aria-label={audioMuted ? '开启战斗音效' : '静音战斗音效'}
-                className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1 text-xs text-slate-100 hover:bg-white/18 cursor-pointer whitespace-nowrap shrink-0"
-              >
-                {audioMuted ? (
-                  <VolumeX className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
-                ) : (
-                  <Volume2 className="h-3.5 w-3.5 text-emerald-300" aria-hidden="true" />
-                )}
-                {audioMuted ? '静音' : '音效'}
-              </button>
-              <button
-                type="button"
-                onClick={handleToggleFullscreen}
-                aria-label={isFullscreen ? '退出全屏' : '进入全屏'}
-                className={`inline-flex min-h-8 items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                  isFullscreen
-                    ? 'bg-sky-500 text-slate-950 font-semibold'
-                    : 'bg-white/10 text-slate-100 hover:bg-white/18'
+                title={tooltip}
+                aria-label={tooltip}
+                className={`relative flex h-9 w-9 items-center justify-center rounded-lg border backdrop-blur-[2px] transition-all cursor-pointer disabled:cursor-not-allowed ${
+                  !skill.unlocked
+                    ? 'border-white/20 bg-white/10 text-white/50'
+                    : activeBuff
+                      ? 'border-emerald-300 bg-emerald-400/25 ring-1 ring-emerald-300'
+                      : isReady
+                        ? isFinisher
+                          ? 'border-amber-300 bg-amber-400/25 shadow-[0_0_10px_rgba(251,191,36,0.45)] hover:bg-amber-400/35'
+                          : 'border-white/30 bg-white/14 hover:border-white/60 hover:bg-white/24'
+                        : 'border-white/20 bg-white/10 opacity-75'
                 }`}
               >
-                {isFullscreen ? (
-                  <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
-                ) : (
-                  <Maximize2 className="h-3.5 w-3.5 text-sky-300" aria-hidden="true" />
-                )}
-                {isFullscreen ? '退出全屏' : '全屏'}
-              </button>
-            </div>
-
-            {/* 极简双端操控提示 */}
-            <div className="w-full border-t border-white/10 pt-1.5 text-[11px] text-slate-300 flex flex-wrap items-center justify-between gap-2">
-              <span>
-                {isMobile
-                  ? '左摇杆移动 · 右下攻击/格挡/跳跃/闪避 · 底部点按五技能与回血药水'
-                  : 'WASD 移动 · 左键轻点三连/长按重击 · 1-5 技能 · F 回血 · Q/右键格挡 · Space 跳 · Shift 闪 · C/B/P 技能背包商店'}
-              </span>
-              {telemetry && (
-                <span className="tabular-nums text-sky-200">
-                  坐标 ({telemetry.explorerPosition.x.toFixed(1)},{' '}
-                  {telemetry.explorerPosition.y.toFixed(1)},{' '}
-                  {telemetry.explorerPosition.z.toFixed(1)})
+                <SkillIconBadge
+                  skillId={skill.id}
+                  size="sm"
+                  locked={!skill.unlocked}
+                  active={Boolean(activeBuff) || (isFinisher && critGaugeReady)}
+                />
+                <span
+                  className={`absolute -top-1 -left-1 rounded bg-white/25 px-1 text-[8px] font-bold leading-tight text-white backdrop-blur-[2px] ${
+                    isFinisher ? 'text-amber-200' : ''
+                  }`}
+                >
+                  {idx + 1}
                 </span>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
+                {activeBuff && (
+                  <span className="absolute -top-1 -right-1 rounded bg-emerald-400 px-1 text-[8px] font-extrabold leading-tight text-slate-950 tabular-nums">
+                    {Math.ceil(activeBuff.remainingSec)}s
+                  </span>
+                )}
+                {skill.unlocked && isCooling && (
+                  <span className="absolute inset-0 flex items-center justify-center rounded-lg bg-slate-950/65 text-[10px] font-extrabold text-white tabular-nums">
+                    {cdDisplay}
+                  </span>
+                )}
+                {!skill.unlocked && (
+                  <span className="absolute inset-0 flex items-center justify-center rounded-lg bg-slate-950/55 text-[9px] font-bold text-white tabular-nums">
+                    Lv.{skill.unlockLevel}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+
+          <div className="h-6 w-px bg-white/25" aria-hidden="true" />
+
+          <button
+            type="button"
+            disabled={totalHealPotions <= 0 || rpgSnap.potionCooldownRemainingSec > 0.05}
+            onClick={() => {
+              lifecycleRef.current?.unlockAudio();
+              lifecycleRef.current?.useQuickHealPotion();
+            }}
+            title={`[F] 快捷生命药水（剩余 ${totalHealPotions} 瓶）`}
+            aria-label={`快捷生命药水，剩余 ${totalHealPotions} 瓶`}
+            className="relative flex h-9 w-9 items-center justify-center rounded-lg border border-emerald-200/55 bg-white/14 backdrop-blur-[2px] hover:border-emerald-200 hover:bg-white/24 disabled:border-white/15 disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed transition-all"
+          >
+            <PotionIconBadge
+              effect="heal"
+              size="sm"
+              disabled={totalHealPotions <= 0}
+            />
+            <span className="absolute -top-1 -left-1 rounded bg-white/25 px-1 text-[8px] font-bold leading-tight text-emerald-100 backdrop-blur-[2px]">
+              F
+            </span>
+            <span className="absolute -top-1 -right-1 rounded bg-emerald-400 px-1 text-[8px] font-extrabold leading-tight text-slate-950 tabular-nums">
+              ×{totalHealPotions}
+            </span>
+            {rpgSnap.potionCooldownRemainingSec > 0.05 && (
+              <span className="absolute inset-0 flex items-center justify-center rounded-lg bg-slate-950/65 text-[10px] font-extrabold text-white tabular-nums">
+                {rpgSnap.potionCooldownRemainingSec.toFixed(1)}
+              </span>
+            )}
+          </button>
+        </div>
+      )}
 
       {/* 击败首领后步入传送门触发的传送选项框 */}
       {!initError && portalSnap?.activated && portalSnap.promptOpen && (

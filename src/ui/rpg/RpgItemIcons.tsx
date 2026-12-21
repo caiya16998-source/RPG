@@ -17,11 +17,18 @@ import type { EquipmentQuality, EquipmentSlot, PotionItemDefinition } from '../.
 import type { SkillId } from '../../game/rpg/HeroProfileTypes.ts';
 
 export type RpgIconSize = 'sm' | 'md' | 'lg';
+export type RpgIconShape = 'rounded' | 'circle';
 
 const BOX_SIZE_CLASS: Readonly<Record<RpgIconSize, string>> = {
   sm: 'h-8 w-8 rounded-lg',
   md: 'h-10 w-10 rounded-xl',
   lg: 'h-12 w-12 rounded-xl',
+};
+
+const CIRCLE_SIZE_CLASS: Readonly<Record<RpgIconSize, string>> = {
+  sm: 'h-8 w-8 rounded-full',
+  md: 'h-10 w-10 rounded-full',
+  lg: 'h-12 w-12 rounded-full',
 };
 
 const GLYPH_SIZE_CLASS: Readonly<Record<RpgIconSize, string>> = {
@@ -73,22 +80,25 @@ const SKILL_VISUALS: Readonly<Record<SkillId, SkillVisualSpec>> = {
 export function SkillIconBadge({
   skillId,
   size = 'md',
+  shape = 'rounded',
   locked = false,
   active = false,
 }: {
   skillId: SkillId;
   size?: RpgIconSize;
+  shape?: RpgIconShape;
   locked?: boolean;
   active?: boolean;
 }) {
   const spec = SKILL_VISUALS[skillId] ?? SKILL_VISUALS.skill_shield_bash;
   const Icon = spec.Icon;
+  const boxClass = shape === 'circle' ? CIRCLE_SIZE_CLASS[size] : BOX_SIZE_CLASS[size];
   return (
     <span
       aria-hidden="true"
-      className={`relative inline-flex shrink-0 items-center justify-center border shadow-inner ${BOX_SIZE_CLASS[size]} ${
+      className={`relative inline-flex shrink-0 items-center justify-center border shadow-inner ${boxClass} ${
         locked
-          ? 'border-white/15 bg-slate-900/85 text-slate-500 grayscale'
+          ? 'border-white/20 bg-white/10 text-slate-300 grayscale'
           : `${spec.bgClass} ${spec.borderClass}`
       } ${active ? 'ring-2 ring-amber-300/90 shadow-[0_0_12px_rgba(251,191,36,0.5)]' : ''}`}
     >
@@ -170,14 +180,16 @@ export function EquipmentIconBadge({
 export function PotionIconBadge({
   effect,
   size = 'md',
+  shape = 'rounded',
   disabled = false,
 }: {
   effect: PotionItemDefinition['effect'];
   size?: RpgIconSize;
+  shape?: RpgIconShape;
   disabled?: boolean;
 }) {
   const styleClass = disabled
-    ? 'border-white/12 bg-slate-900/75 text-slate-500 grayscale'
+    ? 'border-white/15 bg-white/10 text-slate-300 grayscale'
     : effect === 'heal'
       ? 'border-emerald-300/65 bg-gradient-to-br from-emerald-500/35 via-teal-600/30 to-slate-900 text-emerald-200'
       : effect === 'attack_boost'
@@ -186,11 +198,12 @@ export function PotionIconBadge({
 
   const Icon =
     effect === 'attack_boost' ? Flame : effect === 'defense_boost' ? Shield : FlaskConical;
+  const boxClass = shape === 'circle' ? CIRCLE_SIZE_CLASS[size] : BOX_SIZE_CLASS[size];
 
   return (
     <span
       aria-hidden="true"
-      className={`relative inline-flex shrink-0 items-center justify-center border shadow-inner ${BOX_SIZE_CLASS[size]} ${styleClass}`}
+      className={`relative inline-flex shrink-0 items-center justify-center border shadow-inner ${boxClass} ${styleClass}`}
     >
       <Icon
         className={`${GLYPH_SIZE_CLASS[size]} drop-shadow-[0_1px_2px_rgba(15,23,42,0.85)]`}

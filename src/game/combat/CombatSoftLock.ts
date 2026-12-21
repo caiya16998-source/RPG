@@ -18,6 +18,10 @@ export function getTargetBodyRadius(target: CombatTarget): number {
 }
 
 export function isBossCombatTarget(target: CombatTarget): boolean {
+  if (target.tier === 'boss') return true;
+  if (target.tier === 'elite' || target.tier === 'normal' || target.tier === 'dummy') {
+    return false;
+  }
   return target.id.includes('boss') || getTargetBodyRadius(target) >= 1.4;
 }
 

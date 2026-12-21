@@ -49,11 +49,13 @@ export interface WaterCollisionRule {
 
 export interface WalkableDeck {
   id: string;
-  surfaceType: 'bridge' | 'platform';
+  surfaceType: 'bridge' | 'platform' | 'island';
   minX: number;
   maxX: number;
   minZ: number;
   maxZ: number;
+  /** 可选精确水平形状判定（如圆形传送门台阶），缺省时使用 [minX,maxX]×[minZ,maxZ] 矩形 */
+  contains?(x: number, z: number): boolean;
   getDeckHeight(x: number, z: number): number;
   deckThickness: number;
   /** 沿 Z 轴延伸的木桥两侧护栏，限制左右越界坠水 */
@@ -72,6 +74,8 @@ export type StaticObstacle =
       radius: number;
       minY?: number;
       maxY?: number;
+      /** 是否参与相机碰撞阻挡（缺省或 true 表示参与；false 时仅用于玩家碰撞，不阻挡相机） */
+      blocksCamera?: boolean;
       label: string;
     }
   | {
@@ -83,6 +87,8 @@ export type StaticObstacle =
       maxZ: number;
       minY?: number;
       maxY?: number;
+      /** 是否参与相机碰撞阻挡（缺省或 true 表示参与；false 时仅用于玩家碰撞，不阻挡相机） */
+      blocksCamera?: boolean;
       label: string;
     };
 

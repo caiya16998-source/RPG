@@ -305,11 +305,27 @@ export interface DamageCalculationResult {
   isCrit: boolean;
 }
 
+export type PlayerCrowdControlKind = 'stun' | 'petrify' | 'root' | 'freeze';
+
+export interface IncomingCrowdControlSpec {
+  readonly kind: PlayerCrowdControlKind;
+  readonly durationSec: number;
+  readonly label: string;
+}
+
+export interface ActivePlayerCrowdControl {
+  readonly kind: PlayerCrowdControlKind;
+  readonly label: string;
+  readonly remainingSec: number;
+  readonly durationSec: number;
+}
+
 export interface IncomingAttackSpec {
   attackerId: string;
   attackerPosition: { x: number; y: number; z: number };
   baseDamage: number;
   label?: string;
+  crowdControl?: IncomingCrowdControlSpec;
 }
 
 export interface PlayerIncomingHitOutcome {
@@ -320,12 +336,14 @@ export interface PlayerIncomingHitOutcome {
   heroHpRemaining: number;
   heroMaxHp: number;
   triggeredHitReact: boolean;
+  appliedCrowdControl?: PlayerCrowdControlKind | null;
+  resistedCrowdControl?: boolean;
 }
 
 export interface FloatingCombatPopup {
   id: number;
   text: string;
-  kind: 'normal' | 'heavy' | 'blocked' | 'player_hit';
+  kind: 'normal' | 'heavy' | 'blocked' | 'player_hit' | 'crit' | 'skill' | 'heal';
   worldX: number;
   worldY: number;
   worldZ: number;
@@ -346,6 +364,8 @@ export interface TrainingDummySnapshot {
   aiState?: string;
   telegraphProgress?: number;
   hideHpBar?: boolean;
+  /** 是否处于战斗中或近期受击（用于头顶血条战斗态优先显示） */
+  inCombat?: boolean;
 }
 
 export type CombatTargetSnapshot = TrainingDummySnapshot;
@@ -368,14 +388,26 @@ export interface CombatRuntimeSnapshot {
   /** 当前轻度软锁定目标 ID（仅用于战斗辅助与遥测，不强制接管相机） */
   softLockTargetId?: string | null;
   softLockTargetName?: string | null;
+  /** 当前角色受控状态（眩晕 / 石化 / 冰封 / 束缚） */
+  activePlayerCc?: ActivePlayerCrowdControl | null;
+  /** 受控结束后自动触发的免控保护剩余时长（秒），防止被 BOSS 无限连控 */
+  ccImmunityRemainingSec?: number;
   targets: readonly CombatTargetSnapshot[];
   popups: readonly FloatingCombatPopup[];
 }
 
-/** 未来扩展预留接口（本阶段不开发死亡系统） */
+/** RPG 战斗生命周期钩子（向后兼容历史无参构造） */
 export interface FutureCombatLifecycleHooks {
   onHeroHpDepleted?: () => void;
+  onHeroHpChanged?: (hp: number, maxHp: number) => void;
+  onCritGaugeGain?: (amount: number) => void;
   onControlAuthorityChanged?: (hasControl: boolean) => void;
+  /** 启用真实死亡（血量可归零触发复活）；默认 false 保持旧测试保底 1 HP 行为 */
+  allowHeroDeath?: boolean;
+  /** 启用暴击率随机判定；默认 false 保持旧单元测试伤害完全确定 */
+  enableRandomCrit?: boolean;
+  /** 可选自定义随机数生成器（便于自动化测试精确验证暴击） */
+  critRng?: () => number;
 }
 
 export type AnyAnimationRule = AnimationTransitionRule | CombatAnimationTransitionRule;

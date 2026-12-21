@@ -5,6 +5,7 @@ import type {
   GroundQueryResult,
   MovementResolution,
   StaticObstacle,
+  SurfaceType,
   TerrainSampler,
   TerrainWalkabilityClass,
   WalkableDeck,
@@ -105,6 +106,10 @@ export class CollisionWorld {
     return this.decks;
   }
 
+  getWaterRule(): WaterCollisionRule | null {
+    return this.waterRule;
+  }
+
   sampleSurfaceFloorY(x: number, z: number): number {
     const terrainY = this.terrainSampler ? this.terrainSampler.sampleTerrain(x, z).height : 0;
     const waterY = this.waterRule ? this.waterRule.waterLevelY : -999;
@@ -153,25 +158,34 @@ export class CollisionWorld {
     referenceY?: number,
     stepUpHeight = DEFAULT_EXPLORER_COLLIDER.stepUpHeight,
   ): GroundQueryResult {
-    // 1. 优先检测是否位于可行走木桥或平台表面上
+    // 1. 优先检测是否位于可行走木桥、台阶或平台表面上（重叠多层台阶时取最高可达表面）
+    let bestDeck: WalkableDeck | null = null;
+    let bestDeckY = -Infinity;
     for (const deck of this.decks) {
       if (x >= deck.minX && x <= deck.maxX && z >= deck.minZ && z <= deck.maxZ) {
+        if (deck.contains && !deck.contains(x, z)) continue;
         const deckY = deck.getDeckHeight(x, z);
         if (referenceY === undefined || referenceY >= deckY - stepUpHeight - 0.15) {
-          return {
-            height: deckY,
-            surfaceType: deck.surfaceType,
-            walkable: true,
-            walkClass: 'protected_walkable',
-            slopeDeg: 0,
-            normalX: 0,
-            normalY: 1,
-            normalZ: 0,
-            waterDepth: 0,
-            onDeckId: deck.id,
-          };
+          if (deckY > bestDeckY) {
+            bestDeckY = deckY;
+            bestDeck = deck;
+          }
         }
       }
+    }
+    if (bestDeck) {
+      return {
+        height: bestDeckY,
+        surfaceType: bestDeck.surfaceType,
+        walkable: true,
+        walkClass: 'protected_walkable',
+        slopeDeg: 0,
+        normalX: 0,
+        normalY: 1,
+        normalZ: 0,
+        waterDepth: 0,
+        onDeckId: bestDeck.id,
+      };
     }
 
     // 2. 采样基础地形高度与同源地形法线坡度
@@ -419,7 +433,9 @@ export class CollisionWorld {
   }
 
   /**
-   * 相机防穿地 / 防入水回拉
+   * 相机防穿地 / 防入水回拉（历史兼容接口，运行时相机碰撞已由 CameraCollision.resolve 接管；
+   * 因 tests/stage3.test.ts 回归用例仍直接调用本方法，保留接口不删除）
+   * @deprecated 请使用 CameraCollision.resolve()
    */
   resolveCameraPosition(
     target: THREE.Vector3,
@@ -645,40 +661,70 @@ export class CollisionWorld {
       }
     }
 
-    // 5. 地面高度与深水/峭壁禁入校验
+    // 5. 地面高度与深水/峭壁禁入校验（同时允许已在深水或边缘探针触水时严格向更浅/干岸方向脱困，杜绝水边卡死）
+    const startGround = this.sampleGround(curX, curZ, curY, collider.stepUpHeight);
     const ground = this.sampleGround(x, z, curY, collider.stepUpHeight);
     if (ground.walkClass === 'deep_water') {
-      return {
-        accepted: false,
-        x: curX,
-        y: curY,
-        z: curZ,
-        surfaceType: ground.surfaceType,
-        waterDepth: ground.waterDepth,
-        onDeckId: curDeckId,
-        blockedBy: 'deep_water',
-        blockedReason: '前方为深水区域，无法进入',
-      };
+      const escapingShallower =
+        startGround.walkClass === 'deep_water' &&
+        ground.waterDepth < startGround.waterDepth - 0.002;
+      if (!escapingShallower) {
+        return {
+          accepted: false,
+          x: curX,
+          y: curY,
+          z: curZ,
+          surfaceType: ground.surfaceType,
+          waterDepth: ground.waterDepth,
+          onDeckId: curDeckId,
+          blockedBy: 'deep_water',
+          blockedReason: '前方为深水区域，无法进入',
+        };
+      }
     }
 
     if (!ground.onDeckId && this.waterRule) {
       const probeR = collider.radius * 0.72;
+      const startProbes: Array<[number, number]> = [
+        [curX + probeR, curZ],
+        [curX - probeR, curZ],
+        [curX, curZ + probeR],
+        [curX, curZ - probeR],
+      ];
+      let startAnyProbeDeep = startGround.walkClass === 'deep_water';
+      let startMaxProbeDepth = startGround.waterDepth;
+      for (const [spx, spz] of startProbes) {
+        const spg = this.sampleGround(spx, spz, startGround.height, collider.stepUpHeight);
+        if (spg.walkClass === 'deep_water') startAnyProbeDeep = true;
+        if (spg.waterDepth > startMaxProbeDepth) startMaxProbeDepth = spg.waterDepth;
+      }
+
       const probes: Array<[number, number]> = [
         [x + probeR, z],
         [x - probeR, z],
         [x, z + probeR],
         [x, z - probeR],
       ];
+      let nextAnyProbeDeep = false;
+      let nextMaxProbeDepth = ground.waterDepth;
       for (const [px, pz] of probes) {
         const probeGround = this.sampleGround(px, pz, ground.height, collider.stepUpHeight);
-        if (probeGround.walkClass === 'deep_water') {
+        if (probeGround.walkClass === 'deep_water') nextAnyProbeDeep = true;
+        if (probeGround.waterDepth > nextMaxProbeDepth) nextMaxProbeDepth = probeGround.waterDepth;
+      }
+
+      if (nextAnyProbeDeep) {
+        const movingAwayFromDeepWater =
+          (startAnyProbeDeep && nextMaxProbeDepth < startMaxProbeDepth - 0.003) ||
+          ground.waterDepth < startGround.waterDepth - 0.004;
+        if (!movingAwayFromDeepWater) {
           return {
             accepted: false,
             x: curX,
             y: curY,
             z: curZ,
             surfaceType: 'deep_water',
-            waterDepth: probeGround.waterDepth,
+            waterDepth: nextMaxProbeDepth,
             onDeckId: curDeckId,
             blockedBy: 'deep_water',
             blockedReason: '前方为深水区域，无法进入',
@@ -745,5 +791,98 @@ export class CollisionWorld {
       blockedBy: softBlockedBy,
       blockedReason: softBlockedReason,
     };
+  }
+
+  /**
+   * 围绕目标点由近及远搜索最近的安全可行走陆地/浅滩点（非深水、非峭壁、非陡坡、无障碍物阻挡，
+   * 且四周半径探针均不触及深水），供误入深水区后的安全脱困复用。
+   */
+  findNearestSafeGround(
+    originX: number,
+    originZ: number,
+    collider: EntityCollider = DEFAULT_EXPLORER_COLLIDER,
+    maxSearchRadius = 24,
+  ): { x: number; y: number; z: number; surfaceType: SurfaceType } | null {
+    const probeR = collider.radius * 0.85;
+    const isSafeCandidate = (cx: number, cz: number): GroundQueryResult | null => {
+      if (this.worldBounds) {
+        const margin = collider.radius + 0.2;
+        if (
+          cx < this.worldBounds.minX + margin ||
+          cx > this.worldBounds.maxX - margin ||
+          cz < this.worldBounds.minZ + margin ||
+          cz > this.worldBounds.maxZ - margin
+        ) {
+          return null;
+        }
+      }
+      const g = this.sampleGround(cx, cz);
+      if (!g.walkable || g.walkClass === 'deep_water' || g.walkClass === 'cliff' || g.walkClass === 'steep_slope') {
+        return null;
+      }
+      if (g.waterDepth > 0.24) return null;
+
+      // 四向探针均不能触及深水或峭壁，保证回归后可立即自由行走与跳跃
+      const probes: Array<[number, number]> = [
+        [cx + probeR, cz],
+        [cx - probeR, cz],
+        [cx, cz + probeR],
+        [cx, cz - probeR],
+      ];
+      for (const [px, pz] of probes) {
+        const pg = this.sampleGround(px, pz, g.height, collider.stepUpHeight);
+        if (pg.walkClass === 'deep_water' || pg.walkClass === 'cliff') {
+          return null;
+        }
+      }
+
+      // 不能与静态实心障碍物重叠
+      for (const obs of this.obstacles) {
+        const obsMinY = obs.minY ?? -100;
+        const obsMaxY = obs.maxY ?? 100;
+        if (g.height >= obsMaxY || g.height + collider.height <= obsMinY) continue;
+        if (obs.kind === 'cylinder') {
+          if (Math.hypot(cx - obs.x, cz - obs.z) < obs.radius + collider.radius + 0.15) {
+            return null;
+          }
+        } else {
+          if (
+            cx >= obs.minX - collider.radius - 0.15 &&
+            cx <= obs.maxX + collider.radius + 0.15 &&
+            cz >= obs.minZ - collider.radius - 0.15 &&
+            cz <= obs.maxZ + collider.radius + 0.15
+          ) {
+            return null;
+          }
+        }
+      }
+      return g;
+    };
+
+    const centerSafe = isSafeCandidate(originX, originZ);
+    if (centerSafe) {
+      return { x: originX, y: centerSafe.height, z: originZ, surfaceType: centerSafe.surfaceType };
+    }
+
+    for (let r = 1.0; r <= maxSearchRadius; r += 1.2) {
+      const steps = 24;
+      let best: { x: number; y: number; z: number; surfaceType: SurfaceType; score: number } | null = null;
+      for (let i = 0; i < steps; i += 1) {
+        const a = (i / steps) * Math.PI * 2;
+        const cx = originX + Math.cos(a) * r;
+        const cz = originZ + Math.sin(a) * r;
+        const g = isSafeCandidate(cx, cz);
+        if (!g) continue;
+        // 优先距离近、干燥平缓的岸边位置
+        const score = r + g.waterDepth * 4 + g.slopeDeg * 0.04;
+        if (!best || score < best.score) {
+          best = { x: cx, y: g.height, z: cz, surfaceType: g.surfaceType, score };
+        }
+      }
+      if (best) {
+        return { x: best.x, y: best.y, z: best.z, surfaceType: best.surfaceType };
+      }
+    }
+    return null;
   }
 }

@@ -205,9 +205,23 @@ export const DEEP_LAKE_CROC_CONFIG = {
   phase2SpeedMultiplier: 1.2,
   phase2CooldownMultiplier: 0.72,
   phase2TelegraphMultiplier: 0.88,
-  phase2GlobalGapSec: 0.75,
+  phase2GlobalGapSec: 1.0,
   /** 蓄力达到该进度时播放终段即将命中预警音效并拉升发光与肢体峰值 */
-  telegraphWarnThresholdProgress: 0.68,
+  telegraphWarnThresholdProgress: 0.5,
+
+  // PHASE 05-C-03-IMPL-A（OPT-1 / OPT-2 / OPT-3）：集中式追踪锁向与视觉/判定对齐常量
+  /** 巨鳄撕咬追踪比例（严格 < telegraphWarnThresholdProgress，确保锁向完成早于终段预警提示） */
+  biteTrackProgressRatio: 0.38,
+  biteTurnSpeedRadPerSec: 6.2,
+  biteHitToleranceMeters: 0.45,
+  biteConeAngleToleranceRad: 0.08,
+  biteLungeSpeedP1: 4.4,
+  biteLungeSpeedP2: 5.2,
+  biteLungeDecayFactor: 0.65,
+  tailHitToleranceMeters: 0.45,
+  waterWaveHitToleranceMeters: 0.35,
+  waterWaveStartRadiusMeters: 1.8,
+  waterWaveHitHalfWidthMeters: 1.15,
 
   attacks: {
     boss_bite: {
@@ -234,7 +248,7 @@ export const DEEP_LAKE_CROC_CONFIG = {
       damageMultiplier: TAIL_DEF.damageMultiplier,
       radius: TAIL_DEF.radius,
       phase2Radius: 6.4,
-      arcRad: ((TAIL_DEF.arcDegrees ?? 240) * Math.PI) / 180,
+      arcRad: ((TAIL_DEF.arcDegrees ?? 360) * Math.PI) / 180,
       cooldownSec: 4.2,
       jumpAvoidHeight: 1.15,
     },
@@ -254,6 +268,39 @@ export const DEEP_LAKE_CROC_CONFIG = {
     },
   } satisfies Record<BossAttackId, BossAttackRuntimeSpec>,
 } as const;
+
+/** 计算指定招式在对应阶段的逻辑最大判定半径（相对于 BOSS 当前中心，不含撕咬前扑位移） */
+export function getBossAttackLogicMaxRadius(attackId: BossAttackId, phase: BossPhase): number {
+  const cfg = DEEP_LAKE_CROC_CONFIG;
+  const spec = cfg.attacks[attackId];
+  const baseRadius = phase === 2 ? spec.phase2Radius : spec.radius;
+  if (attackId === 'boss_water_wave') {
+    return baseRadius + cfg.waterWaveHitToleranceMeters;
+  }
+  if (attackId === 'boss_tail_sweep') {
+    return baseRadius + cfg.tailHitToleranceMeters;
+  }
+  return baseRadius + cfg.biteHitToleranceMeters;
+}
+
+/** 计算巨鳄撕咬在 active 期间的理论总前扑位移（无障碍阻挡时） */
+export function getBossBiteLungeDistance(phase: BossPhase): number {
+  const cfg = DEEP_LAKE_CROC_CONFIG;
+  const baseSpeed = phase === 2 ? cfg.biteLungeSpeedP2 : cfg.biteLungeSpeedP1;
+  const avgFactor = 1 - cfg.biteLungeDecayFactor * 0.5;
+  return baseSpeed * avgFactor * cfg.attacks.boss_bite.activeSec;
+}
+
+/** 计算巨鳄撕咬相对预警起点的最远实际触达半径（含容差与预计前扑位移） */
+export function getBossBiteTelegraphReach(phase: BossPhase): number {
+  return getBossAttackLogicMaxRadius('boss_bite', phase) + getBossBiteLungeDistance(phase);
+}
+
+/** 计算巨鳄撕咬的真实逻辑半角（弧度） */
+export function getBossBiteLogicHalfAngleRad(): number {
+  const cfg = DEEP_LAKE_CROC_CONFIG;
+  return cfg.attacks.boss_bite.arcRad * 0.5 + cfg.biteConeAngleToleranceRad;
+}
 
 export interface BossRuntimeSnapshot {
   readonly bossId: string;

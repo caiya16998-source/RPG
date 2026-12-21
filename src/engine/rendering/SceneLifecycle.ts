@@ -1,26 +1,59 @@
 import * as THREE from 'three';
-import { LAKE_SECRET_LAYOUT } from '../../data/realms.data.ts';
-import type { QualityTier, RealmConfig } from '../../data/types.ts';
+import { HERO_SKILLS } from '../../data/hero.data.ts';
+import {
+  AMBER_CANYON_LAYOUT,
+  CRYSTAL_DEW_FOREST_LAYOUT,
+  HEAVENFALL_VALLEY_LAYOUT,
+  ICE_KINGDOM_LAYOUT,
+  LAKE_SECRET_LAYOUT,
+} from '../../data/realms.data.ts';
+import { getRealmIncomingAttackScale } from '../../data/rpgBalance.data.ts';
+import { ICE_CROWN_FORTRESS_CONFIG } from '../../data/sceneViewTypes.ts';
+import type { QualityTier, RealmConfig, RealmId } from '../../data/types.ts';
+import { BossDynamicBounds } from '../../game/camera/BossDynamicBounds.ts';
+import { CameraCollision } from '../../game/camera/CameraCollision.ts';
 import { ThirdPersonCamera } from '../../game/camera/ThirdPersonCamera.ts';
-import { CombatController } from '../../game/combat/CombatController.ts';
+import { CombatController, type SkillExecutionSpec } from '../../game/combat/CombatController.ts';
 import { CombatInput } from '../../game/combat/CombatInput.ts';
 import { getTargetBodyRadius } from '../../game/combat/CombatSoftLock.ts';
-import { TrainingDummyBatch } from '../../game/combat/CombatTarget.ts';
 import { CombatTelemetry } from '../../game/combat/CombatTelemetry.ts';
-import type { CombatRuntimeSnapshot } from '../../game/combat/CombatTypes.ts';
-import { BossManager } from '../../game/boss/BossManager.ts';
+import type { CombatAnimationState, CombatRuntimeSnapshot } from '../../game/combat/CombatTypes.ts';
+import {
+  RealmPortalVfx,
+  resolveRealmPortalConfig,
+  type RealmPortalSnapshot,
+} from '../../game/world/RealmPortalVfx.ts';
+import type { BossManager } from '../../game/boss/BossManager.ts';
 import type { BossRuntimeSnapshot } from '../../game/boss/BossTypes.ts';
-import { EnemyManager } from '../../game/enemies/EnemyManager.ts';
+import type { BossCameraAvoidanceAnchor } from '../../game/boss/DeepLakeCrocodile.ts';
+import type { S02BossManager } from '../../game/boss/S02BossManager.ts';
+import type { S02BossRuntimeSnapshot } from '../../game/boss/S02WaterWyrm.ts';
+import type { S03BossManager } from '../../game/boss/S03BossManager.ts';
+import type { S03BossRuntimeSnapshot } from '../../game/boss/S03Treant.ts';
+import type { S04BossManager } from '../../game/boss/S04BossManager.ts';
+import type { S04BossRuntimeSnapshot } from '../../game/boss/S04Drake.ts';
+import type { S05BossManager } from '../../game/boss/S05BossManager.ts';
+import type { S05BossRuntimeSnapshot } from '../../game/boss/S05Yeti.ts';
+import type { EnemyManager } from '../../game/enemies/EnemyManager.ts';
 import type {
   AllNormalEnemiesDefeatedEvent,
+  EnemyDefeatedEvent,
   EnemySystemSnapshot,
 } from '../../game/enemies/EnemyTypes.ts';
+import type { S02EnemyManager } from '../../game/enemies/S02EnemyManager.ts';
+import type { S03EnemyManager } from '../../game/enemies/S03EnemyManager.ts';
+import type { S04EnemyManager } from '../../game/enemies/S04EnemyManager.ts';
+import type { S05EnemyManager } from '../../game/enemies/S05EnemyManager.ts';
 import { PlayerController } from '../../game/player/PlayerController.ts';
 import { PlayerInput } from '../../game/player/PlayerInput.ts';
 import type { PlayerModelHandle } from '../../game/player/PlayerModel.ts';
+import { DODGE_MOBILITY_CONFIG } from '../../game/player/PlayerMovement.ts';
 import type { PlayerRuntimeSnapshot } from '../../game/player/types.ts';
+import { HeroProfileStore } from '../../game/rpg/HeroProfileStore.ts';
+import type { HeroProfileSnapshot, SkillId } from '../../game/rpg/HeroProfileTypes.ts';
 import { LocalSaveManager } from '../../game/save/LocalSaveManager.ts';
 import type { AssetManager, ReleaseScopeStats } from '../AssetManager.ts';
+import { RealmBgmPlayer } from '../audio/RealmBgmPlayer.ts';
 import { CollisionWorld } from '../collision/CollisionWorld.ts';
 import type { DynamicActorCollider, MovementResolution, SurfaceType } from '../collision/types.ts';
 import { CameraManager, type CameraPreset } from './CameraManager.ts';
@@ -58,9 +91,33 @@ export interface RealmSceneInstance {
   readonly playerModel?: PlayerModelHandle;
   getSpawnPoint(): { x: number; y: number; z: number };
   setExplorerPosition(x: number, y: number, z: number, facingYaw: number): void;
-  update(dtSec: number, elapsedSec: number): void;
+  update(dtSec: number, elapsedSec: number, cameraPosition?: THREE.Vector3): void;
+  updateShadowFocus?(x: number, y: number, z: number, cullRadius: number): void;
+  resolveDrawDistance?(info: QualityRuntimeInfo): number;
   applyQuality(info: QualityRuntimeInfo): void;
   dispose(): void;
+}
+
+export interface RemainingEnemyHint {
+  readonly id: string;
+  readonly name: string;
+  readonly tier: 'normal' | 'elite';
+  readonly distanceMeters: number;
+  readonly worldX: number;
+  readonly worldY: number;
+  readonly worldZ: number;
+  readonly bearingDeg: number;
+  readonly screenX: number;
+  readonly screenY: number;
+  readonly onScreen: boolean;
+}
+
+export interface FinisherCinematicSnapshot {
+  readonly active: boolean;
+  readonly elapsedSec: number;
+  readonly durationSec: number;
+  readonly comboCount: number;
+  readonly targetName: string | null;
 }
 
 export interface WorldRuntimeTelemetry {
@@ -78,7 +135,17 @@ export interface WorldRuntimeTelemetry {
   player: PlayerRuntimeSnapshot | null;
   combat: CombatRuntimeSnapshot | null;
   enemies: EnemySystemSnapshot | null;
-  boss: BossRuntimeSnapshot | null;
+  boss:
+    | BossRuntimeSnapshot
+    | S02BossRuntimeSnapshot
+    | S03BossRuntimeSnapshot
+    | S04BossRuntimeSnapshot
+    | S05BossRuntimeSnapshot
+    | null;
+  rpg: HeroProfileSnapshot;
+  remainingEnemyHints: readonly RemainingEnemyHint[];
+  portal: RealmPortalSnapshot | null;
+  finisherCinematic: FinisherCinematicSnapshot | null;
   temporaryAssets: readonly TemporaryAssetRecord[];
   lastDisposeReport: {
     scene: SceneDisposeStats;
@@ -112,19 +179,33 @@ export class SceneLifecycle {
   private readonly renderLoop: RenderLoop;
   private readonly assetManager: AssetManager;
   private readonly saveManager: LocalSaveManager;
+  private readonly heroProfile: HeroProfileStore;
+  private readonly bgmPlayer = new RealmBgmPlayer();
+  private audioMuted = false;
+  private unsubscribeHeroProfile: (() => void) | null = null;
+  private handlingHeroDeath = false;
 
   private lightingManager: LightingManager | null = null;
   private environmentManager: EnvironmentManager | null = null;
   private activeRealm: RealmSceneInstance | null = null;
   private playerController: PlayerController | null = null;
   private combatController: CombatController | null = null;
-  private dummyBatch: TrainingDummyBatch | null = null;
+  private realmPortalVfx: RealmPortalVfx | null = null;
   private enemyManager: EnemyManager | null = null;
   private bossManager: BossManager | null = null;
+  private s02EnemyManager: S02EnemyManager | null = null;
+  private s02BossManager: S02BossManager | null = null;
+  private s03EnemyManager: S03EnemyManager | null = null;
+  private s03BossManager: S03BossManager | null = null;
+  private s04EnemyManager: S04EnemyManager | null = null;
+  private s04BossManager: S04BossManager | null = null;
+  private s05EnemyManager: S05EnemyManager | null = null;
+  private s05BossManager: S05BossManager | null = null;
   private awakeningCameraTimerSec = 0;
   private resettingEnemies = false;
-  private dummyCount = 2;
+  private dummyCount = 0;
   private cachedTempAssets: readonly TemporaryAssetRecord[] = [];
+  private loadSeq = 0;
 
   private state: LifecycleState = 'uninitialized';
   private loadTimeMs = 0;
@@ -136,11 +217,54 @@ export class SceneLifecycle {
   private lastBlockedReason: string | null = null;
   private lastPlayerGrounded = true;
   private lastPlayerIsDodging = false;
+  private activeChargeSkill: {
+    spec: SkillExecutionSpec;
+    remainingSec: number;
+    hitIds: Set<string>;
+  } | null = null;
+  private activeFinisherCinematic: {
+    spec: SkillExecutionSpec;
+    elapsedSec: number;
+    durationSec: number;
+    beatIndex: number;
+    anchorPos: { x: number; y: number; z: number };
+    heroOriginPos: { x: number; y: number; z: number };
+    targetName: string | null;
+    finalBurstDealt: boolean;
+  } | null = null;
 
   private qualitySampleAccumSec = 0;
   private telemetryAccumSec = 0;
   private readonly projVec = new THREE.Vector3();
   private readonly dynamicActorScratch: DynamicActorCollider[] = [];
+  private readonly dynamicActorPool: DynamicActorCollider[] = [];
+  private readonly playerWishDirScratch = { x: 0, z: 0, strength: 0 };
+  private readonly lastShadowFocus = { x: NaN, y: NaN, z: NaN, cullRadius: NaN };
+  private readonly combatCameraScratch = {
+    isDodging: false,
+    hasActiveNormalCombat: false,
+    hasActiveBossCombat: false,
+  };
+  private readonly bossDynamicBounds = new BossDynamicBounds();
+  private readonly bossAnchorScratch: BossCameraAvoidanceAnchor = {
+    active: false,
+    x: 0,
+    y: 0,
+    z: 0,
+    yaw: 0,
+    scale: 1,
+    bodyRiseOffset: 0,
+    bodyForwardOffset: 0,
+    bodySideShift: 0,
+  };
+  private readonly awakeningSightGuard = new CameraCollision({
+    pullInSpeed: 1000,
+    releaseSpeed: 1000,
+    verticalReleaseSpeed: 1000,
+  });
+  private readonly awakeningGuardPivot = new THREE.Vector3();
+  private readonly awakeningGuardDesired = new THREE.Vector3();
+  private readonly awakeningGuardOut = new THREE.Vector3();
   private readonly telemetryListeners = new Set<(t: WorldRuntimeTelemetry) => void>();
   private readonly allDefeatedListeners = new Set<(event: AllNormalEnemiesDefeatedEvent) => void>();
   private unsubscribeQuality: (() => void) | null = null;
@@ -150,9 +274,11 @@ export class SceneLifecycle {
     container: HTMLElement,
     assetManager: AssetManager,
     saveManager: LocalSaveManager = new LocalSaveManager(),
+    heroProfile?: HeroProfileStore,
   ) {
     this.assetManager = assetManager;
     this.saveManager = saveManager;
+    this.heroProfile = heroProfile ?? new HeroProfileStore(this.saveManager);
     this.qualityManager = new QualityManager();
     const initialQuality = this.qualityManager.getInfo();
 
@@ -175,6 +301,24 @@ export class SceneLifecycle {
     const stats = this.gameRenderer.getStats();
     this.cameraManager = new CameraManager(stats.width / Math.max(1, stats.height), initialQuality);
     this.thirdPersonCamera = new ThirdPersonCamera(this.cameraManager, this.collisionWorld);
+    this.thirdPersonCamera.setDynamicAvoidanceResolver(
+      (pivot, desiredPos, staticSafePos, outCandidatePos, dtSec) => {
+        const boss = this.bossManager?.getBoss() ?? null;
+        if (boss) {
+          boss.writeCameraAvoidanceAnchor(this.bossAnchorScratch);
+          this.bossDynamicBounds.updateFromAnchor(this.bossAnchorScratch);
+        } else {
+          this.bossDynamicBounds.updateFromAnchor(null);
+        }
+        return this.bossDynamicBounds.resolveSoftAvoidance(
+          pivot,
+          desiredPos,
+          staticSafePos,
+          outCandidatePos,
+          dtSec,
+        );
+      },
+    );
 
     this.resizeManager = new ResizeManager(container, (w, h) => {
       this.gameRenderer.resize(w, h);
@@ -189,17 +333,47 @@ export class SceneLifecycle {
     });
 
     this.unsubscribeQuality = this.qualityManager.subscribe((info) => {
-      this.gameRenderer.applyQuality(info);
-      this.cameraManager.applyQuality(info);
-      this.lightingManager?.applyQuality(info);
-      this.environmentManager?.applyQuality(info, this.activeRealm?.realmConfig.theme);
-      this.activeRealm?.applyQuality(info);
-      this.playerController?.applyQuality(info);
-      this.combatController?.applyQuality(info);
-      this.enemyManager?.applyQuality(info);
-      this.bossManager?.applyQuality(info);
+      const effectiveInfo = this.resolveEffectiveQualityInfo(info);
+      this.gameRenderer.applyQuality(effectiveInfo);
+      this.cameraManager.applyQuality(effectiveInfo);
+      this.lightingManager?.applyQuality(effectiveInfo);
+      this.environmentManager?.applyQuality(effectiveInfo, this.activeRealm?.realmConfig.theme);
+      this.activeRealm?.applyQuality(effectiveInfo);
+      this.playerController?.applyQuality(effectiveInfo);
+      this.combatController?.applyQuality(effectiveInfo);
+      this.enemyManager?.applyQuality(effectiveInfo);
+      this.bossManager?.applyQuality(effectiveInfo);
+      this.s02EnemyManager?.applyQuality(effectiveInfo);
+      this.s02BossManager?.applyQuality(effectiveInfo);
+      this.s03EnemyManager?.applyQuality(effectiveInfo);
+      this.s03BossManager?.applyQuality(effectiveInfo);
+      this.s04EnemyManager?.applyQuality(effectiveInfo);
+      this.s04BossManager?.applyQuality(effectiveInfo);
+      this.s05EnemyManager?.applyQuality(effectiveInfo);
+      this.s05BossManager?.applyQuality(effectiveInfo);
       this.emitTelemetry();
     });
+  }
+
+  private resolveEffectiveQualityInfo(
+    info: QualityRuntimeInfo,
+    realm: RealmSceneInstance | null = this.activeRealm,
+  ): QualityRuntimeInfo {
+    const resolvedDistance = realm?.resolveDrawDistance?.(info);
+    if (
+      typeof resolvedDistance !== 'number' ||
+      !Number.isFinite(resolvedDistance) ||
+      resolvedDistance <= 1
+    ) {
+      return info;
+    }
+    if (resolvedDistance === info.drawDistance) {
+      return info;
+    }
+    return {
+      ...info,
+      drawDistance: resolvedDistance,
+    };
   }
 
   async loadRealm(
@@ -210,28 +384,46 @@ export class SceneLifecycle {
     const t0 = performance.now();
     this.state = 'loading';
     this.unloadCurrentRealm();
+    const myLoadSeq = ++this.loadSeq;
 
     const qualityInfo = this.qualityManager.getInfo();
+    this.cameraManager.applyQuality(qualityInfo);
     this.lightingManager = new LightingManager(
       this.sceneManager.scene,
       realmConfig.theme,
       qualityInfo,
     );
+    const sunDirection = this.lightingManager.getSunDirection();
     this.environmentManager = new EnvironmentManager(
       this.gameRenderer.renderer,
       this.sceneManager.scene,
       realmConfig.theme,
       qualityInfo,
+      { sunDirection },
     );
 
-    const sunDirection = this.lightingManager.getSunDirection();
-    this.activeRealm = await builder({
+    const builtRealm = await builder({
       sceneManager: this.sceneManager,
       collisionWorld: this.collisionWorld,
       assetManager: this.assetManager,
       qualityInfo,
       sunDirection,
     });
+    if ((this.state as LifecycleState) === 'disposed' || myLoadSeq !== this.loadSeq) {
+      builtRealm.dispose();
+      if ((this.state as LifecycleState) !== 'disposed' && myLoadSeq === this.loadSeq) {
+        this.cameraManager.applyQuality(this.qualityManager.getInfo());
+      }
+      return;
+    }
+
+    this.activeRealm = builtRealm;
+    const latestQualityInfo = this.qualityManager.getInfo();
+    const effectiveQuality = this.resolveEffectiveQualityInfo(latestQualityInfo, builtRealm);
+    this.cameraManager.applyQuality(effectiveQuality);
+    if (effectiveQuality.drawDistance !== qualityInfo.drawDistance) {
+      this.activeRealm.applyQuality(effectiveQuality);
+    }
 
     const spawn = this.activeRealm.getSpawnPoint();
     const resolved = this.collisionWorld.sampleGround(spawn.x, spawn.z, spawn.y);
@@ -262,39 +454,96 @@ export class SceneLifecycle {
       );
     }
 
-    // 阶段 4-B：挂载独立基础战斗控制器与 2 个 InstancedMesh 合批临时训练木桩（位于观景台右侧，绝不占用中央主通道与 BOSS 广场）
+    // 阶段 4-B + RPG 统一战斗系统：挂载基础战斗控制器并接入真实角色面板、技能、暴击条与死亡复活回调
     this.combatInput.reset();
-    this.combatController = new CombatController(this.combatInput);
-    const dummyCoords = [
-      { id: 'training_dummy_a', name: '训练木桩·甲', x: spawn.x + 3.4, z: spawn.z - 2.0 },
-      { id: 'training_dummy_b', name: '训练木桩·乙', x: spawn.x + 4.8, z: spawn.z - 1.0 },
-    ] as const;
-
-    this.dummyBatch = new TrainingDummyBatch(dummyCoords.length);
-    for (const spec of dummyCoords) {
-      const ground = this.collisionWorld.sampleGround(spec.x, spec.z, spawn.y);
-      const facingYaw = Math.atan2(spawn.x - spec.x, spawn.z - spec.z);
-      const dummy = this.dummyBatch.createDummy({
-        id: spec.id,
-        name: spec.name,
-        position: { x: spec.x, y: ground.height, z: spec.z },
-        facingYaw,
-      });
-      this.combatController.registerTarget(dummy);
-    }
-    this.sceneManager.addToLayer('props', this.dummyBatch.mesh);
+    this.combatController = new CombatController(this.combatInput, {
+      allowHeroDeath: true,
+      enableRandomCrit: true,
+      onHeroHpChanged: (hp) => {
+        this.heroProfile.syncCurrentHp(hp);
+      },
+      onCritGaugeGain: (amount) => {
+        this.heroProfile.addCritGauge(amount);
+        this.emitTelemetry();
+      },
+      onHeroHpDepleted: () => {
+        this.handleHeroDeathAndRespawn();
+      },
+    });
+    this.combatController.audio.setMuted(this.audioMuted);
+    const initialRpgSnap = this.heroProfile.getSnapshot();
+    this.combatController.setHeroStats(
+      {
+        ...initialRpgSnap.stats.total,
+        outgoingDamageMultiplier: initialRpgSnap.stats.outgoingDamageMultiplier,
+        incomingDamageReduction: initialRpgSnap.stats.incomingDamageReduction,
+      },
+      {
+        currentHp: initialRpgSnap.currentHp > 0 ? initialRpgSnap.currentHp : initialRpgSnap.maxHp,
+      },
+    );
+    this.combatController.setIncomingDamageScale(getRealmIncomingAttackScale(realmConfig.id));
+    this.unsubscribeHeroProfile?.();
+    this.unsubscribeHeroProfile = this.heroProfile.subscribe((snap) => {
+      if (!this.combatController) return;
+      this.combatController.setHeroStats(
+        {
+          ...snap.stats.total,
+          outgoingDamageMultiplier: snap.stats.outgoingDamageMultiplier,
+          incomingDamageReduction: snap.stats.incomingDamageReduction,
+        },
+        {
+          currentHp: snap.currentHp,
+        },
+      );
+    });
+    // 正式上线版本已移除全部测试木桩，仅挂载战斗特效池与正式生态怪物/BOSS
     this.sceneManager.addToLayer('explorer', this.combatController.feedback.vfxMesh);
     this.combatController.applyQuality(qualityInfo);
 
-    // 阶段 5-A / 5-B：接入湖泊秘境正式普通怪「湖泡精灵」与正式首领「深湖巨鳄」
-    this.dummyCount = dummyCoords.length;
+    // 阶段 5-A / 5-B：接入各区域正式普通怪、精英怪与专属首领
+    this.dummyCount = 0;
     const extraTempAssets: TemporaryAssetRecord[] = [];
     if (realmConfig.id === 'lake_secret') {
-      const mounted = await this.mountLakeSecretEnemiesAndBoss(qualityInfo);
-      if ((this.state as LifecycleState) === 'disposed') {
+      const mounted = await this.mountLakeSecretEnemiesAndBoss(effectiveQuality);
+      if ((this.state as LifecycleState) === 'disposed' || myLoadSeq !== this.loadSeq) {
         return;
       }
       extraTempAssets.push(...mounted);
+    } else if (realmConfig.id === 'whisper_meadow') {
+      const mounted = await this.mountHeavenfallEnemiesAndBoss(effectiveQuality);
+      if ((this.state as LifecycleState) === 'disposed' || myLoadSeq !== this.loadSeq) {
+        return;
+      }
+      extraTempAssets.push(...mounted);
+    } else if (realmConfig.id === 'crystal_grove') {
+      const mounted = await this.mountCrystalDewEnemiesAndBoss(effectiveQuality);
+      if ((this.state as LifecycleState) === 'disposed' || myLoadSeq !== this.loadSeq) {
+        return;
+      }
+      extraTempAssets.push(...mounted);
+    } else if (realmConfig.id === 'amber_canyon') {
+      const mounted = await this.mountAmberCanyonEnemiesAndBoss(effectiveQuality);
+      if ((this.state as LifecycleState) === 'disposed' || myLoadSeq !== this.loadSeq) {
+        return;
+      }
+      extraTempAssets.push(...mounted);
+    } else if (this.isOutdoorIceKingdom(realmConfig)) {
+      const mounted = await this.mountIceKingdomEnemiesAndBoss(effectiveQuality);
+      if ((this.state as LifecycleState) === 'disposed' || myLoadSeq !== this.loadSeq) {
+        return;
+      }
+      extraTempAssets.push(...mounted);
+    }
+
+    // 在每关 BOSS 战场地附近挂载传送门；若本关 BOSS 已被击败则立刻激活
+    const portalCfg = resolveRealmPortalConfig(realmConfig.id, this.collisionWorld);
+    if (portalCfg && (this.isOutdoorIceKingdom(realmConfig) || realmConfig.id !== 'frost_mirror')) {
+      const portalVfx = new RealmPortalVfx(portalCfg);
+      const bossSnap = this.getActiveBossManager()?.getSnapshot() ?? null;
+      portalVfx.setActivated(Boolean(bossSnap?.permanentlyDefeated));
+      this.realmPortalVfx = portalVfx;
+      this.sceneManager.addToLayer('props', portalVfx.root);
     }
 
     this.cachedTempAssets = [
@@ -304,10 +553,26 @@ export class SceneLifecycle {
     ];
 
     this.thirdPersonCamera.enterFollowMode(this.explorerPos, true, Math.PI);
+    this.lightingManager.updateShadowFocus(
+      this.explorerPos.x,
+      this.explorerPos.y,
+      this.explorerPos.z,
+      0,
+      true,
+    );
+    const initialShadowMetrics = this.lightingManager.getShadowMetrics();
+    this.activeRealm.updateShadowFocus?.(
+      initialShadowMetrics.targetX,
+      initialShadowMetrics.targetY,
+      initialShadowMetrics.targetZ,
+      initialShadowMetrics.casterCullRadius,
+    );
 
     this.gameRenderer.precompile(this.sceneManager.scene, this.cameraManager.camera);
     this.loadTimeMs = Math.round(performance.now() - t0);
     this.state = 'running';
+    this.bgmPlayer.setPaused(false);
+    this.bgmPlayer.playForRealm(realmConfig.id);
     this.renderLoop.start();
     this.emitTelemetry();
   }
@@ -317,6 +582,7 @@ export class SceneLifecycle {
     this.state = 'paused';
     this.playerInput.clearAll();
     this.combatController?.resetStateOnly();
+    this.bgmPlayer.setPaused(true);
     this.renderLoop.pause();
     this.emitTelemetry();
   }
@@ -324,6 +590,7 @@ export class SceneLifecycle {
   resume(): void {
     if (this.state !== 'paused') return;
     this.state = 'running';
+    this.bgmPlayer.setPaused(false);
     this.renderLoop.resume();
     this.emitTelemetry();
   }
@@ -356,6 +623,114 @@ export class SceneLifecycle {
     this.emitTelemetry();
   }
 
+  getHeroProfile(): HeroProfileStore {
+    return this.heroProfile;
+  }
+
+  castSkillByIndex(slotIndex: 0 | 1 | 2 | 3 | 4): boolean {
+    const skillDef = HERO_SKILLS[slotIndex];
+    if (!skillDef) return false;
+    return this.castSkillById(skillDef.id as SkillId);
+  }
+
+  castSkillById(skillId: SkillId): boolean {
+    if (this.state !== 'running' || !this.combatController) return false;
+    if (this.activeFinisherCinematic) return false;
+    const cast = this.heroProfile.commitSkillCast(skillId);
+    if (!cast.ok) {
+      if (cast.reason) {
+        this.combatController.notifyEventMessage(cast.reason);
+      }
+      this.emitTelemetry();
+      return false;
+    }
+
+    if (!this.thirdPersonCamera.isFollowing()) {
+      this.awakeningCameraTimerSec = 0;
+      this.thirdPersonCamera.enterFollowMode(this.explorerPos, false);
+    }
+
+    const skillSpec: SkillExecutionSpec = {
+      skillId: cast.skillId,
+      name: cast.name,
+      kind: cast.kind,
+      damageMultiplier: cast.damageMultiplier,
+      stunSec: cast.stunSec,
+      buffDurationSec: cast.buffDurationSec,
+      buffKind: cast.buffKind,
+      range: cast.range,
+      arcDegrees: cast.arcDegrees,
+      guaranteedCrit: cast.guaranteedCrit,
+    };
+
+    if (cast.skillId === 'skill_dreamlight_finisher') {
+      this.startFinisherCinematic(skillSpec);
+    } else if (cast.skillId === 'skill_azure_thrust') {
+      // 技能 2「突刺」：触发与闪避 1:1 等距的前向冲锋位移，并在冲锋路径上持续进行去重命中判定
+      const chargeDirX = Math.sin(this.explorerYaw);
+      const chargeDirZ = Math.cos(this.explorerYaw);
+      this.combatController.swordCombat.cancelCurrentAttack();
+      this.playerController?.movement.startSkillCharge(chargeDirX, chargeDirZ);
+      const hitIds = new Set<string>();
+      this.combatController.executeSkill(
+        skillSpec,
+        this.explorerPos,
+        this.explorerYaw,
+        this.collisionWorld,
+        hitIds,
+      );
+      this.activeChargeSkill = {
+        spec: skillSpec,
+        remainingSec: DODGE_MOBILITY_CONFIG.dodgeDurationSec,
+        hitIds,
+      };
+    } else {
+      this.combatController.executeSkill(
+        skillSpec,
+        this.explorerPos,
+        this.explorerYaw,
+        this.collisionWorld,
+      );
+    }
+    this.emitTelemetry();
+    return true;
+  }
+
+  dismissPortalPrompt(): void {
+    this.realmPortalVfx?.dismissPrompt();
+    this.emitTelemetry();
+  }
+
+  useQuickHealPotion(): boolean {
+    if (this.state !== 'running') return false;
+    const res = this.heroProfile.useBestHealPotion();
+    if (res.ok && res.healedAmount > 0 && this.combatController) {
+      this.combatController.feedback.addPopup(
+        `+${res.healedAmount} HP`,
+        'heal',
+        { x: this.explorerPos.x, y: this.explorerPos.y + 1.9, z: this.explorerPos.z },
+        1.0,
+      );
+    }
+    this.emitTelemetry();
+    return res.ok;
+  }
+
+  usePotionById(potionId: string): boolean {
+    if (this.state === 'disposed') return false;
+    const res = this.heroProfile.usePotion(potionId);
+    if (res.ok && res.healedAmount > 0 && this.combatController) {
+      this.combatController.feedback.addPopup(
+        `+${res.healedAmount} HP`,
+        'heal',
+        { x: this.explorerPos.x, y: this.explorerPos.y + 1.9, z: this.explorerPos.z },
+        1.0,
+      );
+    }
+    this.emitTelemetry();
+    return res.ok;
+  }
+
   /**
    * 玩家主动点击测试工具「重置怪与BOSS」：
    * 清空当前区域普通怪与 BOSS 永久击败存档，在原地干净释放并重新生成 12 只湖泡精灵与休眠态深湖巨鳄，
@@ -370,34 +745,81 @@ export class SceneLifecycle {
     ) {
       return;
     }
-    const realmId = this.activeRealm.realmConfig.id;
-    if (realmId !== 'lake_secret') return;
+    const realmConfig = this.activeRealm.realmConfig;
+    const realmId = realmConfig.id;
+    const isOutdoorS05 = this.isOutdoorIceKingdom(realmConfig);
+    if (
+      realmId !== 'lake_secret' &&
+      realmId !== 'whisper_meadow' &&
+      realmId !== 'crystal_grove' &&
+      realmId !== 'amber_canyon' &&
+      !isOutdoorS05
+    ) {
+      return;
+    }
 
     this.resettingEnemies = true;
     try {
       this.awakeningCameraTimerSec = 0;
+      this.bossDynamicBounds.reset();
+      this.thirdPersonCamera.combatDirector.resetAll();
       if (this.thirdPersonCamera.getActivePresetId() === 'boss_awakening_glimpse') {
         this.thirdPersonCamera.enterFollowMode(this.explorerPos, false);
       }
 
-      const oldBossRoot = this.bossManager?.getRenderRoot();
+      const oldBossRoot = this.getActiveBossManager()?.getRenderRoot();
       oldBossRoot?.parent?.remove(oldBossRoot);
       this.bossManager?.dispose();
       this.bossManager = null;
+      this.s02BossManager?.dispose();
+      this.s02BossManager = null;
+      this.s03BossManager?.dispose();
+      this.s03BossManager = null;
+      this.s04BossManager?.dispose();
+      this.s04BossManager = null;
+      this.s05BossManager?.dispose();
+      this.s05BossManager = null;
 
-      const oldEnemyRoot = this.enemyManager?.getRenderRoot();
+      const oldEnemyRoot = this.getActiveEnemyManager()?.getRenderRoot();
       oldEnemyRoot?.parent?.remove(oldEnemyRoot);
       this.enemyManager?.dispose();
       this.enemyManager = null;
+      this.s02EnemyManager?.dispose();
+      this.s02EnemyManager = null;
+      this.s03EnemyManager?.dispose();
+      this.s03EnemyManager = null;
+      this.s04EnemyManager?.dispose();
+      this.s04EnemyManager = null;
+      this.s05EnemyManager?.dispose();
+      this.s05EnemyManager = null;
 
+      if (realmId === 'whisper_meadow') {
+        this.saveManager.clearRosterProgress('whisper_meadow:s02_v2');
+      } else if (realmId === 'crystal_grove') {
+        this.saveManager.clearRosterProgress('crystal_grove:s03_v2');
+      } else if (realmId === 'amber_canyon') {
+        this.saveManager.clearRosterProgress('amber_canyon:s04_v2');
+      } else if (isOutdoorS05) {
+        this.saveManager.clearRosterProgress('frost_mirror:s05_v2');
+      }
       this.saveManager.clearRealmProgress(realmId);
       this.combatController.resetHeroHp();
       this.combatController.resetStateOnly();
 
       const qualityInfo = this.qualityManager.getInfo();
-      const extraTempAssets = await this.mountLakeSecretEnemiesAndBoss(qualityInfo);
+      const extraTempAssets =
+        realmId === 'whisper_meadow'
+          ? await this.mountHeavenfallEnemiesAndBoss(qualityInfo)
+          : realmId === 'crystal_grove'
+            ? await this.mountCrystalDewEnemiesAndBoss(qualityInfo)
+            : realmId === 'amber_canyon'
+              ? await this.mountAmberCanyonEnemiesAndBoss(qualityInfo)
+              : isOutdoorS05
+                ? await this.mountIceKingdomEnemiesAndBoss(qualityInfo)
+                : await this.mountLakeSecretEnemiesAndBoss(qualityInfo);
       if ((this.state as LifecycleState) === 'disposed') return;
 
+      this.realmPortalVfx?.setActivated(false);
       this.cachedTempAssets = [
         ...this.activeRealm.temporaryAssets,
         ...CombatTelemetry.getTemporaryCombatAssetRecords(this.dummyCount),
@@ -421,14 +843,17 @@ export class SceneLifecycle {
 
   unlockAudio(): void {
     this.combatController?.audio.unlock();
+    this.bgmPlayer.unlock();
   }
 
   setAudioMuted(muted: boolean): void {
+    this.audioMuted = muted;
     this.combatController?.audio.setMuted(muted);
+    this.bgmPlayer.setMuted(muted);
   }
 
   isAudioMuted(): boolean {
-    return this.combatController?.audio.isMuted() ?? false;
+    return this.audioMuted;
   }
 
   projectWorldPoint(x: number, y: number, z: number): { x: number; y: number; visible: boolean } {
@@ -498,6 +923,22 @@ export class SceneLifecycle {
     }
 
     this.thirdPersonCamera.enterFollowMode(this.explorerPos, false, Math.PI);
+    if (this.lightingManager) {
+      this.lightingManager.updateShadowFocus(
+        this.explorerPos.x,
+        this.explorerPos.y,
+        this.explorerPos.z,
+        0,
+        true,
+      );
+      const shadowMetrics = this.lightingManager.getShadowMetrics();
+      this.activeRealm.updateShadowFocus?.(
+        shadowMetrics.targetX,
+        shadowMetrics.targetY,
+        shadowMetrics.targetZ,
+        shadowMetrics.casterCullRadius,
+      );
+    }
     this.emitTelemetry();
   }
 
@@ -510,6 +951,18 @@ export class SceneLifecycle {
   }
 
   getTelemetry(): WorldRuntimeTelemetry {
+    const enemies = this.getActiveEnemyManager()?.getSnapshot() ?? null;
+    const remainingEnemyHints = this.computeRemainingEnemyHints(enemies);
+    const finisherCinematic: FinisherCinematicSnapshot | null = this.activeFinisherCinematic
+      ? {
+          active: true,
+          elapsedSec: Number(this.activeFinisherCinematic.elapsedSec.toFixed(2)),
+          durationSec: this.activeFinisherCinematic.durationSec,
+          comboCount: this.activeFinisherCinematic.beatIndex,
+          targetName: this.activeFinisherCinematic.targetName,
+        }
+      : null;
+
     return {
       lifecycleState: this.state,
       loadTimeMs: this.loadTimeMs,
@@ -524,8 +977,12 @@ export class SceneLifecycle {
       cameraObstructed: this.thirdPersonCamera.collision.isObstructed(),
       player: this.playerController ? this.playerController.getSnapshot() : null,
       combat: this.combatController ? this.combatController.getSnapshot() : null,
-      enemies: this.enemyManager ? this.enemyManager.getSnapshot() : null,
-      boss: this.bossManager ? this.bossManager.getSnapshot() : null,
+      enemies,
+      boss: this.getActiveBossManager()?.getSnapshot() ?? null,
+      rpg: this.heroProfile.getSnapshot(),
+      remainingEnemyHints,
+      portal: this.realmPortalVfx ? this.realmPortalVfx.getSnapshot() : null,
+      finisherCinematic,
       temporaryAssets: this.cachedTempAssets,
       lastDisposeReport: this.lastDisposeReport,
     };
@@ -536,7 +993,7 @@ export class SceneLifecycle {
     replayIfAlreadyDefeated = false,
   ): () => void {
     this.allDefeatedListeners.add(listener);
-    const existing = this.enemyManager?.getAllDefeatedEvent();
+    const existing = this.getActiveEnemyManager()?.getAllDefeatedEvent() ?? null;
     if (replayIfAlreadyDefeated && existing) {
       listener(existing);
     }
@@ -565,20 +1022,49 @@ export class SceneLifecycle {
     scene: SceneDisposeStats;
     assets: ReleaseScopeStats;
   } | null {
+    this.loadSeq += 1;
+    this.bgmPlayer.stop();
+    this.cameraManager.applyQuality(this.qualityManager.getInfo());
     if (!this.activeRealm && !this.lightingManager && !this.environmentManager) {
       return null;
     }
 
     const realmId = this.activeRealm?.realmConfig.id ?? 'lake_secret';
     this.awakeningCameraTimerSec = 0;
+    this.activeChargeSkill = null;
+    this.activeFinisherCinematic = null;
+    this.realmPortalVfx?.dispose();
+    this.realmPortalVfx = null;
+    this.lastShadowFocus.x = NaN;
+    this.lastShadowFocus.y = NaN;
+    this.lastShadowFocus.z = NaN;
+    this.lastShadowFocus.cullRadius = NaN;
+    this.bossDynamicBounds.reset();
+    this.thirdPersonCamera.combatDirector.resetAll();
     this.bossManager?.dispose();
     this.bossManager = null;
     this.enemyManager?.dispose();
     this.enemyManager = null;
+    this.s02BossManager?.dispose();
+    this.s02BossManager = null;
+    this.s02EnemyManager?.dispose();
+    this.s02EnemyManager = null;
+    this.s03BossManager?.dispose();
+    this.s03BossManager = null;
+    this.s03EnemyManager?.dispose();
+    this.s03EnemyManager = null;
+    this.s04BossManager?.dispose();
+    this.s04BossManager = null;
+    this.s04EnemyManager?.dispose();
+    this.s04EnemyManager = null;
+    this.s05BossManager?.dispose();
+    this.s05BossManager = null;
+    this.s05EnemyManager?.dispose();
+    this.s05EnemyManager = null;
+    this.unsubscribeHeroProfile?.();
+    this.unsubscribeHeroProfile = null;
     this.combatController?.dispose();
     this.combatController = null;
-    this.dummyBatch?.dispose();
-    this.dummyBatch = null;
     this.combatInput.reset();
     this.cachedTempAssets = [];
 
@@ -616,6 +1102,7 @@ export class SceneLifecycle {
     this.unsubscribeQuality = null;
 
     const report = this.unloadCurrentRealm();
+    this.bgmPlayer.dispose();
     this.qualityManager.dispose();
     this.gameRenderer.dispose();
     this.telemetryListeners.clear();
@@ -626,13 +1113,23 @@ export class SceneLifecycle {
   private handleUpdate(dtSec: number, elapsedSec: number): void {
     if (this.state !== 'running') return;
 
-    // 1. 消费双端相机旋转与缩放输入
+    // 0. 推进技能冷却、药水冷却与临时攻击/防御药水增益倒计时
+    this.heroProfile.tickTimers(dtSec);
+
+    // 1. 消费双端相机旋转与缩放输入（若正处于 BOSS 登场演出，旋转与缩放均立即中断并恢复跟随快照）
     const camDelta = this.playerInput.consumeCameraDelta();
     if (camDelta.yaw !== 0 || camDelta.pitch !== 0) {
       this.awakeningCameraTimerSec = 0;
+      if (this.thirdPersonCamera.getActivePresetId() === 'boss_awakening_glimpse') {
+        this.thirdPersonCamera.enterFollowMode(this.explorerPos, false);
+      }
       this.thirdPersonCamera.rotateBy(camDelta.yaw, camDelta.pitch);
     }
     if (camDelta.zoom !== 0) {
+      if (this.thirdPersonCamera.getActivePresetId() === 'boss_awakening_glimpse') {
+        this.awakeningCameraTimerSec = 0;
+        this.thirdPersonCamera.enterFollowMode(this.explorerPos, false);
+      }
       this.thirdPersonCamera.zoomBy(camDelta.zoom);
     }
 
@@ -653,7 +1150,10 @@ export class SceneLifecycle {
       const wz = Math.cos(camYawForIntent) * normF + Math.sin(camYawForIntent) * normR;
       const wLen = Math.hypot(wx, wz);
       if (wLen > 1e-4) {
-        playerWishDir = { x: wx / wLen, z: wz / wLen, strength: Math.min(1, rawMag) };
+        this.playerWishDirScratch.x = wx / wLen;
+        this.playerWishDirScratch.z = wz / wLen;
+        this.playerWishDirScratch.strength = Math.min(1, rawMag);
+        playerWishDir = this.playerWishDirScratch;
       }
     }
 
@@ -748,9 +1248,36 @@ export class SceneLifecycle {
     this.lastPlayerGrounded = playerGrounded;
     this.lastPlayerIsDodging = playerIsDodging;
 
-    // 4. 更新湖泡精灵九状态 AI 与深湖巨鳄十二状态 BOSS AI
-    if (this.enemyManager && this.combatController) {
-      this.enemyManager.update(
+    // 3.5 技能 2「突刺」冲锋路径去重命中判定：沿冲锋轨迹触及的新目标各结算一次伤害与 3s 眩晕
+    if (this.activeChargeSkill && this.combatController) {
+      this.activeChargeSkill.remainingSec = Math.max(
+        0,
+        this.activeChargeSkill.remainingSec - dtSec,
+      );
+      this.combatController.executeSkill(
+        this.activeChargeSkill.spec,
+        this.explorerPos,
+        this.explorerYaw,
+        this.collisionWorld,
+        this.activeChargeSkill.hitIds,
+        true,
+      );
+      const stillCharging = this.playerController?.movement.isChargingSkill() ?? false;
+      if (this.activeChargeSkill.remainingSec <= 0 || !stillCharging) {
+        this.activeChargeSkill = null;
+      }
+    }
+
+    // 3.6 终结技「星辉暴击终结」5 秒华丽连招演进（连击期间全部怪物与 BOSS 冻结不动，第 5 秒爆出终结伤害）
+    if (this.activeFinisherCinematic) {
+      this.stepFinisherCinematic(dtSec);
+    }
+
+    // 4. 更新普通怪 AI 与 BOSS AI（场景 1 – 5 户外生态；终结技连招期间冻结怪物与 BOSS 行动）
+    const freezeMonstersForFinisher = this.activeFinisherCinematic !== null;
+    const activeEnemyMgr = this.getActiveEnemyManager();
+    if (activeEnemyMgr && this.combatController && !freezeMonstersForFinisher) {
+      activeEnemyMgr.update(
         dtSec,
         elapsedSec,
         this.explorerPos,
@@ -759,8 +1286,9 @@ export class SceneLifecycle {
         this.combatController,
       );
     }
-    if (this.bossManager && this.combatController) {
-      this.bossManager.update(
+    const activeBossMgr = this.getActiveBossManager();
+    if (activeBossMgr && this.combatController && !freezeMonstersForFinisher) {
+      activeBossMgr.update(
         dtSec,
         elapsedSec,
         this.explorerPos,
@@ -770,7 +1298,7 @@ export class SceneLifecycle {
       );
 
       // 若 BOSS 扑咬冲撞到静止主角，执行一次防穿模安全推离并同步至 PlayerMovement
-      const separated = this.bossManager.resolvePlayerBodySeparation(
+      const separated = activeBossMgr.resolvePlayerBodySeparation(
         this.explorerPos,
         this.collisionWorld,
       );
@@ -789,6 +1317,14 @@ export class SceneLifecycle {
       }
     }
 
+    // 4.2 驱动 BOSS 区域传送门特效与步入触发检测
+    if (this.realmPortalVfx) {
+      const portalTick = this.realmPortalVfx.update(dtSec, elapsedSec, this.explorerPos);
+      if (portalTick.promptJustOpened) {
+        this.emitTelemetry();
+      }
+    }
+
     // 登场短暂镜头演出倒计时结束自动平滑回归主角第三人称跟随（绝不强制锁死操作）
     if (this.awakeningCameraTimerSec > 0) {
       this.awakeningCameraTimerSec = Math.max(0, this.awakeningCameraTimerSec - dtSec);
@@ -800,10 +1336,72 @@ export class SceneLifecycle {
       }
     }
 
-    // 5. 更新第三人称跟随相机与防穿模避障、环境天空盒与场景动画
-    this.thirdPersonCamera.update(dtSec, this.explorerPos, playerGrounded);
+    // 4.5 单次遍历统计普通怪活跃态（合并 UI 节流判断与 CombatCameraDirector 战斗态，绝不改变 UI 既有语义）
+    let enemyActiveForUi = false;
+    let hasActiveNormalCombat = false;
+    const combatActors = this.getActiveEnemyManager()?.getCombatActors() ?? null;
+    if (combatActors !== null) {
+      for (let i = 0; i < combatActors.length; i += 1) {
+        const s = combatActors[i];
+        if (!s.isAlive()) continue;
+        const aiState = s.getAIState();
+        if (aiState !== 'Idle' && aiState !== 'Patrol') {
+          enemyActiveForUi = true;
+          if (aiState !== 'Return') {
+            hasActiveNormalCombat = true;
+            break;
+          }
+        }
+      }
+    }
+    const boss = this.getActiveBossManager()?.getBoss() ?? null;
+    // 严格以真实存活状态与非 Awakening 判定 BOSS 战斗镜头（不使用包含 Awakening / 死亡消散的宽泛 isBossActive()）
+    const hasActiveBossCombat =
+      boss !== null && boss.isAlive() && boss.getAIState() !== 'Awakening';
+
+    // 5. 更新第三人称跟随相机（含闪避响应、战斗镜头辅助、防穿模避障与动态三球避让）、动态阴影与环境
+    this.combatCameraScratch.isDodging = playerIsDodging;
+    this.combatCameraScratch.hasActiveNormalCombat = hasActiveNormalCombat;
+    this.combatCameraScratch.hasActiveBossCombat = hasActiveBossCombat;
+    this.thirdPersonCamera.update(
+      dtSec,
+      this.explorerPos,
+      playerGrounded,
+      this.combatCameraScratch,
+    );
+    if (this.lightingManager) {
+      this.lightingManager.updateShadowFocus(
+        this.explorerPos.x,
+        this.explorerPos.y,
+        this.explorerPos.z,
+        dtSec,
+        false,
+      );
+      if (this.activeRealm?.updateShadowFocus) {
+        const shadowMetrics = this.lightingManager.getShadowMetrics();
+        const dx = shadowMetrics.targetX - this.lastShadowFocus.x;
+        const dy = shadowMetrics.targetY - this.lastShadowFocus.y;
+        const dz = shadowMetrics.targetZ - this.lastShadowFocus.z;
+        const movedEnough =
+          Number.isNaN(this.lastShadowFocus.x) ||
+          dx * dx + dy * dy + dz * dz > 0.015 ||
+          Math.abs(shadowMetrics.casterCullRadius - this.lastShadowFocus.cullRadius) > 0.1;
+        if (movedEnough) {
+          this.lastShadowFocus.x = shadowMetrics.targetX;
+          this.lastShadowFocus.y = shadowMetrics.targetY;
+          this.lastShadowFocus.z = shadowMetrics.targetZ;
+          this.lastShadowFocus.cullRadius = shadowMetrics.casterCullRadius;
+          this.activeRealm.updateShadowFocus(
+            shadowMetrics.targetX,
+            shadowMetrics.targetY,
+            shadowMetrics.targetZ,
+            shadowMetrics.casterCullRadius,
+          );
+        }
+      }
+    }
     this.environmentManager?.update(dtSec, this.cameraManager.camera.position);
-    this.activeRealm?.update(dtSec, elapsedSec);
+    this.activeRealm?.update(dtSec, elapsedSec, this.cameraManager.camera.position);
 
     // 6. 自适应画质帧率采样（0.25s）与 UI 节流同步（待机 4Hz，战斗 15Hz，BOSS 蓄力倒计时期间提频至 ~30Hz）
     this.qualitySampleAccumSec += dtSec;
@@ -813,22 +1411,25 @@ export class SceneLifecycle {
       this.qualitySampleAccumSec = 0;
     }
 
-    const enemyActiveForUi =
-      this.enemyManager !== null &&
-      this.enemyManager
-        .getSprites()
-        .some((s) => s.isAlive() && s.getAIState() !== 'Idle' && s.getAIState() !== 'Patrol');
-    const bossActiveForUi = this.bossManager !== null && this.bossManager.isBossActive();
-    const bossTelegraphingForUi =
-      this.bossManager?.getBoss()?.getAttackSubPhase() === 'telegraph';
+    const bossActiveForUi = this.getActiveBossManager()?.isBossActive() ?? false;
+    const bossTelegraphingForUi = boss?.getAttackSubPhase() === 'telegraph';
+    const rpgTimersActive = this.heroProfile.hasActiveTimers();
     const combatActiveForUi =
-      combatSnap !== null &&
-      (combatSnap.activeCombatState !== null ||
-        combatSnap.isChargingHeavy ||
-        combatSnap.popups.length > 0 ||
-        enemyActiveForUi ||
-        bossActiveForUi);
-    const uiInterval = bossTelegraphingForUi ? 0.033 : combatActiveForUi ? 0.066 : 0.25;
+      (combatSnap !== null &&
+        (combatSnap.activeCombatState !== null ||
+          combatSnap.isChargingHeavy ||
+          combatSnap.popups.length > 0 ||
+          combatSnap.activePlayerCc != null ||
+          enemyActiveForUi ||
+          bossActiveForUi)) ||
+      this.activeFinisherCinematic !== null ||
+      rpgTimersActive;
+    const uiInterval =
+      bossTelegraphingForUi || this.activeFinisherCinematic !== null
+        ? 0.033
+        : combatActiveForUi
+          ? 0.066
+          : 0.25;
     this.telemetryAccumSec += dtSec;
     if (this.telemetryAccumSec >= uiInterval) {
       this.telemetryAccumSec = 0;
@@ -838,28 +1439,35 @@ export class SceneLifecycle {
 
   private syncDynamicSolidActors(): void {
     const actors = this.dynamicActorScratch;
+    const pool = this.dynamicActorPool;
     actors.length = 0;
     if (this.combatController) {
       const targets = this.combatController.getTargets();
+      const activeBoss = this.getActiveBossManager()?.getBoss() ?? null;
+      const bossAwakeningId =
+        activeBoss !== null && activeBoss.getAIState() === 'Awakening' ? activeBoss.id : null;
+      let poolIdx = 0;
       for (let i = 0; i < targets.length; i += 1) {
         const t = targets[i];
         if (!t.isAlive()) continue;
         // BOSS 登场演出期间不阻挡玩家自由走位
-        if (
-          this.bossManager?.getBoss()?.id === t.id &&
-          this.bossManager.getBoss()?.getAIState() === 'Awakening'
-        ) {
+        if (bossAwakeningId !== null && t.id === bossAwakeningId) {
           continue;
         }
-        actors.push({
-          id: t.id,
-          x: t.position.x,
-          y: t.position.y,
-          z: t.position.z,
-          radius: getTargetBodyRadius(t),
-          height: t.hitHeight,
-          label: t.name,
-        });
+        let slot = pool[poolIdx];
+        if (!slot) {
+          slot = { id: '', x: 0, y: 0, z: 0, radius: 0, height: 0, label: '' };
+          pool[poolIdx] = slot;
+        }
+        slot.id = t.id;
+        slot.x = t.position.x;
+        slot.y = t.position.y;
+        slot.z = t.position.z;
+        slot.radius = getTargetBodyRadius(t);
+        slot.height = t.hitHeight;
+        slot.label = t.name;
+        actors.push(slot);
+        poolIdx += 1;
       }
     }
     this.collisionWorld.setDynamicActors(actors);
@@ -874,6 +1482,18 @@ export class SceneLifecycle {
     qualityInfo: QualityRuntimeInfo,
   ): Promise<TemporaryAssetRecord[]> {
     if (!this.combatController) return [];
+    const [
+      { EnemyManager },
+      { S01_V2_ROSTER, S01_V2_ROSTER_KEY },
+      { BossManager },
+      { DEEP_LAKE_CROC_CONFIG },
+    ] = await Promise.all([
+      import('../../game/enemies/EnemyManager.ts'),
+      import('../../game/enemies/s01RosterV2.ts'),
+      import('../../game/boss/BossManager.ts'),
+      import('../../game/boss/BossTypes.ts'),
+    ]);
+    if ((this.state as LifecycleState) === 'disposed' || !this.combatController) return [];
     const extraTempAssets: TemporaryAssetRecord[] = [];
 
     const enemyManager = new EnemyManager('lake_secret');
@@ -885,12 +1505,16 @@ export class SceneLifecycle {
     });
     await enemyManager.initialize({
       realmId: 'lake_secret',
-      spawns: LAKE_SECRET_LAYOUT.normalEnemySpawns,
+      spawns: [],
       collisionWorld: this.collisionWorld,
       combatController: this.combatController,
       assetManager: this.assetManager,
       saveManager: this.saveManager,
       qualityInfo,
+      rosterMode: 's01_v2',
+      roster: S01_V2_ROSTER,
+      rosterKey: S01_V2_ROSTER_KEY,
+      onEnemyDefeated: (ev) => this.handleEnemyDefeatedReward(ev),
     });
     if ((this.state as LifecycleState) === 'disposed') {
       enemyManager.dispose();
@@ -914,35 +1538,66 @@ export class SceneLifecycle {
       qualityInfo,
       onAwakeningStarted: () => {
         const arena = LAKE_SECRET_LAYOUT.bossArena;
-        this.awakeningCameraTimerSec = 1.8;
+        const target = {
+          x: arena.bossSpawn.x,
+          y: arena.bossSpawn.y + 1.6,
+          z: arena.bossSpawn.z,
+        };
+        const pitch = 0.28;
+        const distance = 16.0;
+        // 选择正前方 ±0.35 rad（南侧开阔广场，完全避开 z=-20 传送门石柱与外圈树木）
+        const preferRightSide = this.explorerPos.x >= arena.bossSpawn.x;
+        const yawCandidates = preferRightSide
+          ? [Math.PI + 0.35, Math.PI - 0.35]
+          : [Math.PI - 0.35, Math.PI + 0.35];
+        let chosenYaw = yawCandidates[0];
+        this.awakeningGuardPivot.set(target.x, target.y, target.z);
+        for (let i = 0; i < yawCandidates.length; i += 1) {
+          const candYaw = yawCandidates[i];
+          const horiz = Math.cos(pitch) * distance;
+          this.awakeningGuardDesired.set(
+            target.x - Math.sin(candYaw) * horiz,
+            target.y + Math.sin(pitch) * distance,
+            target.z - Math.cos(candYaw) * horiz,
+          );
+          this.awakeningSightGuard.reset();
+          this.awakeningSightGuard.resolve(
+            this.collisionWorld,
+            this.awakeningGuardPivot,
+            this.awakeningGuardDesired,
+            this.awakeningGuardOut,
+            0.016,
+          );
+          if (!this.awakeningSightGuard.isObstructed()) {
+            chosenYaw = candYaw;
+            break;
+          }
+        }
+
+        // 与 DEEP_LAKE_CROC_CONFIG.awakeningDurationSec（2.3s）严格同步；由 onAwakeningCompleted 事件驱动结束
+        this.awakeningCameraTimerSec = DEEP_LAKE_CROC_CONFIG.awakeningDurationSec;
         this.thirdPersonCamera.applyScenicPreset(
           {
             id: 'boss_awakening_glimpse',
             label: '深湖巨鳄登场',
-            target: {
-              x: arena.bossSpawn.x,
-              y: arena.bossSpawn.y + 1.6,
-              z: arena.bossSpawn.z,
-            },
-            yaw: 0.42,
-            pitch: 0.34,
-            distance: 18.5,
+            target,
+            yaw: chosenYaw,
+            pitch,
+            distance,
           },
           false,
         );
         this.emitTelemetry();
       },
       onAwakeningCompleted: () => {
-        if (this.awakeningCameraTimerSec > 0) {
-          this.awakeningCameraTimerSec = 0;
-          if (this.thirdPersonCamera.getActivePresetId() === 'boss_awakening_glimpse') {
-            this.thirdPersonCamera.enterFollowMode(this.explorerPos, false);
-          }
+        this.awakeningCameraTimerSec = 0;
+        if (this.thirdPersonCamera.getActivePresetId() === 'boss_awakening_glimpse') {
+          this.thirdPersonCamera.enterFollowMode(this.explorerPos, false);
         }
         this.emitTelemetry();
       },
       onBossDefeated: () => {
-        this.emitTelemetry();
+        this.handleBossDefeatedReward('lake_secret', 'deep_lake_croc', '深湖巨鳄');
       },
     });
     if ((this.state as LifecycleState) === 'disposed') {
@@ -957,6 +1612,701 @@ export class SceneLifecycle {
     extraTempAssets.push(bossManager.getTemporaryAssetRecord());
 
     return extraTempAssets;
+  }
+
+  private isOutdoorIceKingdom(realmConfig: RealmConfig): boolean {
+    return (
+      realmConfig !== ICE_CROWN_FORTRESS_CONFIG &&
+      realmConfig.id === 'frost_mirror' &&
+      realmConfig.order === 5 &&
+      realmConfig.name !== ICE_CROWN_FORTRESS_CONFIG.name
+    );
+  }
+
+  private getActiveEnemyManager() {
+    return (
+      this.enemyManager ??
+      this.s02EnemyManager ??
+      this.s03EnemyManager ??
+      this.s04EnemyManager ??
+      this.s05EnemyManager
+    );
+  }
+
+  private getActiveBossManager() {
+    return (
+      this.bossManager ??
+      this.s02BossManager ??
+      this.s03BossManager ??
+      this.s04BossManager ??
+      this.s05BossManager
+    );
+  }
+
+  private async mountCrystalDewEnemiesAndBoss(
+    qualityInfo: QualityRuntimeInfo,
+  ): Promise<TemporaryAssetRecord[]> {
+    if (!this.combatController) return [];
+    const [{ S03EnemyManager }, { S03BossManager }, { S03_TREANT_CONFIG }] = await Promise.all([
+      import('../../game/enemies/S03EnemyManager.ts'),
+      import('../../game/boss/S03BossManager.ts'),
+      import('../../game/boss/S03Treant.ts'),
+    ]);
+    if ((this.state as LifecycleState) === 'disposed' || !this.combatController) return [];
+    const extraTempAssets: TemporaryAssetRecord[] = [];
+
+    const enemyManager = new S03EnemyManager('crystal_grove');
+    enemyManager.onAllNormalEnemiesDefeated((event) => {
+      for (const listener of this.allDefeatedListeners) {
+        listener(event);
+      }
+      this.emitTelemetry();
+    });
+    await enemyManager.initialize({
+      realmId: 'crystal_grove',
+      collisionWorld: this.collisionWorld,
+      combatController: this.combatController,
+      assetManager: this.assetManager,
+      saveManager: this.saveManager,
+      qualityInfo,
+      onEnemyDefeated: (ev) => this.handleEnemyDefeatedReward(ev),
+    });
+    if ((this.state as LifecycleState) === 'disposed') {
+      enemyManager.dispose();
+      return [];
+    }
+    this.s03EnemyManager = enemyManager;
+    const enemyRenderRoot = enemyManager.getRenderRoot();
+    if (enemyRenderRoot) {
+      this.sceneManager.addToLayer('props', enemyRenderRoot);
+    }
+    extraTempAssets.push(enemyManager.getTemporaryAssetRecord());
+
+    const bossManager = new S03BossManager('crystal_grove');
+    await bossManager.initialize({
+      realmId: 'crystal_grove',
+      collisionWorld: this.collisionWorld,
+      combatController: this.combatController,
+      enemyManager,
+      assetManager: this.assetManager,
+      saveManager: this.saveManager,
+      qualityInfo,
+      onAwakeningStarted: () => {
+        const arena = CRYSTAL_DEW_FOREST_LAYOUT.bossArena;
+        this.awakeningCameraTimerSec = S03_TREANT_CONFIG.awakeningDurationSec;
+        this.thirdPersonCamera.applyScenicPreset(
+          {
+            id: 'boss_awakening_glimpse',
+            label: '古松守卫登场',
+            target: { x: arena.center.x, y: arena.center.y + 3.4, z: arena.center.z },
+            yaw: Math.PI + 0.24,
+            pitch: 0.22,
+            distance: 22.0,
+          },
+          false,
+        );
+        this.emitTelemetry();
+      },
+      onAwakeningCompleted: () => {
+        this.awakeningCameraTimerSec = 0;
+        if (this.thirdPersonCamera.getActivePresetId() === 'boss_awakening_glimpse') {
+          this.thirdPersonCamera.enterFollowMode(this.explorerPos, false);
+        }
+        this.emitTelemetry();
+      },
+      onBossDefeated: () => {
+        this.handleBossDefeatedReward('crystal_grove', 'ancient_treant_guardian', '古松守卫');
+      },
+    });
+    if ((this.state as LifecycleState) === 'disposed') {
+      bossManager.dispose();
+      return [];
+    }
+    this.s03BossManager = bossManager;
+    const bossRenderRoot = bossManager.getRenderRoot();
+    if (bossRenderRoot) {
+      this.sceneManager.addToLayer('props', bossRenderRoot);
+    }
+    extraTempAssets.push(bossManager.getTemporaryAssetRecord());
+
+    return extraTempAssets;
+  }
+
+  private async mountAmberCanyonEnemiesAndBoss(
+    qualityInfo: QualityRuntimeInfo,
+  ): Promise<TemporaryAssetRecord[]> {
+    if (!this.combatController) return [];
+    const [{ S04EnemyManager }, { S04BossManager }, { S04_DRAKE_CONFIG }] = await Promise.all([
+      import('../../game/enemies/S04EnemyManager.ts'),
+      import('../../game/boss/S04BossManager.ts'),
+      import('../../game/boss/S04Drake.ts'),
+    ]);
+    if ((this.state as LifecycleState) === 'disposed' || !this.combatController) return [];
+    const extraTempAssets: TemporaryAssetRecord[] = [];
+
+    const enemyManager = new S04EnemyManager('amber_canyon');
+    enemyManager.onAllNormalEnemiesDefeated((event) => {
+      for (const listener of this.allDefeatedListeners) {
+        listener(event);
+      }
+      this.emitTelemetry();
+    });
+    await enemyManager.initialize({
+      realmId: 'amber_canyon',
+      collisionWorld: this.collisionWorld,
+      combatController: this.combatController,
+      assetManager: this.assetManager,
+      saveManager: this.saveManager,
+      qualityInfo,
+      onEnemyDefeated: (ev) => this.handleEnemyDefeatedReward(ev),
+    });
+    if ((this.state as LifecycleState) === 'disposed') {
+      enemyManager.dispose();
+      return [];
+    }
+    this.s04EnemyManager = enemyManager;
+    const enemyRenderRoot = enemyManager.getRenderRoot();
+    if (enemyRenderRoot) {
+      this.sceneManager.addToLayer('props', enemyRenderRoot);
+    }
+    extraTempAssets.push(enemyManager.getTemporaryAssetRecord());
+
+    const bossManager = new S04BossManager('amber_canyon');
+    await bossManager.initialize({
+      realmId: 'amber_canyon',
+      collisionWorld: this.collisionWorld,
+      combatController: this.combatController,
+      enemyManager,
+      assetManager: this.assetManager,
+      saveManager: this.saveManager,
+      qualityInfo,
+      onAwakeningStarted: () => {
+        const arena = AMBER_CANYON_LAYOUT.bossArena;
+        this.awakeningCameraTimerSec = S04_DRAKE_CONFIG.awakeningDurationSec;
+        this.thirdPersonCamera.applyScenicPreset(
+          {
+            id: 'boss_awakening_glimpse',
+            label: '琥珀岩龙登场',
+            target: { x: arena.center.x, y: arena.center.y + 3.2, z: arena.center.z },
+            yaw: Math.PI + 0.28,
+            pitch: 0.2,
+            distance: 24.0,
+          },
+          false,
+        );
+        this.emitTelemetry();
+      },
+      onAwakeningCompleted: () => {
+        this.awakeningCameraTimerSec = 0;
+        if (this.thirdPersonCamera.getActivePresetId() === 'boss_awakening_glimpse') {
+          this.thirdPersonCamera.enterFollowMode(this.explorerPos, false);
+        }
+        this.emitTelemetry();
+      },
+      onBossDefeated: () => {
+        this.handleBossDefeatedReward('amber_canyon', 'amber_rock_drake', '琥珀岩龙');
+      },
+    });
+    if ((this.state as LifecycleState) === 'disposed') {
+      bossManager.dispose();
+      return [];
+    }
+    this.s04BossManager = bossManager;
+    const bossRenderRoot = bossManager.getRenderRoot();
+    if (bossRenderRoot) {
+      this.sceneManager.addToLayer('props', bossRenderRoot);
+    }
+    extraTempAssets.push(bossManager.getTemporaryAssetRecord());
+
+    return extraTempAssets;
+  }
+
+  private async mountIceKingdomEnemiesAndBoss(
+    qualityInfo: QualityRuntimeInfo,
+  ): Promise<TemporaryAssetRecord[]> {
+    if (!this.combatController) return [];
+    const [{ S05EnemyManager }, { S05BossManager }, { S05_YETI_CONFIG }] = await Promise.all([
+      import('../../game/enemies/S05EnemyManager.ts'),
+      import('../../game/boss/S05BossManager.ts'),
+      import('../../game/boss/S05Yeti.ts'),
+    ]);
+    if ((this.state as LifecycleState) === 'disposed' || !this.combatController) return [];
+    const extraTempAssets: TemporaryAssetRecord[] = [];
+
+    const enemyManager = new S05EnemyManager('frost_mirror');
+    enemyManager.onAllNormalEnemiesDefeated((event) => {
+      for (const listener of this.allDefeatedListeners) {
+        listener(event);
+      }
+      this.emitTelemetry();
+    });
+    await enemyManager.initialize({
+      realmId: 'frost_mirror',
+      collisionWorld: this.collisionWorld,
+      combatController: this.combatController,
+      assetManager: this.assetManager,
+      saveManager: this.saveManager,
+      qualityInfo,
+      onEnemyDefeated: (ev) => this.handleEnemyDefeatedReward(ev),
+    });
+    if ((this.state as LifecycleState) === 'disposed') {
+      enemyManager.dispose();
+      return [];
+    }
+    this.s05EnemyManager = enemyManager;
+    const enemyRenderRoot = enemyManager.getRenderRoot();
+    if (enemyRenderRoot) {
+      this.sceneManager.addToLayer('props', enemyRenderRoot);
+    }
+    extraTempAssets.push(enemyManager.getTemporaryAssetRecord());
+
+    const bossManager = new S05BossManager('frost_mirror');
+    await bossManager.initialize({
+      realmId: 'frost_mirror',
+      collisionWorld: this.collisionWorld,
+      combatController: this.combatController,
+      enemyManager,
+      assetManager: this.assetManager,
+      saveManager: this.saveManager,
+      qualityInfo,
+      onAwakeningStarted: () => {
+        const arena = ICE_KINGDOM_LAYOUT.bossArena;
+        this.awakeningCameraTimerSec = S05_YETI_CONFIG.awakeningDurationSec;
+        this.thirdPersonCamera.applyScenicPreset(
+          {
+            id: 'boss_awakening_glimpse',
+            label: '冰川巨灵王登场',
+            target: { x: arena.center.x, y: arena.center.y + 3.8, z: arena.center.z },
+            yaw: Math.PI + 0.22,
+            pitch: 0.2,
+            distance: 24.0,
+          },
+          false,
+        );
+        this.emitTelemetry();
+      },
+      onAwakeningCompleted: () => {
+        this.awakeningCameraTimerSec = 0;
+        if (this.thirdPersonCamera.getActivePresetId() === 'boss_awakening_glimpse') {
+          this.thirdPersonCamera.enterFollowMode(this.explorerPos, false);
+        }
+        this.emitTelemetry();
+      },
+      onBossDefeated: () => {
+        this.handleBossDefeatedReward('frost_mirror', 'glacier_yeti_lord', '冰川巨灵王');
+      },
+    });
+    if ((this.state as LifecycleState) === 'disposed') {
+      bossManager.dispose();
+      return [];
+    }
+    this.s05BossManager = bossManager;
+    const bossRenderRoot = bossManager.getRenderRoot();
+    if (bossRenderRoot) {
+      this.sceneManager.addToLayer('props', bossRenderRoot);
+    }
+    extraTempAssets.push(bossManager.getTemporaryAssetRecord());
+
+    return extraTempAssets;
+  }
+
+  private async mountHeavenfallEnemiesAndBoss(
+    qualityInfo: QualityRuntimeInfo,
+  ): Promise<TemporaryAssetRecord[]> {
+    if (!this.combatController) return [];
+    const [{ S02EnemyManager }, { S02BossManager }, { S02_WATER_WYRM_CONFIG }] = await Promise.all([
+      import('../../game/enemies/S02EnemyManager.ts'),
+      import('../../game/boss/S02BossManager.ts'),
+      import('../../game/boss/S02WaterWyrm.ts'),
+    ]);
+    if ((this.state as LifecycleState) === 'disposed' || !this.combatController) return [];
+    const extraTempAssets: TemporaryAssetRecord[] = [];
+
+    const enemyManager = new S02EnemyManager('whisper_meadow');
+    enemyManager.onAllNormalEnemiesDefeated((event) => {
+      for (const listener of this.allDefeatedListeners) {
+        listener(event);
+      }
+      this.emitTelemetry();
+    });
+    await enemyManager.initialize({
+      realmId: 'whisper_meadow',
+      collisionWorld: this.collisionWorld,
+      combatController: this.combatController,
+      assetManager: this.assetManager,
+      saveManager: this.saveManager,
+      qualityInfo,
+      onEnemyDefeated: (ev) => this.handleEnemyDefeatedReward(ev),
+    });
+    if ((this.state as LifecycleState) === 'disposed') {
+      enemyManager.dispose();
+      return [];
+    }
+    this.s02EnemyManager = enemyManager;
+    const enemyRenderRoot = enemyManager.getRenderRoot();
+    if (enemyRenderRoot) {
+      this.sceneManager.addToLayer('props', enemyRenderRoot);
+    }
+    extraTempAssets.push(enemyManager.getTemporaryAssetRecord());
+
+    const bossManager = new S02BossManager('whisper_meadow');
+    await bossManager.initialize({
+      realmId: 'whisper_meadow',
+      collisionWorld: this.collisionWorld,
+      combatController: this.combatController,
+      enemyManager,
+      assetManager: this.assetManager,
+      saveManager: this.saveManager,
+      qualityInfo,
+      onAwakeningStarted: () => {
+        const arena = HEAVENFALL_VALLEY_LAYOUT.bossArena;
+        const target = {
+          x: arena.center.x,
+          y: arena.center.y + 2.8,
+          z: arena.center.z,
+        };
+        this.awakeningCameraTimerSec = S02_WATER_WYRM_CONFIG.awakeningDurationSec;
+        this.thirdPersonCamera.applyScenicPreset(
+          {
+            id: 'boss_awakening_glimpse',
+            label: '瀑灵水蛟登场',
+            target,
+            yaw: Math.PI + 0.28,
+            pitch: 0.24,
+            distance: 22.0,
+          },
+          false,
+        );
+        this.emitTelemetry();
+      },
+      onAwakeningCompleted: () => {
+        this.awakeningCameraTimerSec = 0;
+        if (this.thirdPersonCamera.getActivePresetId() === 'boss_awakening_glimpse') {
+          this.thirdPersonCamera.enterFollowMode(this.explorerPos, false);
+        }
+        this.emitTelemetry();
+      },
+      onBossDefeated: () => {
+        this.handleBossDefeatedReward('whisper_meadow', 'waterfall_water_wyrm', '瀑灵水蛟');
+      },
+    });
+    if ((this.state as LifecycleState) === 'disposed') {
+      bossManager.dispose();
+      return [];
+    }
+    this.s02BossManager = bossManager;
+    const bossRenderRoot = bossManager.getRenderRoot();
+    if (bossRenderRoot) {
+      this.sceneManager.addToLayer('props', bossRenderRoot);
+    }
+    extraTempAssets.push(bossManager.getTemporaryAssetRecord());
+
+    return extraTempAssets;
+  }
+
+  private startFinisherCinematic(spec: SkillExecutionSpec): void {
+    if (!this.combatController) return;
+    const targets = this.combatController.getTargets();
+    let bestTarget: (typeof targets)[number] | null = null;
+    let bestDist = Infinity;
+    for (const t of targets) {
+      if (!t.isAlive()) continue;
+      const d = Math.hypot(t.position.x - this.explorerPos.x, t.position.z - this.explorerPos.z);
+      if (d < bestDist) {
+        bestDist = d;
+        bestTarget = t;
+      }
+    }
+
+    const useTargetAnchor = bestTarget !== null && bestDist <= 14.5;
+    const anchorPos = useTargetAnchor && bestTarget
+      ? { x: bestTarget.position.x, y: bestTarget.position.y, z: bestTarget.position.z }
+      : {
+          x: this.explorerPos.x + Math.sin(this.explorerYaw) * 2.2,
+          y: this.explorerPos.y,
+          z: this.explorerPos.z + Math.cos(this.explorerYaw) * 2.2,
+        };
+
+    this.combatController.swordCombat.cancelCurrentAttack();
+    this.combatController.shieldCombat.reset();
+    this.combatController.setCinematicInvulnerable(true);
+    this.combatController.feedback.spawnBossWaterRipple(anchorPos, 5.2, 0.7);
+    this.combatController.audio.play('heavy_charge');
+    this.combatController.notifyEventMessage(
+      `释放终结技「${spec.name}」· 5 秒星辉绝斩开启，敌群时间冻结！`,
+    );
+
+    this.activeFinisherCinematic = {
+      spec,
+      elapsedSec: 0,
+      durationSec: 5.0,
+      beatIndex: 0,
+      anchorPos,
+      heroOriginPos: { ...this.explorerPos },
+      targetName: useTargetAnchor && bestTarget ? bestTarget.name : null,
+      finalBurstDealt: false,
+    };
+  }
+
+  private stepFinisherCinematic(dtSec: number): void {
+    const fin = this.activeFinisherCinematic;
+    if (!fin || !this.combatController) return;
+
+    fin.elapsedSec = Math.min(fin.durationSec, fin.elapsedSec + dtSec);
+
+    // 10 段华丽星辉连招节拍（持续 5.0 秒，最后 5.0s 爆出总伤害）
+    const beatTimes = [0.22, 0.65, 1.08, 1.5, 1.92, 2.34, 2.76, 3.18, 3.65, 4.18] as const;
+    const beatAnims: readonly CombatAnimationState[] = [
+      'Attack_1',
+      'Attack_2',
+      'Attack_3',
+      'HeavyAttack',
+      'Attack_1',
+      'Attack_2',
+      'HeavyAttack',
+      'Attack_3',
+      'Attack_2',
+      'HeavyAttack',
+    ];
+
+    while (fin.beatIndex < beatTimes.length && fin.elapsedSec >= beatTimes[fin.beatIndex]) {
+      const idx = fin.beatIndex;
+      fin.beatIndex += 1;
+      const isHeavyBeat = idx === 3 || idx === 6 || idx === 9;
+      const angle = (idx / beatTimes.length) * Math.PI * 2.4 + 0.35;
+      const orbitDist = isHeavyBeat ? 2.15 : 2.55;
+      const candX = fin.anchorPos.x + Math.sin(angle) * orbitDist;
+      const candZ = fin.anchorPos.z + Math.cos(angle) * orbitDist;
+      const g = this.collisionWorld.sampleGround(candX, candZ);
+      const nextPos = {
+        x: g.walkable ? candX : fin.heroOriginPos.x,
+        y: g.walkable ? g.height : fin.heroOriginPos.y,
+        z: g.walkable ? candZ : fin.heroOriginPos.z,
+      };
+      const faceYaw = Math.atan2(fin.anchorPos.x - nextPos.x, fin.anchorPos.z - nextPos.z);
+
+      this.explorerPos.x = nextPos.x;
+      this.explorerPos.y = nextPos.y;
+      this.explorerPos.z = nextPos.z;
+      this.explorerYaw = faceYaw;
+      if (this.playerController) {
+        this.playerController.movement.syncExternalPosition(nextPos.x, nextPos.y, nextPos.z);
+        this.playerController.model.root.position.set(nextPos.x, nextPos.y, nextPos.z);
+        this.playerController.model.root.rotation.y = faceYaw;
+      }
+
+      const animState = beatAnims[idx];
+      this.combatController.feedback.spawnSwordSlash(
+        animState === 'HeavyAttack' ? 'HeavyAttack' : animState === 'Attack_3' ? 'Attack_3' : idx % 2 === 0 ? 'Attack_1' : 'Attack_2',
+        nextPos,
+        faceYaw,
+      );
+      this.combatController.feedback.spawnHitImpact(
+        {
+          x: fin.anchorPos.x + (Math.sin(idx * 2.1) * 0.45),
+          y: fin.anchorPos.y + 1.15 + (idx % 3) * 0.28,
+          z: fin.anchorPos.z + (Math.cos(idx * 2.1) * 0.45),
+        },
+        isHeavyBeat,
+      );
+      if (isHeavyBeat) {
+        this.combatController.feedback.spawnBossWaterRipple(fin.anchorPos, 4.4 + idx * 0.18, 0.55);
+        this.combatController.audio.play('heavy_release', { isHeavy: true });
+      } else {
+        this.combatController.audio.play('sword_light', { comboStep: (idx % 3) + 1, isHeavy: false });
+      }
+      this.combatController.audio.play('sword_hit', { comboStep: 3, isHeavy: isHeavyBeat });
+
+      // 镜头打击微震（营造强烈连击爽感）
+      this.thirdPersonCamera.rotateBy((idx % 2 === 0 ? 1 : -1) * (isHeavyBeat ? 0.055 : 0.028), 0);
+
+      // 连击期间仅显示连斩段数，最后 5 秒终结时才一次性弹出巨额伤害值
+      this.combatController.feedback.addPopup(
+        `星辉连斩 ×${fin.beatIndex}`,
+        isHeavyBeat ? 'crit' : 'skill',
+        {
+          x: fin.anchorPos.x,
+          y: fin.anchorPos.y + 2.35 + (idx % 2) * 0.25,
+          z: fin.anchorPos.z,
+        },
+        0.55,
+      );
+    }
+
+    // 持续驱动华丽连招骨骼挥砍姿态
+    const activeBeatIdx = Math.max(0, Math.min(beatAnims.length - 1, fin.beatIndex - 1));
+    const localProgress = (fin.elapsedSec * 2.3) % 1;
+    this.combatController.setCinematicAnimationOverride({
+      state: fin.elapsedSec >= 4.4 ? 'HeavyAttack' : beatAnims[activeBeatIdx],
+      progress: localProgress,
+      phase: localProgress < 0.25 ? 'windup' : localProgress < 0.72 ? 'active' : 'recovery',
+      phaseProgress: localProgress,
+      heavyChargeRatio: fin.elapsedSec >= 4.2 ? (fin.elapsedSec - 4.2) / 0.8 : 0,
+    });
+
+    // 第 5.0 秒：释放终结星辉裁决斩，结算巨额必定暴击伤害并恢复全部怪物活动
+    if (fin.elapsedSec >= fin.durationSec && !fin.finalBurstDealt) {
+      fin.finalBurstDealt = true;
+
+      const returnG = this.collisionWorld.sampleGround(fin.heroOriginPos.x, fin.heroOriginPos.z);
+      const finalHeroPos = {
+        x: fin.heroOriginPos.x,
+        y: returnG.walkable ? returnG.height : fin.heroOriginPos.y,
+        z: fin.heroOriginPos.z,
+      };
+      const finalFaceYaw = Math.atan2(
+        fin.anchorPos.x - finalHeroPos.x,
+        fin.anchorPos.z - finalHeroPos.z,
+      );
+      this.explorerPos.x = finalHeroPos.x;
+      this.explorerPos.y = finalHeroPos.y;
+      this.explorerPos.z = finalHeroPos.z;
+      this.explorerYaw = finalFaceYaw;
+      if (this.playerController) {
+        this.playerController.movement.syncExternalPosition(
+          finalHeroPos.x,
+          finalHeroPos.y,
+          finalHeroPos.z,
+        );
+        this.playerController.model.root.position.set(
+          finalHeroPos.x,
+          finalHeroPos.y,
+          finalHeroPos.z,
+        );
+        this.playerController.model.root.rotation.y = finalFaceYaw;
+      }
+
+      // 终结爆发多重光效与强力音效
+      this.combatController.feedback.spawnSwordSlash('HeavyAttack', finalHeroPos, finalFaceYaw);
+      this.combatController.feedback.spawnSwordSlash('Attack_3', finalHeroPos, finalFaceYaw + Math.PI * 0.5);
+      this.combatController.feedback.spawnBossWaterRipple(fin.anchorPos, 7.6, 0.78);
+      this.combatController.audio.play('heavy_release', { isHeavy: true });
+      this.combatController.audio.play('sword_hit', { comboStep: 3, isHeavy: true });
+
+      const finalSpec: SkillExecutionSpec = {
+        ...fin.spec,
+        range: Math.max(fin.spec.range + 4.5, 10.5),
+        arcDegrees: 360,
+        guaranteedCrit: true,
+      };
+      this.combatController.executeSkill(
+        finalSpec,
+        fin.anchorPos,
+        finalFaceYaw,
+        this.collisionWorld,
+        undefined,
+        true,
+      );
+
+      this.combatController.setCinematicAnimationOverride(null);
+      this.combatController.setCinematicInvulnerable(false);
+      this.activeFinisherCinematic = null;
+      this.emitTelemetry();
+    }
+  }
+
+  private computeRemainingEnemyHints(
+    enemies: EnemySystemSnapshot | null,
+  ): RemainingEnemyHint[] {
+    if (!enemies || enemies.aliveCount <= 0 || enemies.aliveCount > 3) {
+      return [];
+    }
+    const camYaw = this.thirdPersonCamera.getYaw();
+    const stats = this.gameRenderer.getStats();
+    const hints: RemainingEnemyHint[] = [];
+
+    for (const enemy of enemies.enemies) {
+      if (enemy.defeated) continue;
+      const dx = enemy.position.x - this.explorerPos.x;
+      const dz = enemy.position.z - this.explorerPos.z;
+      const dist = Math.hypot(dx, dz);
+      const worldAngle = Math.atan2(dx, dz);
+      let relAngle = worldAngle - camYaw;
+      while (relAngle > Math.PI) relAngle -= Math.PI * 2;
+      while (relAngle < -Math.PI) relAngle += Math.PI * 2;
+      const bearingDeg = Math.round((relAngle * 180) / Math.PI);
+
+      const proj = this.projectWorldPoint(
+        enemy.position.x,
+        enemy.position.y + 1.85,
+        enemy.position.z,
+      );
+      const onScreen =
+        proj.visible &&
+        proj.x >= 32 &&
+        proj.x <= stats.width - 32 &&
+        proj.y >= 32 &&
+        proj.y <= stats.height - 32;
+
+      const isElite = enemy.id.toLowerCase().includes('elite');
+
+      hints.push({
+        id: enemy.id,
+        name: enemy.name,
+        tier: isElite ? 'elite' : 'normal',
+        distanceMeters: Number(dist.toFixed(1)),
+        worldX: enemy.position.x,
+        worldY: enemy.position.y,
+        worldZ: enemy.position.z,
+        bearingDeg,
+        screenX: proj.x,
+        screenY: proj.y,
+        onScreen,
+      });
+    }
+
+    hints.sort((a, b) => a.distanceMeters - b.distanceMeters);
+    return hints;
+  }
+
+  private handleEnemyDefeatedReward(ev: EnemyDefeatedEvent): void {
+    this.heroProfile.settleKillReward({
+      entityId: ev.entityId,
+      speciesOrBossId: ev.speciesId,
+      realmId: ev.realmId,
+      entityName: ev.name,
+      tier: ev.tier,
+    });
+    this.emitTelemetry();
+  }
+
+  private handleBossDefeatedReward(realmId: RealmId, bossId: string, bossTitle: string): void {
+    this.heroProfile.settleKillReward({
+      entityId: bossId,
+      speciesOrBossId: bossId,
+      realmId,
+      entityName: bossTitle,
+      tier: 'boss',
+    });
+    if (this.realmPortalVfx && this.realmPortalVfx.config.realmId === realmId) {
+      this.realmPortalVfx.setActivated(true);
+      this.combatController?.notifyEventMessage(
+        `首领已击败！传送门已激活，前往传送门可进入「${this.realmPortalVfx.config.nextRealmName}」！`,
+      );
+    }
+    this.emitTelemetry();
+  }
+
+  private handleHeroDeathAndRespawn(): void {
+    if (this.handlingHeroDeath || this.state === 'disposed') return;
+    this.handlingHeroDeath = true;
+    try {
+      this.activeChargeSkill = null;
+      this.activeFinisherCinematic = null;
+      this.combatController?.setCinematicAnimationOverride(null);
+      this.combatController?.setCinematicInvulnerable(false);
+      this.heroProfile.respawnHeroFullHp();
+      this.resetExplorerToSpawn();
+      this.combatController?.resetHeroHp();
+      this.enemyManager?.handlePlayerDeathRespawn(this.collisionWorld);
+      this.s02EnemyManager?.handlePlayerDeathRespawn();
+      this.s03EnemyManager?.handlePlayerDeathRespawn();
+      this.s04EnemyManager?.handlePlayerDeathRespawn();
+      this.s05EnemyManager?.handlePlayerDeathRespawn();
+      this.emitTelemetry();
+    } finally {
+      this.handlingHeroDeath = false;
+    }
   }
 
   private emitTelemetry(): void {

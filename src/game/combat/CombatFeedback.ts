@@ -50,68 +50,44 @@ interface PooledVfxSlot {
 const _dummyObj = new THREE.Object3D();
 const _tmpColor = new THREE.Color();
 
-/**
- * 构建带平滑线性 UV 的轻量化新月弧带几何体（16 段 = 32 三角面）：
- * - u 沿弧线长度 0..1（两端平滑渐隐成剑锋拖尾）
- * - v 沿径向宽度 0..1（内缘柔化、外刃锋亮）
- * 单个几何体即可兼任三段剑光、重击宽弧、地面冲击环、命中火花、盾牌波纹与闪避微风。
- */
-function buildTaperedArcGeometry(): THREE.BufferGeometry {
-  const segments = 16;
-  const innerR = 0.4;
-  const outerR = 0.96;
-  const startAngle = -Math.PI * 0.68;
-  const arcLength = Math.PI * 1.36;
+/** 共享新月弧带几何体的真实外沿缩放基准半径，用于视觉/逻辑外沿 1:1 补偿对齐 */
+export const ARC_GEOMETRY_OUTER_R = 0.96;
 
-  const vertCount = (segments + 1) * 2;
-  const positions = new Float32Array(vertCount * 3);
-  const normals = new Float32Array(vertCount * 3);
-  const uvs = new Float32Array(vertCount * 2);
-  const indices: number[] = [];
+/** 精准预警指示器对象池条目（零运行期分配，单 InstancedMesh / +1 Draw Call 覆盖扇形锥与精确圆环） */
+interface PooledIndicatorSlot {
+  active: boolean;
+  age: number;
+  duration: number;
+  kind: CombatVfxKind;
+  shapeMode: 0 | 1 | 2; // 0=撕咬扇形锥, 1=360°精准外沿环, 2=水浪±1.15m窄核心亮带
+  posX: number;
+  posY: number;
+  posZ: number;
+  rotY: number;
+  scale: number;
+  innerNorm: number;
+  coreNorm: number;
+  outerNorm: number;
+  halfAngleRad: number;
+  fillProgress: number;
+  colorHex: number;
+  peakIntensity: number;
+  pulseSpeed: number;
+}
 
-  for (let i = 0; i <= segments; i += 1) {
-    const u = i / segments;
-    const angle = startAngle + u * arcLength;
-    const cos = Math.cos(angle);
-    const sin = Math.sin(angle);
-    // 弧线首尾自然收窄呈新月剑光刃形
-    const tipTaper = 0.35 + 0.65 * Math.sin(u * Math.PI);
-    const midR = (innerR + outerR) * 0.5;
-    const halfW = (outerR - innerR) * 0.5 * tipTaper;
-    const r0 = midR - halfW;
-    const r1 = midR + halfW;
-
-    const base = i * 2;
-    positions[base * 3] = cos * r0;
-    positions[base * 3 + 1] = 0;
-    positions[base * 3 + 2] = sin * r0;
-    normals[base * 3 + 1] = 1;
-    uvs[base * 2] = u;
-    uvs[base * 2 + 1] = 0;
-
-    positions[(base + 1) * 3] = cos * r1;
-    positions[(base + 1) * 3 + 1] = 0;
-    positions[(base + 1) * 3 + 2] = sin * r1;
-    normals[(base + 1) * 3 + 1] = 1;
-    uvs[(base + 1) * 2] = u;
-    uvs[(base + 1) * 2 + 1] = 1;
-
-    if (i < segments) {
-      const a = base;
-      const b = base + 1;
-      const c = base + 2;
-      const d = base + 3;
-      indices.push(a, b, c, b, d, c);
-    }
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-  geo.setIndex(indices);
-  geo.computeBoundingSphere();
-  return geo;
+export interface TelegraphIndicatorSnapshot {
+  kind: CombatVfxKind;
+  shapeMode: 0 | 1 | 2;
+  posX: number;
+  posY: number;
+  posZ: number;
+  rotY: number;
+  scale: number;
+  innerMeters: number;
+  coreMeters: number;
+  outerMeters: number;
+  halfAngleRad: number;
+  fillProgress: number;
 }
 
 /**
@@ -161,18 +137,41 @@ function createSoftArcGlowTexture(): THREE.DataTexture {
 export class CombatFeedback {
   public readonly vfxMesh: THREE.InstancedMesh;
   public readonly poolCapacity: number;
+  public readonly indicatorPoolCapacity = 8;
 
   private readonly glowTexture: THREE.DataTexture;
   private readonly slots: PooledVfxSlot[] = [];
+  private readonly indicatorSlots: PooledIndicatorSlot[] = [];
+  private readonly instanceStyleAttr: THREE.InstancedBufferAttribute;
+  private readonly instanceExtraAttr: THREE.InstancedBufferAttribute;
   private readonly popups: FloatingCombatPopup[] = [];
   private nextPopupId = 1;
   private activeSlotCount = 0;
+  private activeIndicatorCount = 0;
   private totalSpawnedVfx = 0;
 
   constructor(poolCapacity = 72) {
     this.poolCapacity = poolCapacity;
 
-    const geo = buildTaperedArcGeometry();
+    // 单一预分配单位 XZ 四边形几何体 + 实例属性：
+    // 在同一个 MeshBasicMaterial + 1 Draw Call 内兼容渲染：
+    //   mode = -1：既有新月柔光弧带（剑光/火花/格挡/闪避/波纹/拖尾，数学等价原 buildTaperedArcGeometry）
+    //   mode =  0：巨鳄撕咬精准扇形锥（精确半角 + 含前扑总触达半径）
+    //   mode =  1：横扫/水浪 360° 精准外沿预警界线（外边界误差 0.00m）
+    //   mode =  2：深湖水浪 ±1.15m 窄核心危险亮带（随 currentWaveRadius 实时移动）
+    const quadGeo = new THREE.PlaneGeometry(2, 2);
+    quadGeo.rotateX(-Math.PI * 0.5);
+    this.instanceStyleAttr = new THREE.InstancedBufferAttribute(
+      new Float32Array(poolCapacity * 4),
+      4,
+    );
+    this.instanceExtraAttr = new THREE.InstancedBufferAttribute(
+      new Float32Array(poolCapacity * 4),
+      4,
+    );
+    quadGeo.setAttribute('aStyle', this.instanceStyleAttr);
+    quadGeo.setAttribute('aExtra', this.instanceExtraAttr);
+
     this.glowTexture = createSoftArcGlowTexture();
 
     const mat = new THREE.MeshBasicMaterial({
@@ -184,8 +183,107 @@ export class CombatFeedback {
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
+    mat.customProgramCacheKey = () => 'combat_feedback_unified_v1';
+    mat.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+attribute vec4 aStyle;
+attribute vec4 aExtra;
+varying vec2 vLocalXZ;
+varying vec4 vStyle;
+varying vec4 vExtra;`,
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+vLocalXZ = position.xz;
+vStyle = aStyle;
+vExtra = aExtra;`,
+        );
 
-    this.vfxMesh = new THREE.InstancedMesh(geo, mat, poolCapacity);
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+varying vec2 vLocalXZ;
+varying vec4 vStyle;
+varying vec4 vExtra;`,
+        )
+        .replace(
+          '#include <map_fragment>',
+          `
+float cfMode = vStyle.x;
+float cfDist = length(vLocalXZ);
+if (cfMode < -0.5) {
+  // -1 = 既有新月弧带（100% 数学对齐原 buildTaperedArcGeometry: inner=0.40, outer=0.96, span=1.36PI）
+  float cfAngle = atan(vLocalXZ.y, vLocalXZ.x);
+  float cfU = (cfAngle + 2.1362830) / 4.2725660;
+  if (cfU < 0.0 || cfU > 1.0) discard;
+  float cfTip = 0.35 + 0.65 * sin(cfU * 3.14159265);
+  float cfHalfW = 0.28 * cfTip;
+  float cfV = (cfDist - (0.68 - cfHalfW)) / max(0.001, 2.0 * cfHalfW);
+  if (cfV < 0.0 || cfV > 1.0) discard;
+  #ifdef USE_MAP
+    vec4 sampledDiffuseColor = texture2D( map, vec2(cfU, cfV) );
+    diffuseColor *= sampledDiffuseColor;
+  #endif
+} else {
+  float innerNorm = vStyle.y;
+  float halfAngle = vStyle.z;
+  float alphaMul = vStyle.w;
+  float fillProg = vExtra.x;
+  float coreNorm = vExtra.y;
+  float outerNorm = vExtra.z;
+  float pulseBoost = vExtra.w;
+  if (cfDist > 1.02) discard;
+
+  float lum = 0.0;
+  if (cfMode < 0.5) {
+    // 0 = 巨鳄撕咬精准扇形锥（+Z 为正前方）
+    float ang = atan(abs(vLocalXZ.x), vLocalXZ.y);
+    if (ang > halfAngle + 0.045 || cfDist > 1.01) discard;
+    float inAng = 1.0 - smoothstep(halfAngle - 0.032, halfAngle + 0.015, ang);
+    float outerRim = smoothstep(0.90, 0.965, cfDist) * (1.0 - smoothstep(0.988, 1.01, cfDist));
+    float sideDist = max(0.0, halfAngle - ang) * cfDist;
+    float sideRim = (1.0 - smoothstep(0.015, 0.055, sideDist)) * step(0.03, cfDist) * (1.0 - smoothstep(0.985, 1.01, cfDist));
+    float sweepFill = (1.0 - smoothstep(max(0.02, fillProg - 0.05), fillProg + 0.02, cfDist)) * 0.42;
+    float baseFill = 0.16 * (0.45 + 0.55 * cfDist);
+    float texMod = 1.0;
+    #ifdef USE_MAP
+      texMod = 0.85 + 0.15 * texture2D(map, vec2(clamp(ang / max(0.1, halfAngle), 0.0, 1.0) * 0.5 + 0.25, clamp(cfDist, 0.0, 1.0))).a;
+    #endif
+    float coreBorder = max(outerRim, sideRim) * (0.95 + 0.30 * pulseBoost);
+    lum = inAng * ((baseFill + sweepFill) * texMod + coreBorder);
+  } else if (cfMode < 1.5) {
+    // 1 = 360° 精准外沿预警界线（外边界严格对齐 cfDist = 1.0）
+    float bandMask = smoothstep(innerNorm - 0.02, innerNorm + 0.02, cfDist) * (1.0 - smoothstep(0.988, 1.008, cfDist));
+    float brightRim = smoothstep(0.955, 0.986, cfDist) * (1.0 - smoothstep(0.992, 1.008, cfDist));
+    float innerGlow = (1.0 - smoothstep(innerNorm - 0.06, innerNorm + 0.06, cfDist)) * step(max(0.0, innerNorm - 0.10), cfDist) * 0.35;
+    lum = bandMask * (0.42 + 0.68 * brightRim + 0.25 * pulseBoost) + innerGlow * (0.5 + 0.5 * pulseBoost);
+  } else {
+    // 2 = 深湖水浪 ±1.15m 窄核心危险亮带（严格对应 [innerNorm, outerNorm]，亮芯位于 coreNorm）
+    float widthHalf = max(0.025, (outerNorm - innerNorm) * 0.5);
+    float inBand = smoothstep(innerNorm - 0.015, innerNorm + 0.015, cfDist) * (1.0 - smoothstep(outerNorm - 0.015, outerNorm + 0.015, cfDist));
+    float crestDist = abs(cfDist - coreNorm) / widthHalf;
+    float crestCore = exp(-crestDist * crestDist * 3.4);
+    float edgeLines = smoothstep(0.76, 0.92, crestDist) * (1.0 - smoothstep(0.95, 1.05, crestDist));
+    float texMod = 1.0;
+    #ifdef USE_MAP
+      texMod = 0.88 + 0.12 * texture2D(map, vec2(0.5, clamp((cfDist - innerNorm) / max(0.04, outerNorm - innerNorm), 0.0, 1.0))).a;
+    #endif
+    lum = inBand * (0.28 * texMod + 0.92 * crestCore + 0.42 * edgeLines) * (0.9 + 0.25 * pulseBoost);
+  }
+
+  float finalAlpha = clamp(lum * alphaMul, 0.0, 1.0);
+  if (finalAlpha < 0.008) discard;
+  diffuseColor = vec4(vec3(lum), finalAlpha);
+}`,
+        );
+    };
+
+    this.vfxMesh = new THREE.InstancedMesh(quadGeo, mat, poolCapacity);
     this.vfxMesh.name = 'combat_feedback_vfx_pool';
     this.vfxMesh.count = 0;
     this.vfxMesh.frustumCulled = false;
@@ -219,16 +317,71 @@ export class CombatFeedback {
         peakIntensity: 0.85,
       });
     }
+
+    for (let i = 0; i < this.indicatorPoolCapacity; i += 1) {
+      this.indicatorSlots.push({
+        active: false,
+        age: 0,
+        duration: 0.5,
+        kind: 'boss_bite_telegraph',
+        shapeMode: 0,
+        posX: 0,
+        posY: 0,
+        posZ: 0,
+        rotY: 0,
+        scale: 1,
+        innerNorm: 0.9,
+        coreNorm: 0.95,
+        outerNorm: 1,
+        halfAngleRad: Math.PI,
+        fillProgress: 0,
+        colorHex: 0xffffff,
+        peakIntensity: 0.9,
+        pulseSpeed: 16,
+      });
+    }
   }
 
   getActiveVfxCount(): number {
-    return this.activeSlotCount;
+    return Math.min(this.poolCapacity, this.activeSlotCount + this.activeIndicatorCount);
+  }
+
+  getActiveIndicatorCount(): number {
+    return this.activeIndicatorCount;
+  }
+
+  getIndicatorDebugSnapshots(): TelegraphIndicatorSnapshot[] {
+    const out: TelegraphIndicatorSnapshot[] = [];
+    for (let i = 0; i < this.indicatorSlots.length; i += 1) {
+      const s = this.indicatorSlots[i];
+      if (!s.active) continue;
+      out.push({
+        kind: s.kind,
+        shapeMode: s.shapeMode,
+        posX: s.posX,
+        posY: s.posY,
+        posZ: s.posZ,
+        rotY: s.rotY,
+        scale: s.scale,
+        innerMeters: s.innerNorm * s.scale,
+        coreMeters: s.coreNorm * s.scale,
+        outerMeters: s.outerNorm * s.scale,
+        halfAngleRad: s.halfAngleRad,
+        fillProgress: s.fillProgress,
+      });
+    }
+    return out;
   }
 
   getActiveVfxKinds(): CombatVfxKind[] {
     const out: CombatVfxKind[] = [];
     for (let i = 0; i < this.slots.length; i += 1) {
       if (this.slots[i].active) out.push(this.slots[i].kind);
+    }
+    for (let i = 0; i < this.indicatorSlots.length; i += 1) {
+      if (this.indicatorSlots[i].active && !out.includes(this.indicatorSlots[i].kind)) {
+        out.push(this.indicatorSlots[i].kind);
+      }
     }
     return out;
   }
@@ -251,13 +404,29 @@ export class CombatFeedback {
         changed = true;
       }
     }
-    if (changed) {
+    let indChanged = false;
+    for (let i = 0; i < this.indicatorSlots.length; i += 1) {
+      const slot = this.indicatorSlots[i];
+      if (slot.active && kinds.includes(slot.kind)) {
+        slot.active = false;
+        slot.age = 0;
+        indChanged = true;
+      }
+    }
+    if (changed || indChanged) {
       let remaining = 0;
       for (let i = 0; i < this.slots.length; i += 1) {
         if (this.slots[i].active) remaining += 1;
       }
       this.activeSlotCount = remaining;
-      if (remaining === 0) {
+
+      let indRemaining = 0;
+      for (let i = 0; i < this.indicatorSlots.length; i += 1) {
+        if (this.indicatorSlots[i].active) indRemaining += 1;
+      }
+      this.activeIndicatorCount = indRemaining;
+
+      if (remaining + indRemaining === 0) {
         this.vfxMesh.count = 0;
       }
     }
@@ -708,100 +877,131 @@ export class CombatFeedback {
     }
   }
 
-  /** BOSS 第一招「巨鳄撕咬」前方红金锥形方向预警（外圈锁范围 + 内圈收缩聚力提示命中时机） */
+  /**
+   * BOSS 第一招「巨鳄撕咬」精准扇形锥预警（与真实攻击半角和含前扑最远触达半径 1:1 对齐）
+   * - 配合 updateBossBiteTelegraphTransform() 在追踪期内实时同步方向，锁向后定格
+   */
   spawnBossBiteTelegraph(
     origin: { x: number; y: number; z: number },
     facingYaw: number,
-    radius: number,
+    reachRadius: number,
     durationSec = 0.65,
+    halfAngleRad = (72 * Math.PI) / 360 + 0.08,
   ): void {
     const fx = Math.sin(facingYaw);
     const fz = Math.cos(facingYaw);
     const dur = Math.max(0.25, durationSec);
-    // 外圈红光范围界线（线性贴合撕咬有效半径）
-    this.allocateSlot({
+    const safeReach = Math.max(0.5, reachRadius);
+    this.allocateIndicatorSlot({
       kind: 'boss_bite_telegraph',
+      shapeMode: 0,
       duration: dur,
-      posX: origin.x + fx * (radius * 0.48),
-      posY: origin.y + 0.11,
-      posZ: origin.z + fz * (radius * 0.48),
-      velX: fx * 0.22,
-      velY: 0,
-      velZ: fz * 0.22,
-      rotX: 0,
-      rotY: facingYaw - Math.PI * 0.5,
-      rotZ: 0,
-      spinY: 0.12,
-      startScaleX: radius * 0.58,
-      startScaleY: 1,
-      startScaleZ: radius * 0.58,
-      endScaleX: radius * 0.98,
-      endScaleY: 1,
-      endScaleZ: radius * 0.98,
+      posX: origin.x,
+      posY: origin.y + 0.12,
+      posZ: origin.z,
+      rotY: facingYaw,
+      scale: safeReach,
+      innerNorm: 0,
+      coreNorm: 1,
+      outerNorm: 1,
+      halfAngleRad: Math.max(0.1, Math.min(Math.PI, halfAngleRad)),
+      fillProgress: 0,
       colorHex: 0xf43f5e,
-      peakIntensity: 0.94,
-      linearScale: true,
+      peakIntensity: 0.96,
       pulseSpeed: 18,
     });
-    // 内圈金红快速收缩聚焦弧，清晰标示即将扑咬闭合的时间点
-    this.allocateSlot({
-      kind: 'boss_bite_telegraph',
-      duration: dur,
-      posX: origin.x + fx * (radius * 0.54),
-      posY: origin.y + 0.16,
-      posZ: origin.z + fz * (radius * 0.54),
-      velX: fx * 0.3,
-      velY: 0,
-      velZ: fz * 0.3,
-      rotX: 0,
-      rotY: facingYaw - Math.PI * 0.5,
-      rotZ: 0,
-      spinY: -0.18,
-      startScaleX: radius * 0.88,
-      startScaleY: 1,
-      startScaleZ: radius * 0.88,
-      endScaleX: radius * 0.26,
-      endScaleY: 1,
-      endScaleZ: radius * 0.26,
-      colorHex: 0xfbbf24,
-      peakIntensity: 0.9,
-      linearScale: true,
-      pulseSpeed: 22,
-    });
-    // 颚前微光弧（强化撕咬方向辨识）
+    // 颚前微光弧（同步跟随朝向与位置，强化巨鳄扑咬方向辨识，不构成地面误导）
     this.allocateSlot({
       kind: 'boss_bite_telegraph',
       duration: dur,
       posX: origin.x + fx * 1.9,
       posY: origin.y + 0.85,
       posZ: origin.z + fz * 1.9,
-      velX: -fx * 0.45,
-      velY: 0.22,
-      velZ: -fz * 0.45,
+      velX: 0,
+      velY: 0.18,
+      velZ: 0,
       rotX: 0.25,
       rotY: facingYaw - Math.PI * 0.5,
       rotZ: 0,
-      spinY: 0.25,
+      spinY: 0,
       startScaleX: 0.75,
       startScaleY: 1,
       startScaleZ: 0.75,
-      endScaleX: 1.55,
+      endScaleX: 1.45,
       endScaleY: 1,
-      endScaleZ: 1.55,
+      endScaleZ: 1.45,
       colorHex: 0xfda4af,
       peakIntensity: 0.84,
       pulseSpeed: 20,
     });
   }
 
-  /** BOSS 第二招「巨尾横扫」侧后方橙金大弧预警（明确提示 240° 扫尾范围与低空可跳特性） */
+  /**
+   * 实时同步活跃的巨鳄撕咬预警朝向、位置与充能进度（OPT-1 追踪锁向同步）
+   * - 追踪期内每帧调用，锁向后停止调用或仅传入锁定 yaw
+   */
+  updateBossBiteTelegraphTransform(
+    origin: { x: number; y: number; z: number },
+    facingYaw: number,
+    reachRadius: number,
+    progress?: number,
+  ): void {
+    const fx = Math.sin(facingYaw);
+    const fz = Math.cos(facingYaw);
+    const safeReach = Math.max(0.5, reachRadius);
+    for (let i = 0; i < this.indicatorSlots.length; i += 1) {
+      const slot = this.indicatorSlots[i];
+      if (!slot.active || slot.kind !== 'boss_bite_telegraph') continue;
+      slot.posX = origin.x;
+      slot.posY = origin.y + 0.12;
+      slot.posZ = origin.z;
+      slot.rotY = facingYaw;
+      slot.scale = safeReach;
+      if (progress !== undefined) {
+        slot.fillProgress = Math.max(0, Math.min(1, progress));
+      }
+    }
+    for (let i = 0; i < this.slots.length; i += 1) {
+      const slot = this.slots[i];
+      if (!slot.active || slot.kind !== 'boss_bite_telegraph') continue;
+      slot.posX = origin.x + fx * 1.9;
+      slot.posY = origin.y + 0.85;
+      slot.posZ = origin.z + fz * 1.9;
+      slot.rotY = facingYaw - Math.PI * 0.5;
+    }
+  }
+
+  /** BOSS 第二招「巨尾横扫」360° 全周精准外沿预警环（logicMaxRadius 1:1 对齐真实判定外沿） */
   spawnBossTailTelegraph(
     origin: { x: number; y: number; z: number },
     facingYaw: number,
     radius: number,
     durationSec = 0.85,
+    logicMaxRadius = radius,
   ): void {
     const dur = Math.max(0.3, durationSec);
+    const outerMax = Math.max(0.5, logicMaxRadius);
+    const compensatedScale = outerMax / ARC_GEOMETRY_OUTER_R;
+    // 精确 360° 外沿界线（首帧即可看清最终危险边界，外缘与 logicMaxRadius 误差 0.00m）
+    this.allocateIndicatorSlot({
+      kind: 'boss_tail_telegraph',
+      shapeMode: 1,
+      duration: dur,
+      posX: origin.x,
+      posY: origin.y + 0.11,
+      posZ: origin.z,
+      rotY: 0,
+      scale: outerMax,
+      innerNorm: Math.max(0.75, (outerMax - 0.36) / outerMax),
+      coreNorm: 1,
+      outerNorm: 1,
+      halfAngleRad: Math.PI,
+      fillProgress: 0,
+      colorHex: 0xf97316,
+      peakIntensity: 0.94,
+      pulseSpeed: 15,
+    });
+    // 保留双层对旋橙金能量弧增强视觉冲击，并补偿 OUTER_R = 0.96 消除隐形外沿
     for (let i = 0; i < 2; i += 1) {
       this.allocateSlot({
         kind: 'boss_tail_telegraph',
@@ -816,14 +1016,14 @@ export class CombatFeedback {
         rotY: facingYaw + Math.PI * (0.48 + i * 0.95),
         rotZ: 0,
         spinY: i === 0 ? 1.55 : -1.55,
-        startScaleX: radius * 0.52,
+        startScaleX: compensatedScale * 0.52,
         startScaleY: 1,
-        startScaleZ: radius * 0.52,
-        endScaleX: radius * 1.02,
+        startScaleZ: compensatedScale * 0.52,
+        endScaleX: compensatedScale,
         endScaleY: 1,
-        endScaleZ: radius * 1.02,
+        endScaleZ: compensatedScale,
         colorHex: i === 0 ? 0xf97316 : 0xfde047,
-        peakIntensity: 0.92,
+        peakIntensity: 0.82,
         linearScale: true,
         pulseSpeed: 15,
       });
@@ -854,14 +1054,36 @@ export class CombatFeedback {
     });
   }
 
-  /** BOSS 第三招「深湖水浪」青蓝环形预警区 + 向内聚水能量环（与实际扩散半径精确对应） */
+  /** BOSS 第三招「深湖水浪」360° 青蓝精准外沿预警区 + 向内聚水能量环 */
   spawnBossWaveTelegraph(
     origin: { x: number; y: number; z: number },
     radius: number,
     durationSec = 1.0,
+    logicMaxRadius = radius,
   ): void {
     const dur = Math.max(0.35, durationSec);
-    // 外圈稳定扩展至最终波浪边界，清晰提示安全距离
+    const outerMax = Math.max(0.5, logicMaxRadius);
+    const compensatedScale = outerMax / ARC_GEOMETRY_OUTER_R;
+    // 精确 360° 最终水浪边界圈（与真实最大伤害外沿误差 0.00m）
+    this.allocateIndicatorSlot({
+      kind: 'boss_wave_telegraph',
+      shapeMode: 1,
+      duration: dur,
+      posX: origin.x,
+      posY: origin.y + 0.11,
+      posZ: origin.z,
+      rotY: 0,
+      scale: outerMax,
+      innerNorm: Math.max(0.8, (outerMax - 0.38) / outerMax),
+      coreNorm: 1,
+      outerNorm: 1,
+      halfAngleRad: Math.PI,
+      fillProgress: 0,
+      colorHex: 0x06b6d4,
+      peakIntensity: 0.92,
+      pulseSpeed: 13,
+    });
+    // 外圈柔光扩展弧（补偿 OUTER_R = 0.96，外缘严格对齐 outerMax）
     this.allocateSlot({
       kind: 'boss_wave_telegraph',
       duration: dur,
@@ -875,14 +1097,14 @@ export class CombatFeedback {
       rotY: 0,
       rotZ: 0,
       spinY: 1.05,
-      startScaleX: radius * 0.45,
+      startScaleX: compensatedScale * 0.45,
       startScaleY: 1,
-      startScaleZ: radius * 0.45,
-      endScaleX: radius * 1.0,
+      startScaleZ: compensatedScale * 0.45,
+      endScaleX: compensatedScale,
       endScaleY: 1,
-      endScaleZ: radius * 1.0,
+      endScaleZ: compensatedScale,
       colorHex: 0x06b6d4,
-      peakIntensity: 0.9,
+      peakIntensity: 0.68,
       linearScale: true,
       pulseSpeed: 13,
     });
@@ -901,51 +1123,103 @@ export class CombatFeedback {
         rotY: Math.PI * (0.5 + i),
         rotZ: 0,
         spinY: i === 0 ? -1.45 : 1.45,
-        startScaleX: radius * (0.94 - i * 0.16),
+        startScaleX: compensatedScale * (0.94 - i * 0.16),
         startScaleY: 1,
-        startScaleZ: radius * (0.94 - i * 0.16),
+        startScaleZ: compensatedScale * (0.94 - i * 0.16),
         endScaleX: 1.65,
         endScaleY: 1,
         endScaleZ: 1.65,
         colorHex: i === 0 ? 0x38bdf8 : 0xe0f2fe,
-        peakIntensity: 0.88,
+        peakIntensity: 0.84,
         linearScale: true,
         pulseSpeed: 16,
       });
     }
   }
 
-  /** BOSS 第三招「深湖水浪」实波扩散动画（linearScale: true 与实际伤害波峰半径 1:1 同步） */
+  /**
+   * BOSS 第三招「深湖水浪」实波扩散动画（OPT-2 + OPT-3）：
+   * - 精准窄核心危险亮带（±halfBandMeters，默认 ±1.15m）严格随 currentWaveRadius 移动；
+   * - 保留 3 层柔光浪花拖尾弧带（补偿 OUTER_R=0.96）维持视觉冲击力。
+   */
   spawnBossWaterWave(
     origin: { x: number; y: number; z: number },
     startRadius: number,
     endRadius: number,
     durationSec = 0.65,
+    logicMaxRadius = endRadius,
+    halfBandMeters = 1.15,
   ): void {
+    const dur = Math.max(0.25, durationSec);
+    const outerMax = Math.max(0.5, logicMaxRadius);
+    const innerEdge = Math.max(0, startRadius - halfBandMeters);
+    const outerEdge = Math.min(outerMax, startRadius + halfBandMeters);
+    this.allocateIndicatorSlot({
+      kind: 'boss_water_wave',
+      shapeMode: 2,
+      // 额外 +0.06s 防止浮点步进导致 active 末帧提前 1 帧隐没
+      duration: dur + 0.06,
+      posX: origin.x,
+      posY: origin.y + 0.24,
+      posZ: origin.z,
+      rotY: 0,
+      scale: outerMax,
+      innerNorm: innerEdge / outerMax,
+      coreNorm: Math.max(0, Math.min(1, startRadius / outerMax)),
+      outerNorm: outerEdge / outerMax,
+      halfAngleRad: Math.PI,
+      fillProgress: 0,
+      colorHex: 0x38bdf8,
+      peakIntensity: 0.98,
+      pulseSpeed: 0,
+    });
+    const startComp = startRadius / ARC_GEOMETRY_OUTER_R;
+    const endComp = endRadius / ARC_GEOMETRY_OUTER_R;
     for (let i = 0; i < 3; i += 1) {
       this.allocateSlot({
         kind: 'boss_water_wave',
-        duration: Math.max(0.25, durationSec),
+        duration: dur,
         posX: origin.x,
         posY: origin.y + 0.22 + i * 0.14,
         posZ: origin.z,
         velX: 0,
-        velY: 0.25,
+        velY: 0.22,
         velZ: 0,
         rotX: 0,
         rotY: i * (Math.PI * 0.66),
         rotZ: 0,
         spinY: i % 2 === 0 ? 1.5 : -1.5,
-        startScaleX: startRadius,
+        startScaleX: startComp,
         startScaleY: 1,
-        startScaleZ: startRadius,
-        endScaleX: endRadius,
+        startScaleZ: startComp,
+        endScaleX: endComp,
         endScaleY: 1,
-        endScaleZ: endRadius,
+        endScaleZ: endComp,
         colorHex: i === 0 ? 0x22d3ee : i === 1 ? 0x38bdf8 : 0xe0f2fe,
-        peakIntensity: 0.96,
+        peakIntensity: 0.56,
         linearScale: true,
       });
+    }
+  }
+
+  /** 实时同步深湖水浪核心危险亮带（与 DeepLakeCrocodile.currentWaveRadius 1:1 绑定） */
+  updateBossWaterWaveCore(
+    waveRadius: number,
+    logicMaxRadius: number,
+    halfBandMeters = 1.15,
+  ): void {
+    const outerMax = Math.max(0.5, logicMaxRadius);
+    const clampedWave = Math.max(0, Math.min(outerMax, waveRadius));
+    const innerNorm = Math.max(0, clampedWave - halfBandMeters) / outerMax;
+    const outerNorm = Math.min(outerMax, clampedWave + halfBandMeters) / outerMax;
+    const coreNorm = clampedWave / outerMax;
+    for (let i = 0; i < this.indicatorSlots.length; i += 1) {
+      const slot = this.indicatorSlots[i];
+      if (!slot.active || slot.kind !== 'boss_water_wave') continue;
+      slot.scale = outerMax;
+      slot.innerNorm = innerNorm;
+      slot.coreNorm = coreNorm;
+      slot.outerNorm = outerNorm;
     }
   }
 
@@ -1034,6 +1308,58 @@ export class CombatFeedback {
     const dt = Math.min(Math.max(dtSec, 0), 0.05);
 
     let writeIdx = 0;
+    let indWriteCount = 0;
+    // 先写入精准 BOSS 预警指示器（保证永不被常规火花挤出单池）
+    for (let i = 0; i < this.indicatorSlots.length; i += 1) {
+      const slot = this.indicatorSlots[i];
+      if (!slot.active) continue;
+
+      slot.age += dt;
+      if (slot.age >= slot.duration) {
+        slot.active = false;
+        continue;
+      }
+      if (writeIdx >= this.poolCapacity) continue;
+
+      const t = slot.age / slot.duration;
+      let alphaCurve = t < 0.12 ? t / 0.12 : t > 0.9 ? (1 - t) / 0.1 : 0.85 + 0.15 * t;
+      let pulseBoost = 0;
+      if (slot.pulseSpeed > 0) {
+        pulseBoost = 0.5 + 0.5 * Math.sin(slot.age * slot.pulseSpeed);
+        alphaCurve *= 0.8 + 0.2 * pulseBoost;
+      }
+      if (slot.shapeMode === 0 && slot.fillProgress <= 0.0001) {
+        slot.fillProgress = t;
+      }
+
+      _dummyObj.position.set(slot.posX, slot.posY, slot.posZ);
+      _dummyObj.rotation.set(0, slot.rotY, 0);
+      _dummyObj.scale.set(slot.scale, 1, slot.scale);
+      _dummyObj.updateMatrix();
+      this.vfxMesh.setMatrixAt(writeIdx, _dummyObj.matrix);
+
+      _tmpColor.setHex(slot.colorHex);
+      this.vfxMesh.setColorAt(writeIdx, _tmpColor);
+
+      this.instanceStyleAttr.setXYZW(
+        writeIdx,
+        slot.shapeMode,
+        slot.innerNorm,
+        slot.halfAngleRad,
+        slot.peakIntensity * Math.max(0, alphaCurve),
+      );
+      this.instanceExtraAttr.setXYZW(
+        writeIdx,
+        slot.shapeMode === 0 ? Math.max(slot.fillProgress, t) : t,
+        slot.coreNorm,
+        slot.outerNorm,
+        pulseBoost,
+      );
+      writeIdx += 1;
+      indWriteCount += 1;
+    }
+
+    let slotWriteCount = 0;
     for (let i = 0; i < this.slots.length; i += 1) {
       const slot = this.slots[i];
       if (!slot.active) continue;
@@ -1043,6 +1369,7 @@ export class CombatFeedback {
         slot.active = false;
         continue;
       }
+      if (writeIdx >= this.poolCapacity) continue;
 
       const t = slot.age / slot.duration;
       const easeOut = 1 - (1 - t) * (1 - t);
@@ -1070,16 +1397,23 @@ export class CombatFeedback {
 
       _tmpColor.setHex(slot.colorHex).multiplyScalar(slot.peakIntensity * Math.max(0, alphaCurve));
       this.vfxMesh.setColorAt(writeIdx, _tmpColor);
+
+      this.instanceStyleAttr.setXYZW(writeIdx, -1, 0, Math.PI, 1);
+      this.instanceExtraAttr.setXYZW(writeIdx, t, 0, 1, 0);
       writeIdx += 1;
+      slotWriteCount += 1;
     }
 
-    this.activeSlotCount = writeIdx;
+    this.activeIndicatorCount = indWriteCount;
+    this.activeSlotCount = slotWriteCount;
     this.vfxMesh.count = writeIdx;
     if (writeIdx > 0) {
       this.vfxMesh.instanceMatrix.needsUpdate = true;
       if (this.vfxMesh.instanceColor) {
         this.vfxMesh.instanceColor.needsUpdate = true;
       }
+      this.instanceStyleAttr.needsUpdate = true;
+      this.instanceExtraAttr.needsUpdate = true;
     }
 
     for (let i = this.popups.length - 1; i >= 0; i -= 1) {
@@ -1099,6 +1433,11 @@ export class CombatFeedback {
     }
     this.activeSlotCount = 0;
     this.vfxMesh.count = 0;
+    for (const slot of this.indicatorSlots) {
+      slot.active = false;
+      slot.age = 0;
+    }
+    this.activeIndicatorCount = 0;
     this.popups.length = 0;
   }
 
@@ -1111,6 +1450,34 @@ export class CombatFeedback {
     } else {
       this.vfxMesh.material.dispose();
     }
+  }
+
+  private allocateIndicatorSlot(spec: Omit<PooledIndicatorSlot, 'active' | 'age'>): void {
+    let target = this.indicatorSlots.find((s) => !s.active);
+    if (!target) {
+      target = this.indicatorSlots.reduce(
+        (oldest, cur) => (cur.age > oldest.age ? cur : oldest),
+        this.indicatorSlots[0],
+      );
+    }
+    target.active = true;
+    target.age = 0;
+    target.duration = spec.duration;
+    target.kind = spec.kind;
+    target.shapeMode = spec.shapeMode;
+    target.posX = spec.posX;
+    target.posY = spec.posY;
+    target.posZ = spec.posZ;
+    target.rotY = spec.rotY;
+    target.scale = spec.scale;
+    target.innerNorm = spec.innerNorm;
+    target.coreNorm = spec.coreNorm;
+    target.outerNorm = spec.outerNorm;
+    target.halfAngleRad = spec.halfAngleRad;
+    target.fillProgress = spec.fillProgress;
+    target.colorHex = spec.colorHex;
+    target.peakIntensity = spec.peakIntensity;
+    target.pulseSpeed = spec.pulseSpeed;
   }
 
   private allocateSlot(spec: Omit<PooledVfxSlot, 'active' | 'age'>): void {

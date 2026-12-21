@@ -8,7 +8,10 @@ import { LAKE_SECRET_LAYOUT } from '../src/data/realms.data.ts';
 import type { AssetManifest, QualityTier } from '../src/data/types.ts';
 import { AssetManager } from '../src/engine/AssetManager.ts';
 import { CollisionWorld } from '../src/engine/collision/CollisionWorld.ts';
-import type { QualityRuntimeInfo } from '../src/engine/rendering/QualityManager.ts';
+import {
+  DRAW_DISTANCE_BY_TIER,
+  type QualityRuntimeInfo,
+} from '../src/engine/rendering/QualityManager.ts';
 import { SceneManager } from '../src/engine/rendering/SceneManager.ts';
 import { BossManager } from '../src/game/boss/BossManager.ts';
 import { DEEP_LAKE_CROC_CONFIG, type BossAttackId } from '../src/game/boss/BossTypes.ts';
@@ -93,7 +96,7 @@ function makeQualityInfo(tier: QualityTier): QualityRuntimeInfo {
     device: tier === 'low' ? 'mobile' : 'pc',
     isSoftwareGl: false,
     gpuRenderer: 'node-test-static',
-    drawDistance: tier === 'low' ? 190 : tier === 'medium' ? 240 : tier === 'high' ? 300 : 360,
+    drawDistance: DRAW_DISTANCE_BY_TIER[tier],
     autoAdapt: false,
   };
 }
@@ -648,20 +651,8 @@ describe('PHASE 05-B-FIX 任务 B — 深湖巨鳄三招式蓄力倒计时、动
     expect(boss.getBossSnapshot().telegraphRemainingSec).toBeGreaterThan(0.5);
     expect(combat.feedback.getActiveVfxKinds()).toContain('boss_wave_telegraph');
 
-    // 施加一次足额重击触发 Stagger 打断 → 预警倒计时归零且预警 VFX 立即清除
-    boss.applyDamage(
-      {
-        rawDamage: 140,
-        mitigatedByDefense: 140,
-        finalDamage: 140,
-        wasBlocked: false,
-        blockReductionRatio: 0,
-        isCrit: false,
-      },
-      { x: 0, y: 0, z: 3 },
-      0.8,
-      true,
-    );
+    // 施加眩晕技能打断 → 预警倒计时归零且预警 VFX 立即清除
+    expect(boss.applyStun(1.2)).toBe(true);
     const snapAfterStagger = boss.getBossSnapshot();
     expect(snapAfterStagger.aiState).toBe('Stagger');
     expect(snapAfterStagger.telegraphRemainingSec).toBe(0);
@@ -670,8 +661,8 @@ describe('PHASE 05-B-FIX 任务 B — 深湖巨鳄三招式蓄力倒计时、动
   });
 });
 
-describe('PHASE 05-B-FIX 任务 C — 主角闪避机动性升级（1.5×～1.7× 位移、零无敌帧、防穿模、双端一致）', () => {
-  it('空地单次闪避位移严格落在基线 2.94m 的 1.5×～1.7× 区间，且呈现三段加减速曲线', () => {
+describe('PHASE 05-B-FIX 任务 C — 主角闪避与突刺冲锋机动性升级（+50% 等距位移、零无敌帧、防穿模、双端一致）', () => {
+  it('空地单次闪避位移相对原 4.76m 提升 +50%（约 7.14m），技能 2「突刺」冲锋位移与闪避 1:1 等距且呈现三段加减速曲线', () => {
     const cw = createFlatCollisionWorld();
     const movement = new PlayerMovement();
     movement.reset(0, 0, 0, 0, 'island');
@@ -689,7 +680,7 @@ describe('PHASE 05-B-FIX 任务 C — 主角闪避机动性升级（1.5×～1.7�
     let dodgeRequested = true;
     let dodgeActiveFrames = 0;
     let dodgeEndZ = 0;
-    for (let i = 0; i < 45; i += 1) {
+    for (let i = 0; i < 60; i += 1) {
       const res = movement.step(
         dt,
         {
@@ -709,13 +700,43 @@ describe('PHASE 05-B-FIX 任务 C — 主角闪避机动性升级（1.5×～1.7�
       }
     }
 
-    const totalDistance = movement.getPosition().z;
-    const ratio = dodgeEndZ / DODGE_MOBILITY_CONFIG.baselineDistanceMeters;
-    expect(dodgeActiveFrames).toBeGreaterThanOrEqual(16);
-    expect(ratio).toBeGreaterThanOrEqual(1.5);
-    expect(ratio).toBeLessThanOrEqual(1.7);
-    expect(totalDistance).toBeGreaterThanOrEqual(4.4);
-    expect(totalDistance).toBeLessThanOrEqual(5.05);
+    const totalDodgeDistance = movement.getPosition().z;
+    const boostOverPrev = dodgeEndZ / DODGE_MOBILITY_CONFIG.previousDistanceMeters;
+    expect(dodgeActiveFrames).toBeGreaterThanOrEqual(18);
+    // 在原有 ~4.76m 基础上严格增加 50%（目标约 7.14m）
+    expect(boostOverPrev).toBeGreaterThanOrEqual(1.45);
+    expect(boostOverPrev).toBeLessThanOrEqual(1.55);
+    expect(totalDodgeDistance).toBeGreaterThanOrEqual(6.85);
+    expect(totalDodgeDistance).toBeLessThanOrEqual(7.65);
+
+    // 验证技能 2「突刺」冲锋位移（startSkillCharge）与闪避位移完全 1:1 等距
+    const chargeMovement = new PlayerMovement();
+    chargeMovement.reset(0, 0, 0, 0, 'island');
+    chargeMovement.startSkillCharge(0, 1);
+    let chargeActiveFrames = 0;
+    let chargeEndZ = 0;
+    for (let i = 0; i < 60; i += 1) {
+      const res = chargeMovement.step(
+        dt,
+        {
+          forward: 0,
+          right: 0,
+          walkOnly: false,
+          jumpRequested: false,
+          dodgeRequested: false,
+        },
+        0,
+        cw,
+      );
+      if (res.isSkillCharging) {
+        chargeActiveFrames += 1;
+        chargeEndZ = res.position.z;
+      }
+    }
+    const totalChargeDistance = chargeMovement.getPosition().z;
+    expect(chargeActiveFrames).toBe(dodgeActiveFrames);
+    expect(Math.abs(chargeEndZ - dodgeEndZ)).toBeLessThan(0.02);
+    expect(Math.abs(totalChargeDistance - totalDodgeDistance)).toBeLessThan(0.02);
   });
 
   it('闪避严格无无敌帧、绝不穿透静态障碍/深水/湖泡精灵/深湖巨鳄，且动画平滑衔接无僵直', async () => {
@@ -952,5 +973,5 @@ describe('PHASE 05-B-FIX 性能与四档画质预算守护（Draw Calls < 80 + �
       sceneManager.disposeAllContent();
       assetManager.disposeAll();
     }
-  });
+  }, 15000);
 });

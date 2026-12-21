@@ -4,14 +4,17 @@ import type { AssetManager } from '../../engine/AssetManager.ts';
 import type { TemporaryAssetRecord } from '../../engine/rendering/SceneLifecycle.ts';
 import {
   LAKE_OVERLOOK_SPECS,
+  LAKE_ROAD_HALF_WIDTH,
   LAKE_WATERFALL_SPECS,
   getLakeRoadSamples,
+  queryLakeSecretRoad,
 } from './LakeSecretRoute.ts';
 import {
   LAKE_BRIDGE_SPEC,
+  extractLakeTerrainWorldTriangles,
   getLakeBridgeDeckY,
   sampleLakeSecretTerrain,
-  sampleLakeSecretTerrainSlope,
+  sampleLakeTerrainRenderedSurface,
 } from './LakeSecretTerrain.ts';
 import type { LakeSecretTextureBundle } from './LakeSecretTextures.ts';
 
@@ -1221,18 +1224,33 @@ export function buildOverlookPlatformDecor(
 }
 
 /**
- * 盆地山壁瀑布动态水幕与水潭（合并为 1 个 ShaderMaterial Draw Call）
+ * 盆地山壁瀑布动态水幕、落水潭与贴壁岩槽（水体合批 1 Draw Call + 岩口/侧岩合批 1 Draw Call）：
+ * - 直接对齐真实渲染山体网格（lake_secret_terrain）的世界空间三角面，消除解析高度场与 180×180 网格离散误差；
+ * - 严格沿真实渲染三角面外法线铺设薄层贴壁水幕，并通过最近三角面 3D 距离钳制杜绝任何悬空或穿山；
+ * - 为两处瀑布构建嵌入山体的岩石出水凹口、两侧湿岩护壁与水潭岸石，使瀑布自然成为山体结构的一部分。
  */
 export interface LakeWaterfallsHandle {
   group: THREE.Group;
+  rockGorgeGeometry: THREE.BufferGeometry | null;
   update(elapsedSec: number): void;
+  dispose(): void;
 }
 
-export function buildLakeWaterfalls(): LakeWaterfallsHandle {
+export interface BuildLakeWaterfallsOptions {
+  /** 为 true 时不单独挂载 waterfall_rock_gorge Mesh，由场景合批至山体岩壁单一不透明 Draw Call */
+  mergeRocksExternally?: boolean;
+}
+
+export function buildLakeWaterfalls(
+  terrainMesh?: THREE.Mesh,
+  textures: LakeSecretTextureBundle | null = null,
+  options?: BuildLakeWaterfallsOptions,
+): LakeWaterfallsHandle {
   const group = new THREE.Group();
   group.name = 'lake_basin_waterfalls';
 
   const waterParts: THREE.BufferGeometry[] = [];
+  const rockParts: THREE.BufferGeometry[] = [];
 
   const createPartAttrGeometry = (
     positions: number[],
@@ -1250,7 +1268,190 @@ export function buildLakeWaterfalls(): LakeWaterfallsHandle {
     return geo;
   };
 
-  for (const wf of LAKE_WATERFALL_SPECS) {
+  // 构建嵌入山体的多面湿润岩石块（合批至单一 waterfall_rock_gorge Draw Call）
+  const cRockDark = new THREE.Color('#2F424E');
+  const cRockMid = new THREE.Color('#536674');
+  const cRockLight = new THREE.Color('#7C8E9B');
+  const cRockMoss = new THREE.Color('#3F6E52');
+  const cRockTemp = new THREE.Color();
+
+  const appendWaterfallRock = (
+    cx: number,
+    cy: number,
+    cz: number,
+    rx: number,
+    ry: number,
+    rz: number,
+    rotX: number,
+    rotY: number,
+    rotZ: number,
+    wetness: number,
+    seed: number,
+  ): void => {
+    // 严格保护盘山主道路与路肩净空，避免岸石侵占行走路面
+    if (queryLakeSecretRoad(cx, cz).dist < LAKE_ROAD_HALF_WIDTH + 1.8) return;
+
+    const geo = new THREE.IcosahedronGeometry(1.0, 1);
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    const colors = new Float32Array(pos.count * 3);
+
+    for (let i = 0; i < pos.count; i += 1) {
+      let vx = pos.getX(i);
+      let vy = pos.getY(i);
+      let vz = pos.getZ(i);
+
+      // 岩层阶梯凹凸与棱面雕刻
+      const strata =
+        Math.sin(vx * 2.8 + seed) * 0.14 +
+        Math.cos(vy * 3.6 - seed * 0.7) * 0.11 +
+        Math.sin((vz + vx) * 2.3 + seed * 1.5) * 0.09;
+      const scale = 1.0 + strata;
+      vx *= rx * scale;
+      vy *= ry * scale;
+      vz *= rz * scale;
+      pos.setXYZ(i, vx, vy, vz);
+
+      // 底部/迎水侧湿暗石色，顶部点缀薄苔藓与浅灰岩脊
+      const hNorm = Math.max(0, Math.min(1, (vy / Math.max(0.1, ry) + 0.8) / 1.6));
+      cRockTemp.copy(cRockDark).lerp(cRockMid, hNorm * (1 - wetness * 0.45));
+      if (hNorm > 0.55) {
+        cRockTemp.lerp(cRockLight, (hNorm - 0.55) * 0.75 * (1 - wetness * 0.5));
+        const mossSpot = Math.max(0, Math.sin(vx * 1.9 + vz * 1.7 + seed)) * (1 - wetness * 0.6);
+        cRockTemp.lerp(cRockMoss, mossSpot * 0.48);
+      }
+      colors[i * 3] = cRockTemp.r;
+      colors[i * 3 + 1] = cRockTemp.g;
+      colors[i * 3 + 2] = cRockTemp.b;
+    }
+
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.rotateX(rotX);
+    geo.rotateY(rotY);
+    geo.rotateZ(rotZ);
+    geo.translate(cx, cy, cz);
+    geo.computeVertexNormals();
+    rockParts.push(geo);
+  };
+
+  // 复用的 3D 三角面最近点投影工具向量
+  const tmpP = new THREE.Vector3();
+  const tmpClosest = new THREE.Vector3();
+  const tmpTriNorm = new THREE.Vector3();
+  const tmpBestClosest = new THREE.Vector3();
+  const tmpBestNorm = new THREE.Vector3();
+  const tmpDiff = new THREE.Vector3();
+
+  const buildTriangleGrid = (triangles: readonly THREE.Triangle[], cellSize = 2.0) => {
+    const buckets = new Map<string, THREE.Triangle[]>();
+    for (let i = 0; i < triangles.length; i += 1) {
+      const tr = triangles[i];
+      const minCx = Math.floor(Math.min(tr.a.x, tr.b.x, tr.c.x) / cellSize);
+      const maxCx = Math.floor(Math.max(tr.a.x, tr.b.x, tr.c.x) / cellSize);
+      const minCz = Math.floor(Math.min(tr.a.z, tr.b.z, tr.c.z) / cellSize);
+      const maxCz = Math.floor(Math.max(tr.a.z, tr.b.z, tr.c.z) / cellSize);
+      for (let cx = minCx; cx <= maxCx; cx += 1) {
+        for (let cz = minCz; cz <= maxCz; cz += 1) {
+          const key = `${cx},${cz}`;
+          let list = buckets.get(key);
+          if (!list) {
+            list = [];
+            buckets.set(key, list);
+          }
+          list.push(tr);
+        }
+      }
+    }
+    return { buckets, cellSize };
+  };
+
+  const findNearestTerrainTriangle = (
+    point: THREE.Vector3,
+    triangles: readonly THREE.Triangle[],
+    grid: { buckets: Map<string, THREE.Triangle[]>; cellSize: number },
+  ): {
+    dist3D: number;
+    signedDist: number;
+    closest: THREE.Vector3;
+    normal: THREE.Vector3;
+  } => {
+    let bestDistSq = Infinity;
+    let bestSigned = 0;
+
+    const pcx = Math.floor(point.x / grid.cellSize);
+    const pcz = Math.floor(point.z / grid.cellSize);
+    let checked = 0;
+
+    for (let dx = -1; dx <= 1; dx += 1) {
+      for (let dz = -1; dz <= 1; dz += 1) {
+        const list = grid.buckets.get(`${pcx + dx},${pcz + dz}`);
+        if (!list) continue;
+        for (let i = 0; i < list.length; i += 1) {
+          const tr = list[i];
+          checked += 1;
+          tr.closestPointToPoint(point, tmpClosest);
+          const dSq = point.distanceToSquared(tmpClosest);
+          if (dSq < bestDistSq) {
+            bestDistSq = dSq;
+            tmpBestClosest.copy(tmpClosest);
+            tr.getNormal(tmpTriNorm);
+            if (tmpTriNorm.y < 0) tmpTriNorm.negate();
+            tmpBestNorm.copy(tmpTriNorm);
+            tmpDiff.subVectors(point, tmpClosest);
+            bestSigned = tmpDiff.dot(tmpTriNorm);
+          }
+        }
+      }
+    }
+
+    if (checked === 0) {
+      for (let i = 0; i < triangles.length; i += 1) {
+        const tr = triangles[i];
+        tr.closestPointToPoint(point, tmpClosest);
+        const dSq = point.distanceToSquared(tmpClosest);
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          tmpBestClosest.copy(tmpClosest);
+          tr.getNormal(tmpTriNorm);
+          if (tmpTriNorm.y < 0) tmpTriNorm.negate();
+          tmpBestNorm.copy(tmpTriNorm);
+          tmpDiff.subVectors(point, tmpClosest);
+          bestSigned = tmpDiff.dot(tmpTriNorm);
+        }
+      }
+    }
+
+    return {
+      dist3D: Math.sqrt(bestDistSq),
+      signedDist: bestSigned,
+      closest: tmpBestClosest,
+      normal: tmpBestNorm,
+    };
+  };
+
+  const sampleSmoothedRenderedNormal = (x: number, z: number): {
+    height: number;
+    nx: number;
+    ny: number;
+    nz: number;
+  } => {
+    const c = sampleLakeTerrainRenderedSurface(x, z, undefined, terrainMesh);
+    const e = 0.35;
+    const s1 = sampleLakeTerrainRenderedSurface(x + e, z, undefined, terrainMesh);
+    const s2 = sampleLakeTerrainRenderedSurface(x - e, z, undefined, terrainMesh);
+    const s3 = sampleLakeTerrainRenderedSurface(x, z + e, undefined, terrainMesh);
+    const s4 = sampleLakeTerrainRenderedSurface(x, z - e, undefined, terrainMesh);
+    let nx = c.normalX * 0.52 + (s1.normalX + s2.normalX + s3.normalX + s4.normalX) * 0.12;
+    let ny = c.normalY * 0.52 + (s1.normalY + s2.normalY + s3.normalY + s4.normalY) * 0.12;
+    let nz = c.normalZ * 0.52 + (s1.normalZ + s2.normalZ + s3.normalZ + s4.normalZ) * 0.12;
+    const len = Math.hypot(nx, ny, nz) || 1;
+    nx /= len;
+    ny /= len;
+    nz /= len;
+    return { height: c.height, nx, ny, nz };
+  };
+
+  for (let wfIdx = 0; wfIdx < LAKE_WATERFALL_SPECS.length; wfIdx += 1) {
+    const wf = LAKE_WATERFALL_SPECS[wfIdx];
     const dx = wf.baseX - wf.topX;
     const dz = wf.baseZ - wf.topZ;
     const horizLen = Math.hypot(dx, dz) || 1;
@@ -1258,13 +1459,28 @@ export function buildLakeWaterfalls(): LakeWaterfallsHandle {
     const dirZ = dz / horizLen;
     const perpX = -dirZ;
     const perpZ = dirX;
+    const flowYaw = Math.atan2(dirX, dirZ);
 
-    const baseTerrainY = sampleLakeSecretTerrain(wf.baseX, wf.baseZ).height;
+    const bboxMinX = Math.min(wf.topX, wf.baseX) - wf.width * 1.8 - 3.5;
+    const bboxMaxX = Math.max(wf.topX, wf.baseX) + wf.width * 1.8 + 3.5;
+    const bboxMinZ = Math.min(wf.topZ, wf.baseZ) - wf.width * 1.8 - 3.5;
+    const bboxMaxZ = Math.max(wf.topZ, wf.baseZ) + wf.width * 1.8 + 3.5;
+    const localTris = extractLakeTerrainWorldTriangles(
+      bboxMinX,
+      bboxMaxX,
+      bboxMinZ,
+      bboxMaxZ,
+      terrainMesh,
+    );
+    const triGrid = buildTriangleGrid(localTris, 2.0);
+
+    const baseRenderedY = sampleLakeTerrainRenderedSurface(wf.baseX, wf.baseZ).height;
+    const baseTerrainY = Math.max(sampleLakeSecretTerrain(wf.baseX, wf.baseZ).height, baseRenderedY);
     const poolWaterY = Math.max(wf.baseY + 0.04, baseTerrainY + 0.14);
 
-    // 1. 严格贴合真实山体岩沟轮廓的瀑布水幕（cols=10, rows=28）
-    const cols = 10;
-    const rows = 28;
+    // 1. 严格贴合真实渲染地形三角面的曲面瀑布水幕（局部切线/法线坐标系 + 真实 3D 三角面最近点约束）
+    const cols = 16;
+    const rows = 42;
     const cPos: number[] = [];
     const cNorm: number[] = [];
     const cUv: number[] = [];
@@ -1273,35 +1489,67 @@ export function buildLakeWaterfalls(): LakeWaterfallsHandle {
 
     for (let r = 0; r <= rows; r += 1) {
       const t = r / rows;
-      const localWidth = wf.width * (0.84 + 0.28 * t);
-      const outletLip = t < 0.14 ? Math.sin((t / 0.14) * Math.PI) * 0.14 : 0;
-      const bottomMerge = t > 0.88 ? (t - 0.88) / 0.12 : 0;
+      // 顶口在岩壁凹口内自然收束，沿山势微弯向下舒展并汇入落水潭
+      const widthScale =
+        t < 0.14
+          ? 0.62 + (t / 0.14) * 0.24
+          : 0.86 + ((t - 0.14) / 0.86) * 0.2;
+      const localWidth = wf.width * widthScale;
+      const meanderOffset =
+        Math.sin(t * Math.PI * 2.0 + wfIdx * 1.5) * (wf.width * 0.065) * Math.sin(t * Math.PI);
+      const bottomMerge = t > 0.9 ? (t - 0.9) / 0.1 : 0;
 
       for (let c = 0; c <= cols; c += 1) {
         const uNorm = c / cols;
         const uCentered = uNorm - 0.5;
-        const wx = wf.topX + dx * t + perpX * uCentered * localWidth;
-        const wz = wf.topZ + dz * t + perpZ * uCentered * localWidth;
-        const surf = sampleLakeSecretTerrainSlope(wx, wz, 0.45);
+        const lateral = uCentered * localWidth + meanderOffset;
+        const wx = wf.topX + dx * t + perpX * lateral;
+        const wz = wf.topZ + dz * t + perpZ * lateral;
 
-        const sideFactor = Math.max(0, (Math.abs(uCentered) - 0.32) / 0.18);
-        const sideTuck = sideFactor * sideFactor * 0.24;
-        const crestTuck = t === 0 ? -0.1 : 0;
-        const centerClearance = 0.17 + 0.06 * (1 - sideFactor) * Math.sin(t * Math.PI) + outletLip;
-        const normalOffset = crestTuck + centerClearance - sideTuck;
+        // Pass 1：采样与屏幕 100% 同源的渲染地形三角面高度与平滑外法线
+        const surf = sampleSmoothedRenderedNormal(wx, wz);
 
-        const outPush = Math.max(0, normalOffset);
-        const vx = wx + surf.normalX * outPush;
-        const vz = wz + surf.normalZ * outPush;
-        let vy = surf.height + surf.normalY * normalOffset;
+        // 沿真实曲面外法线推出极薄贴壁水膜厚度（边缘 4.5cm 紧贴两侧湿岩，主流心 9.5cm），绝不做 /normalY 垂直放大
+        const edgeRatio = Math.min(1, Math.abs(uCentered) / 0.5);
+        const edgeProfile = 1 - edgeRatio * edgeRatio;
+        const topInset = t < 0.08 ? 0.65 + 0.35 * (t / 0.08) : 1.0;
+        const targetThickness = (0.045 + 0.052 * edgeProfile) * topInset;
 
-        if (bottomMerge > 0) {
-          const targetFootY = poolWaterY - 0.08;
-          vy = vy * (1 - bottomMerge) + targetFootY * bottomMerge;
+        tmpP.set(
+          wx + surf.nx * targetThickness,
+          surf.height + surf.ny * targetThickness,
+          wz + surf.nz * targetThickness,
+        );
+
+        // Pass 2：相对真实渲染山体三角面执行 3D 最近点与带符号法向距离约束（严格杜绝穿山 <0.036m 或悬空 >0.145m）
+        if (localTris.length > 0) {
+          let hit = findNearestTerrainTriangle(tmpP, localTris, triGrid);
+          if (bottomMerge > 0) {
+            // 落水潭接触段：水幕底缘平滑浸入落水潭面，同时保持高于潭底三角面避免穿透
+            const targetY = tmpP.y * (1 - bottomMerge) + (poolWaterY + 0.015) * bottomMerge;
+            tmpP.y = targetY;
+            hit = findNearestTerrainTriangle(tmpP, localTris, triGrid);
+            if (hit.signedDist < 0.036) {
+              tmpP.copy(hit.closest).addScaledVector(hit.normal, 0.048);
+            }
+          } else {
+            if (hit.signedDist < 0.038) {
+              tmpP.copy(hit.closest).addScaledVector(hit.normal, 0.056);
+            } else if (hit.dist3D > 0.145) {
+              tmpP.copy(hit.closest).addScaledVector(hit.normal, Math.min(0.115, targetThickness + 0.02));
+            }
+            // 二次复核：确保凹凸岩折角处微调后不会碰触相邻凹面三角形
+            const verify = findNearestTerrainTriangle(tmpP, localTris, triGrid);
+            if (verify.signedDist < 0.034) {
+              tmpP.copy(verify.closest).addScaledVector(verify.normal, 0.048);
+            }
+          }
+          cNorm.push(hit.normal.x, hit.normal.y, hit.normal.z);
+        } else {
+          cNorm.push(surf.nx, surf.ny, surf.nz);
         }
 
-        cPos.push(vx, vy, vz);
-        cNorm.push(surf.normalX, surf.normalY, surf.normalZ);
+        cPos.push(tmpP.x, tmpP.y, tmpP.z);
         cUv.push(uNorm, t);
         cPart.push(0.0);
       }
@@ -1319,7 +1567,7 @@ export function buildLakeWaterfalls(): LakeWaterfallsHandle {
 
     waterParts.push(createPartAttrGeometry(cPos, cNorm, cUv, cPart, cIdx));
 
-    // 2. 落水潭圆形水盘（极坐标 4 环细分，uv 编码径向归一化距离用于水波纹与柔边渐隐）
+    // 2. 落水潭圆形水盘（贴合渲染地形潭底并平滑衔接岸缘）
     const pPos: number[] = [wf.baseX, poolWaterY, wf.baseZ];
     const pNorm: number[] = [0, 1, 0];
     const pUv: number[] = [0.5, 0.5];
@@ -1337,9 +1585,9 @@ export function buildLakeWaterfalls(): LakeWaterfallsHandle {
         const pz = wf.baseZ + Math.sin(ang) * rad;
         let py = poolWaterY;
         if (rn >= 0.72) {
-          const rimTerrainY = sampleLakeSecretTerrain(px, pz).height;
+          const rimRenderedY = sampleLakeTerrainRenderedSurface(px, pz).height;
           const rimT = (rn - 0.72) / 0.28;
-          py = Math.min(poolWaterY, rimTerrainY + 0.04) * rimT + poolWaterY * (1 - rimT);
+          py = Math.min(poolWaterY, rimRenderedY + 0.04) * rimT + poolWaterY * (1 - rimT);
         }
         pPos.push(px, py, pz);
         pNorm.push(0, 1, 0);
@@ -1365,7 +1613,7 @@ export function buildLakeWaterfalls(): LakeWaterfallsHandle {
     }
     waterParts.push(createPartAttrGeometry(pPos, pNorm, pUv, pPart, pIdx));
 
-    // 3. 落水点白色水花雾环（与瀑布主网格合批，保持总计 1 Draw Call）
+    // 3. 落水点白色水花雾环（与瀑布主网格合批，保持水体 1 Draw Call）
     const sSegs = 18;
     const sPos: number[] = [];
     const sNorm: number[] = [];
@@ -1374,13 +1622,13 @@ export function buildLakeWaterfalls(): LakeWaterfallsHandle {
     const sIdx: number[] = [];
     const impactX = wf.baseX - dirX * 0.35;
     const impactZ = wf.baseZ - dirZ * 0.35;
-    const baseR = wf.width * 0.38;
-    const topR = wf.width * 0.56;
-    const sprayH = 0.72;
+    const baseR = wf.width * 0.36;
+    const topR = wf.width * 0.54;
+    const sprayH = 0.76;
 
     for (let ring = 0; ring <= 1; ring += 1) {
       const rVal = ring === 0 ? baseR : topR;
-      const yVal = poolWaterY - 0.04 + ring * sprayH;
+      const yVal = poolWaterY - 0.05 + ring * sprayH;
       for (let seg = 0; seg <= sSegs; seg += 1) {
         const ang = (seg / sSegs) * Math.PI * 2;
         const sx = impactX + Math.cos(ang) * rVal;
@@ -1399,51 +1647,196 @@ export function buildLakeWaterfalls(): LakeWaterfallsHandle {
       sIdx.push(a, b, d, b, e, d);
     }
     waterParts.push(createPartAttrGeometry(sPos, sNorm, sUv, sPart, sIdx));
+
+    // 4. 岩壁出水口、两侧护槽湿岩与水潭岸石（深度嵌入真实渲染山壁，绝不悬空，合批为单 Mesh）
+    // A. 出水口左右岩崖与后缘遮蔽岩梁（让水流从岩壁凹口自然涌出，杜绝山顶凭空挂带）
+    for (const side of [-1, 1]) {
+      const ox = wf.topX + dirX * 0.35 + perpX * side * (wf.width * 0.44);
+      const oz = wf.topZ + dirZ * 0.35 + perpZ * side * (wf.width * 0.44);
+      const oSurf = sampleLakeTerrainRenderedSurface(ox, oz);
+      appendWaterfallRock(
+        ox - oSurf.normalX * 0.28,
+        oSurf.height - 0.24,
+        oz - oSurf.normalZ * 0.28,
+        1.15,
+        1.05,
+        1.25,
+        0.18 * side,
+        flowYaw + side * 0.45,
+        0.12,
+        0.55,
+        wfIdx * 17 + (side > 0 ? 1.3 : 4.7),
+      );
+    }
+    // 顶部后缘半埋苔岩（封住出水口后背，形成岩石裂隙泉眼）
+    const backX = wf.topX - dirX * 0.65;
+    const backZ = wf.topZ - dirZ * 0.65;
+    const backSurf = sampleLakeTerrainRenderedSurface(backX, backZ);
+    appendWaterfallRock(
+      backX,
+      backSurf.height - 0.18,
+      backZ,
+      wf.width * 0.44,
+      0.78,
+      1.15,
+      -0.15,
+      flowYaw,
+      0.08,
+      0.42,
+      wfIdx * 23 + 9.2,
+    );
+
+    // B. 沿两侧导水岩壁交错镶嵌湿岩崖块（遮护水幕左右边界，侧面视角呈现水流穿行于岩壁之间）
+    const ledgeTs = [0.22, 0.42, 0.62, 0.8];
+    for (let li = 0; li < ledgeTs.length; li += 1) {
+      const lt = ledgeTs[li];
+      const wScale = 0.86 + ((lt - 0.14) / 0.86) * 0.2;
+      const halfW = wf.width * wScale * 0.5;
+      const meander =
+        Math.sin(lt * Math.PI * 2.0 + wfIdx * 1.5) * (wf.width * 0.065) * Math.sin(lt * Math.PI);
+
+      for (const side of [-1, 1]) {
+        const staggerT = Math.min(0.88, Math.max(0.14, lt + side * 0.035));
+        const rxPos = wf.topX + dx * staggerT + perpX * (meander + side * (halfW + 0.34));
+        const rzPos = wf.topZ + dz * staggerT + perpZ * (meander + side * (halfW + 0.34));
+        const rSurf = sampleLakeTerrainRenderedSurface(rxPos, rzPos);
+        const rockSize = 0.88 + ((li + wfIdx) % 2) * 0.28;
+        // 沿法线向山体内部回嵌 0.42m，保证岩块与山壁无缝一体
+        appendWaterfallRock(
+          rxPos - rSurf.normalX * 0.42,
+          rSurf.height - rSurf.normalY * 0.26,
+          rzPos - rSurf.normalZ * 0.42,
+          rockSize * 1.05,
+          rockSize * 1.15,
+          rockSize * 0.92,
+          (li % 2 === 0 ? 0.2 : -0.18),
+          flowYaw + side * (0.6 + li * 0.3),
+          0.14 * side,
+          0.72,
+          wfIdx * 31 + li * 5.1 + side * 2.3,
+        );
+      }
+    }
+
+    // C. 落水潭外缘半埋润泽岸石（锚定水潭轮廓，严格避开盘山道路侧）
+    const poolRockAngles = [-2.4, -1.7, -0.9, 0.85, 1.65, 2.35];
+    for (let pi = 0; pi < poolRockAngles.length; pi += 1) {
+      const ang = flowYaw + Math.PI + poolRockAngles[pi];
+      const pr = wf.poolRadius * (0.94 + (pi % 2) * 0.16);
+      const px = wf.baseX + Math.sin(ang) * pr;
+      const pz = wf.baseZ + Math.cos(ang) * pr;
+      const pSurf = sampleLakeTerrainRenderedSurface(px, pz);
+      const s = 0.58 + (pi % 3) * 0.16;
+      appendWaterfallRock(
+        px,
+        Math.min(pSurf.height, poolWaterY) - s * 0.28,
+        pz,
+        s * 1.25,
+        s * 0.72,
+        s * 1.1,
+        0.1,
+        ang + pi * 0.7,
+        -0.08,
+        0.78,
+        wfIdx * 43 + pi * 3.7,
+      );
+    }
+  }
+
+  // 合批两处瀑布的岩口、导水槽侧岩与潭沿岸石（独立调用时挂载为 waterfall_rock_gorge，场景内可零 Draw Call 合批至山体岩壁网格）
+  let rockGorgeGeometry: THREE.BufferGeometry | null = null;
+  let rockMatRef: THREE.MeshStandardMaterial | null = null;
+  if (rockParts.length > 0) {
+    rockGorgeGeometry = safeMergeGeometries(rockParts, true);
+    if (!options?.mergeRocksExternally) {
+      rockMatRef = new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        map: textures?.stoneColor ?? null,
+        bumpMap: textures?.stoneBump ?? null,
+        bumpScale: textures ? 0.09 : 0,
+        roughness: 0.74,
+        metalness: 0.04,
+      });
+      const rockMesh = new THREE.Mesh(rockGorgeGeometry, rockMatRef);
+      rockMesh.name = 'waterfall_rock_gorge';
+      rockMesh.castShadow = false;
+      rockMesh.receiveShadow = true;
+      group.add(rockMesh);
+    }
   }
 
   const uniforms = {
     uTime: { value: 0 },
+    uSunDir: { value: new THREE.Vector3(0.46, 0.62, 0.34).normalize() },
   };
   const waterfallMat = new THREE.ShaderMaterial({
     uniforms,
     transparent: true,
+    depthTest: true,
     depthWrite: false,
     side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
     vertexShader: /* glsl */ `
       attribute float aPart;
       uniform float uTime;
       varying vec2 vUv;
       varying float vPart;
+      varying vec3 vWorldNormal;
       void main() {
         vUv = uv;
         vPart = aPart;
+        vWorldNormal = normalize(mat3(modelMatrix) * normal);
         vec3 p = position;
+        // 水幕(aPart < 0.5)与落水潭(aPart < 1.5)零顶点偏移，确保 GPU 最终渲染几何与 CPU 世界坐标校验 100% 一致
         if (aPart > 1.5) {
-          float wave = sin(uv.x * 18.8495 + uTime * 4.2) * 0.08 * uv.y;
+          float wave = sin(uv.x * 18.8495 + uTime * 4.2) * 0.07 * uv.y;
           p.y += wave;
-          p.xz += normal.xz * (sin(uTime * 3.5 + uv.x * 12.566) * 0.06 * uv.y);
+          p.xz += normal.xz * (sin(uTime * 3.5 + uv.x * 12.566) * 0.05 * uv.y);
         }
         gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
       }
     `,
     fragmentShader: /* glsl */ `
       uniform float uTime;
+      uniform vec3 uSunDir;
       varying vec2 vUv;
       varying float vPart;
+      varying vec3 vWorldNormal;
       void main() {
+        vec3 n = normalize(vWorldNormal);
+        float sunDiff = max(dot(n, normalize(uSunDir)), 0.0);
+        float hemi = n.y * 0.5 + 0.5;
+        float lightFactor = 0.56 + sunDiff * 0.34 + hemi * 0.14;
+
         if (vPart < 0.5) {
-          // 瀑布水幕：由山顶向落水潭高速倾泻，顶口与底口白色浪花渐强
-          float flow = fract(vUv.y * 3.4 - uTime * 1.25);
-          float streak1 = sin(vUv.x * 24.0 + flow * 6.2831) * 0.5 + 0.5;
-          float streak2 = cos(vUv.x * 38.0 - uTime * 4.2 - vUv.y * 14.0) * 0.5 + 0.5;
-          float edgeFade = smoothstep(0.0, 0.18, vUv.x) * (1.0 - smoothstep(0.82, 1.0, vUv.x));
-          float topFoam = (1.0 - smoothstep(0.0, 0.16, vUv.y)) * 0.45;
-          float bottomFoam = smoothstep(0.80, 1.0, vUv.y) * 0.72;
-          float foam = smoothstep(0.50, 0.94, streak1 * 0.58 + streak2 * 0.42 + topFoam + bottomFoam);
-          vec3 baseCol = vec3(0.22, 0.78, 0.94);
-          vec3 foamCol = vec3(0.94, 0.99, 1.0);
-          vec3 col = mix(baseCol, foamCol, foam * 0.82);
-          float alpha = edgeFade * (0.58 + foam * 0.34);
+          // 贴壁曲面水幕：融合环境受光、坡度激流白沫、顶部岩口渐出与两侧柔边贴岩过渡
+          float slopeFactor = clamp(1.0 - n.y, 0.0, 1.0);
+          float flow1 = fract(vUv.y * 3.8 - uTime * 1.35);
+          float flow2 = fract(vUv.y * 6.4 - uTime * 2.15 + sin(vUv.x * 9.0) * 0.06);
+          float streak1 = sin(vUv.x * 26.0 + flow1 * 6.2831) * 0.5 + 0.5;
+          float streak2 = cos(vUv.x * 42.0 - flow2 * 6.2831) * 0.5 + 0.5;
+
+          // 顶部从岩壁凹口自然渗出渐强，两侧柔化贴合护壁湿岩
+          float topEntryFade = smoothstep(0.0, 0.06, vUv.y);
+          float edgeFade = smoothstep(0.0, 0.20, vUv.x) * (1.0 - smoothstep(0.80, 1.0, vUv.x));
+          float topFoam = (1.0 - smoothstep(0.02, 0.18, vUv.y)) * 0.42;
+          float steepFoam = slopeFactor * 0.24;
+          float bottomFoam = smoothstep(0.78, 1.0, vUv.y) * 0.78;
+          float foam = smoothstep(
+            0.48,
+            0.92,
+            streak1 * 0.52 + streak2 * 0.48 + topFoam + steepFoam + bottomFoam
+          );
+
+          vec3 deepStreamCol = vec3(0.16, 0.58, 0.74);
+          vec3 aeratedCol = vec3(0.36, 0.80, 0.92);
+          vec3 foamCol = vec3(0.92, 0.98, 1.0);
+          vec3 col = mix(deepStreamCol, aeratedCol, 0.35 + slopeFactor * 0.55);
+          col = mix(col, foamCol, foam * 0.84) * lightFactor;
+
+          float alpha = topEntryFade * edgeFade * (0.56 + foam * 0.36);
           if (alpha < 0.02) discard;
           gl_FragColor = vec4(col, alpha);
         } else if (vPart < 1.5) {
@@ -1451,11 +1844,11 @@ export function buildLakeWaterfalls(): LakeWaterfallsHandle {
           float r = length(vUv - vec2(0.5)) * 2.0;
           if (r > 1.0) discard;
           float ripple = sin(r * 18.0 - uTime * 3.4) * 0.5 + 0.5;
-          float centerFoam = (1.0 - smoothstep(0.12, 0.48, r)) * 0.7;
-          float edgeFade = 1.0 - smoothstep(0.62, 1.0, r);
-          vec3 poolCol = vec3(0.16, 0.70, 0.86);
-          vec3 foamCol = vec3(0.92, 0.98, 1.0);
-          vec3 col = mix(poolCol, foamCol, clamp(centerFoam + ripple * 0.24, 0.0, 1.0));
+          float centerFoam = (1.0 - smoothstep(0.12, 0.48, r)) * 0.72;
+          float edgeFade = 1.0 - smoothstep(0.60, 1.0, r);
+          vec3 poolCol = vec3(0.14, 0.60, 0.76);
+          vec3 foamCol = vec3(0.90, 0.97, 1.0);
+          vec3 col = mix(poolCol, foamCol, clamp(centerFoam + ripple * 0.24, 0.0, 1.0)) * lightFactor;
           float alpha = edgeFade * (0.64 + centerFoam * 0.28);
           if (alpha < 0.02) discard;
           gl_FragColor = vec4(col, alpha);
@@ -1463,9 +1856,9 @@ export function buildLakeWaterfalls(): LakeWaterfallsHandle {
           // 水花雾环：起伏白沫水汽
           float billow = sin(vUv.x * 31.4159 - uTime * 4.8) * 0.5 + 0.5;
           float vFade = smoothstep(0.0, 0.25, vUv.y) * (1.0 - smoothstep(0.45, 1.0, vUv.y));
-          float alpha = vFade * (0.28 + billow * 0.38);
+          float alpha = vFade * (0.28 + billow * 0.36);
           if (alpha < 0.02) discard;
-          gl_FragColor = vec4(0.94, 0.99, 1.0, alpha);
+          gl_FragColor = vec4(vec3(0.92, 0.98, 1.0) * (0.85 + sunDiff * 0.15), alpha);
         }
       }
     `,
@@ -1489,8 +1882,17 @@ export function buildLakeWaterfalls(): LakeWaterfallsHandle {
 
   return {
     group,
+    rockGorgeGeometry,
     update(elapsedSec: number) {
       uniforms.uTime.value = elapsedSec;
+    },
+    dispose() {
+      mergedWater.dispose();
+      waterfallMat.dispose();
+      if (rockMatRef) {
+        rockMatRef.dispose();
+        rockGorgeGeometry?.dispose();
+      }
     },
   };
 }
@@ -1499,21 +1901,35 @@ export function buildLakeWaterfalls(): LakeWaterfallsHandle {
  * 模块 C：远景多脊立体童话雪山群峰（合并为单一 Mesh = 1 Draw Call）
  * - 彻底摒弃低精度三角圆锥感，改用非对称多脊起伏雕刻网格；
  * - 山脚深松青、山腰晴蓝岩壁、山脊自然雪线与柔和背阴冰蓝层次分明；
- * - 所有主峰坐标严格引用 LAKE_SNOW_MOUNTAIN_SPECS，与湖面倒影 1:1 对齐。
+ * - 所有主峰坐标严格引用 LAKE_SNOW_MOUNTAIN_SPECS，与湖面倒影 1:1 对齐；
+ * - 支持合批瀑布嵌入岩口/导水槽崖石，保持总 Draw Calls 零增长。
  */
-export function buildDistantSnowMountains(): THREE.Group {
+export function buildDistantSnowMountains(
+  extraVertexColoredRockGeos: readonly THREE.BufferGeometry[] = [],
+): THREE.Group {
   const group = new THREE.Group();
   group.name = 'distant_snow_mountains';
 
-  const cFootPine = new THREE.Color('#3F7C73');
-  const cMidShadow = new THREE.Color('#5A84B4');
-  const cMidSunlit = new THREE.Color('#80A8D2');
-  const cGlacierBlue = new THREE.Color('#CFE5F8');
-  const cSnowSunlit = new THREE.Color('#F5FAFF');
+  // 7 座高海拔雪峰色板：青绿山麓 -> 中性灰岩山腰 -> 浅灰冰川 -> 明亮雪峰
+  const cFootPine = new THREE.Color('#488B63');
+  const cMidShadow = new THREE.Color('#75838C');
+  const cMidSunlit = new THREE.Color('#98A3A8');
+  const cGlacierBlue = new THREE.Color('#D7E6F0');
+  const cSnowSunlit = new THREE.Color('#F6FAFF');
+
+  // 8 座外圈翠绿山岭（isFoothill）色板：自然青绿山脚 -> 松绿/灰绿向阳背阴山腰 -> 山脊岩石灰过渡
+  const cFoothillFoot = new THREE.Color('#4C945B');
+  const cFoothillMidShade = new THREE.Color('#4B805E');
+  const cFoothillMidSun = new THREE.Color('#66A368');
+  const cFoothillCrest = new THREE.Color('#8A9A8E');
+
   const cTemp = new THREE.Color();
+  const cShadeScratch = new THREE.Color();
+  const cRockScratch = new THREE.Color();
 
   const mergedParts: THREE.BufferGeometry[] = [];
-  const sunDir2D = new THREE.Vector2(0.75, 0.66).normalize();
+  // 与 LightingManager 主方向光 (46, 62, 26) 的水平投影方向对齐
+  const sunDir2D = new THREE.Vector2(46, 26).normalize();
 
   for (const peak of LAKE_SNOW_MOUNTAIN_SPECS) {
     const radialSegs = peak.isFoothill ? 18 : 26;
@@ -1569,15 +1985,25 @@ export function buildDistantSnowMountains(): THREE.Group {
       const gullySnowDrop = (ridge1 + ridge2) * 0.16;
       const localSnowLine = peak.snowLine - gullySnowDrop;
 
-      if (hNorm > localSnowLine) {
+      if (peak.isFoothill) {
+        // 8 座 360° 外圈翠绿山岭：青绿山脚 -> 松绿/灰绿向阳背阴山腰 -> 山脊自然岩石灰过渡
+        const midGreen = cShadeScratch.copy(cFoothillMidShade).lerp(cFoothillMidSun, sunlit);
+        const slopeBand = Math.min(1, hNorm / 0.72);
+        cTemp.copy(cFoothillFoot).lerp(midGreen, Math.pow(slopeBand, 0.85));
+        const crestRockT = Math.max(0, Math.min(1, (hNorm - 0.64) / 0.34));
+        if (crestRockT > 0) {
+          cRockScratch.copy(cFoothillCrest).lerp(cMidSunlit, sunlit * 0.35);
+          cTemp.lerp(cRockScratch, crestRockT * 0.72);
+        }
+      } else if (hNorm > localSnowLine) {
         const snowBlend = Math.min(1, (hNorm - localSnowLine) / 0.13);
-        const snowShade = cTemp.copy(cGlacierBlue).lerp(cSnowSunlit, 0.35 + sunlit * 0.65).clone();
-        const rockShade = new THREE.Color().copy(cMidShadow).lerp(cMidSunlit, sunlit);
+        const snowShade = cShadeScratch.copy(cGlacierBlue).lerp(cSnowSunlit, 0.35 + sunlit * 0.65);
+        const rockShade = cRockScratch.copy(cMidShadow).lerp(cMidSunlit, sunlit);
         cTemp.copy(rockShade).lerp(snowShade, snowBlend);
       } else {
         const rockT = Math.min(1, hNorm / Math.max(0.15, localSnowLine));
-        const midRock = new THREE.Color().copy(cMidShadow).lerp(cMidSunlit, sunlit * 0.85);
-        cTemp.copy(cFootPine).lerp(midRock, Math.pow(rockT, 0.85));
+        const midRock = cRockScratch.copy(cMidShadow).lerp(cMidSunlit, sunlit * 0.88);
+        cTemp.copy(cFootPine).lerp(midRock, Math.pow(rockT, 0.92));
       }
 
       colors[i * 3] = cTemp.r;
@@ -1592,18 +2018,22 @@ export function buildDistantSnowMountains(): THREE.Group {
     mergedParts.push(geo);
   }
 
+  for (const extraGeo of extraVertexColoredRockGeos) {
+    mergedParts.push(extraGeo);
+  }
+
   const combinedGeo = safeMergeGeometries(mergedParts, true);
   const mountainMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    roughness: 0.92,
-    metalness: 0.01,
+    roughness: 0.88,
+    metalness: 0.02,
     flatShading: false,
   });
 
   const mountainMesh = new THREE.Mesh(combinedGeo, mountainMat);
   mountainMesh.name = 'distant_snow_mountains_merged';
   mountainMesh.castShadow = false;
-  mountainMesh.receiveShadow = false;
+  mountainMesh.receiveShadow = extraVertexColoredRockGeos.length > 0;
   group.add(mountainMesh);
 
   return group;

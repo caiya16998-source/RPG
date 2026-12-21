@@ -8,7 +8,10 @@ import { LAKE_SECRET_LAYOUT } from '../src/data/realms.data.ts';
 import type { AssetManifest, QualityTier } from '../src/data/types.ts';
 import { AssetManager } from '../src/engine/AssetManager.ts';
 import { CollisionWorld } from '../src/engine/collision/CollisionWorld.ts';
-import type { QualityRuntimeInfo } from '../src/engine/rendering/QualityManager.ts';
+import {
+  DRAW_DISTANCE_BY_TIER,
+  type QualityRuntimeInfo,
+} from '../src/engine/rendering/QualityManager.ts';
 import { SceneManager } from '../src/engine/rendering/SceneManager.ts';
 import { CombatController } from '../src/game/combat/CombatController.ts';
 import { TrainingDummyBatch } from '../src/game/combat/CombatTarget.ts';
@@ -39,7 +42,7 @@ function makeQuality(tier: QualityTier): QualityRuntimeInfo {
     device: tier === 'low' ? 'mobile' : 'pc',
     isSoftwareGl: false,
     gpuRenderer: 'node-test-static',
-    drawDistance: tier === 'low' ? 190 : tier === 'medium' ? 240 : tier === 'high' ? 300 : 360,
+    drawDistance: DRAW_DISTANCE_BY_TIER[tier],
     autoAdapt: false,
   };
 }
@@ -684,7 +687,7 @@ describe('PHASE 05-A 湖泡精灵正式普通怪系统（完整 25 项验收测�
     expect(popBurstCount).toBeGreaterThanOrEqual(4);
 
     // 继续重击直到击败 -> 进入不可逆 Dead
-    for (let round = 0; round < 3 && spriteHeavy.isAlive(); round += 1) {
+    for (let round = 0; round < 8 && spriteHeavy.isAlive(); round += 1) {
       combat.resetStateOnly();
       spriteHeavy.position.x = 0;
       spriteHeavy.position.z = 1.75;
@@ -806,8 +809,8 @@ describe('PHASE 05-A 湖泡精灵正式普通怪系统（完整 25 项验收测�
       0.1,
       false,
     );
-    expect(s1.getHp()).toBe(65);
-    expect(s2.getHp()).toBe(85);
+    expect(s1.getHp()).toBe(s1.maxHp - 20);
+    expect(s2.getHp()).toBe(s2.maxHp);
 
     for (let i = 0; i < 40; i += 1) {
       for (const s of list) {
@@ -883,9 +886,9 @@ describe('PHASE 05-A 湖泡精灵正式普通怪系统（完整 25 项验收测�
       0.1,
       false,
     );
-    expect(lastSprite.getHp()).toBe(65);
+    expect(lastSprite.getHp()).toBe(lastSprite.maxHp - 20);
     env1.enemyManager.handlePlayerDeathRespawn(env1.collisionWorld);
-    expect(lastSprite.getHp()).toBe(85);
+    expect(lastSprite.getHp()).toBe(lastSprite.maxHp);
     expect(env1.enemyManager.getSnapshot().aliveCount).toBe(1);
     expect(env1.enemyManager.getSnapshot().defeatedCount).toBe(11);
 

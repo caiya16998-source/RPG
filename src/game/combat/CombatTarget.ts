@@ -2,10 +2,14 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { DamageCalculationResult, TrainingDummySnapshot } from './CombatTypes.ts';
 
+export type CombatTargetTier = 'dummy' | 'normal' | 'elite' | 'boss';
+
 export interface CombatTarget {
   readonly id: string;
   readonly name: string;
   readonly isTemporaryTestTarget: boolean;
+  /** 可选显式战斗阶位（优先用于软锁与 BOSS 判定，避免宽体精英被误判为 BOSS） */
+  readonly tier?: CombatTargetTier;
   readonly position: { x: number; y: number; z: number };
   readonly hitRadius: number;
   /** 实体物理碰撞半径（可选；未设置时按 hitRadius * 0.72 估算） */
@@ -21,6 +25,8 @@ export interface CombatTarget {
     knockback: number,
     isHeavy: boolean,
   ): void;
+  /** 可选眩晕控制接口（盾击 / 碧波突刺命中后使怪物或首领进入指定秒数眩晕硬直） */
+  applyStun?(durationSec: number): boolean;
   reset(): void;
   update(dtSec: number): void;
   getSnapshot(): TrainingDummySnapshot;

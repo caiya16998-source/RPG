@@ -7,6 +7,9 @@ import type { CombatTarget } from '../combat/CombatTarget.ts';
 import type { CombatTargetSnapshot, DamageCalculationResult } from '../combat/CombatTypes.ts';
 import {
   DEEP_LAKE_CROC_CONFIG,
+  getBossAttackLogicMaxRadius,
+  getBossBiteLogicHalfAngleRad,
+  getBossBiteTelegraphReach,
   type BossAIState,
   type BossAttackId,
   type BossAttackRuntimeSpec,
@@ -37,6 +40,21 @@ export interface BossAIStepContext {
   playerFacingYaw: number;
   collisionWorld: CollisionWorld;
   combatController: CombatController;
+}
+
+/**
+ * 供第三人称相机动态软避让读取的轻量只读位姿锚点（不暴露任何 AI/伤害写权限）
+ */
+export interface BossCameraAvoidanceAnchor {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  scale: number;
+  bodyRiseOffset: number;
+  bodyForwardOffset: number;
+  bodySideShift: number;
 }
 
 function normalizeAngleDelta(from: number, to: number): number {
@@ -114,6 +132,7 @@ export class DeepLakeCrocodile implements CombatTarget {
     boss_water_wave: 1.5,
   };
   private attackSequenceCounter = 0;
+  private lastAttackId: BossAttackId | null = null;
 
   // 感知、巡逻与失衡防锁死
   private decisionAccumSec = 0;
@@ -124,8 +143,8 @@ export class DeepLakeCrocodile implements CombatTarget {
   private patrolBlockedSec = 0;
   private forceReturnUntilHome = false;
 
-  private staggerAccum = 0;
   private staggerImmunitySec = 0;
+  private stunOverrideSec = 0;
   private hitFlashSec = 0;
   private enrageAuraTimerSec = 0;
   private awakeningRippleCount = 0;
@@ -271,6 +290,24 @@ export class DeepLakeCrocodile implements CombatTarget {
   }
 
   /**
+   * 写入相机动态三球软避让所需的只读位姿锚点（调用方传入复用对象，零每帧 GC）。
+   * 仅在 BOSS 存活且非 Dormant / Awakening / Dead 阶段启用动态避让。
+   */
+  writeCameraAvoidanceAnchor(out: BossCameraAvoidanceAnchor): BossCameraAvoidanceAnchor {
+    const active = this.isAlive() && this.aiState !== 'Awakening';
+    out.active = active;
+    out.x = this.pose.posX;
+    out.y = this.pose.posY;
+    out.z = this.pose.posZ;
+    out.yaw = this.pose.yaw;
+    out.scale = this.pose.scale;
+    out.bodyRiseOffset = this.pose.bodyRiseOffset;
+    out.bodyForwardOffset = this.pose.bodyForwardOffset ?? 0;
+    out.bodySideShift = this.pose.bodySideShift ?? 0;
+    return out;
+  }
+
+  /**
    * 唯一入口：当 12/12 湖泡精灵全部击败时由 BossManager 触发登场演出（Dormant → Awakening）。
    * 若已觉醒或已永久击败，严格忽略，绝不重复触发。
    */
@@ -284,6 +321,7 @@ export class DeepLakeCrocodile implements CombatTarget {
     this.hp = this.maxHp;
     this.phase = 1;
     this.phase2Triggered = false;
+    this.lastAttackId = null;
     this.position.x = this.spawnPosition.x;
     this.position.y = this.spawnPosition.y;
     this.position.z = this.spawnPosition.z;
@@ -384,26 +422,8 @@ export class DeepLakeCrocodile implements CombatTarget {
       return;
     }
 
-    // 失衡累积与防无限控死机制（PhaseTransition 期间不可被普通攻击打断）
+    // BOSS 不再因伤害累积触发失衡，非出招/非受控态仅引发短促受击反应
     if (this.aiState !== 'PhaseTransition') {
-      const poiseDelta = isHeavy ? rawAmount * 2.1 : rawAmount * 0.72;
-      if (this.staggerImmunitySec <= 0) {
-        this.staggerAccum += poiseDelta;
-      }
-
-      if (
-        this.staggerImmunitySec <= 0 &&
-        this.staggerAccum >= DEEP_LAKE_CROC_CONFIG.staggerThreshold
-      ) {
-        this.staggerAccum = 0;
-        this.staggerImmunitySec = DEEP_LAKE_CROC_CONFIG.staggerImmunitySec;
-        this.cancelActiveAttack();
-        this.transitionTo('Stagger');
-        this.updateVisualPose(0);
-        return;
-      }
-
-      // 轻击仅在非出招/非失衡状态引发短促受击反应，不破坏已承诺的 BOSS 攻击节奏
       if (
         this.aiState === 'Idle' ||
         this.aiState === 'Patrol' ||
@@ -420,6 +440,27 @@ export class DeepLakeCrocodile implements CombatTarget {
     }
 
     this.updateVisualPose(0);
+  }
+
+  applyStun(durationSec: number): boolean {
+    if (
+      !this.isAlive() ||
+      durationSec <= 0 ||
+      this.aiState === 'Awakening' ||
+      this.aiState === 'PhaseTransition'
+    ) {
+      return false;
+    }
+    const currentDur =
+      this.stunOverrideSec > 0 ? this.stunOverrideSec : DEEP_LAKE_CROC_CONFIG.staggerDurationSec;
+    const remaining =
+      this.aiState === 'Stagger' ? Math.max(0, currentDur - this.stateElapsedSec) : 0;
+    this.stunOverrideSec = Math.max(remaining, durationSec);
+    this.lastAttackId = null;
+    this.cancelActiveAttack();
+    this.transitionTo('Stagger');
+    this.updateVisualPose(0);
+    return true;
   }
 
   stepAI(ctx: BossAIStepContext): void {
@@ -524,11 +565,14 @@ export class DeepLakeCrocodile implements CombatTarget {
           this.resumeAfterStun(distToPlayer, distFromArena, playerDistFromArena);
         }
         break;
-      case 'Stagger':
-        if (this.stateElapsedSec >= cfg.staggerDurationSec) {
+      case 'Stagger': {
+        const stunDur = this.stunOverrideSec > 0 ? this.stunOverrideSec : cfg.staggerDurationSec;
+        if (this.stateElapsedSec >= stunDur) {
+          this.stunOverrideSec = 0;
           this.resumeAfterStun(distToPlayer, distFromArena, playerDistFromArena);
         }
         break;
+      }
       case 'PhaseTransition':
         this.stepPhaseTransition(dt, ctx);
         break;
@@ -804,14 +848,18 @@ export class DeepLakeCrocodile implements CombatTarget {
       this.currentWaveRadius = 0;
       this.lastCombatFeedback = ctx.combatController.feedback;
 
+      const progress = this.stateElapsedSec / Math.max(0.05, telegraphSec);
+      const logicMaxRadius = getBossAttackLogicMaxRadius(spec.id, this.phase);
+
       if (!this.attackTelegraphSpawned) {
         this.attackTelegraphSpawned = true;
         if (spec.id === 'boss_bite') {
           ctx.combatController.feedback.spawnBossBiteTelegraph(
             this.position,
             this.attackAimYaw,
-            effectiveRadius,
+            getBossBiteTelegraphReach(this.phase),
             telegraphSec,
+            getBossBiteLogicHalfAngleRad(),
           );
         } else if (spec.id === 'boss_tail_sweep') {
           ctx.combatController.feedback.spawnBossTailTelegraph(
@@ -819,18 +867,19 @@ export class DeepLakeCrocodile implements CombatTarget {
             this.attackAimYaw,
             effectiveRadius,
             telegraphSec,
+            logicMaxRadius,
           );
         } else {
           ctx.combatController.feedback.spawnBossWaveTelegraph(
             this.position,
             effectiveRadius,
             telegraphSec,
+            logicMaxRadius,
           );
         }
       }
 
-      // 蓄力后段（>= 68%）触发即将命中警示音效，便于玩家精确卡点闪避/跳跃/举盾
-      const progress = this.stateElapsedSec / Math.max(0.05, telegraphSec);
+      // 蓄力后段（>= telegraphWarnThresholdProgress）触发即将命中警示音效，便于玩家精确卡点闪避/跳跃/举盾
       if (!this.attackWarnAudioFired && progress >= cfg.telegraphWarnThresholdProgress) {
         this.attackWarnAudioFired = true;
         const skillMode =
@@ -841,14 +890,23 @@ export class DeepLakeCrocodile implements CombatTarget {
         });
       }
 
-      // 巨鳄撕咬前半段微调瞄准，后半段锁定方向方便玩家侧闪或举盾
-      if (spec.id === 'boss_bite' && this.stateElapsedSec < telegraphSec * 0.52) {
-        const aim = Math.atan2(
-          ctx.playerPos.x - this.position.x,
-          ctx.playerPos.z - this.position.z,
+      // 巨鳄撕咬追踪期（<= biteTrackProgressRatio）实时同步朝向与地面扇形预警；锁向后严格定格
+      if (spec.id === 'boss_bite') {
+        const biteReach = getBossBiteTelegraphReach(this.phase);
+        if (this.stateElapsedSec < telegraphSec * cfg.biteTrackProgressRatio) {
+          const aim = Math.atan2(
+            ctx.playerPos.x - this.position.x,
+            ctx.playerPos.z - this.position.z,
+          );
+          this.attackAimYaw = dampYaw(this.attackAimYaw, aim, cfg.biteTurnSpeedRadPerSec, dt);
+          this.facingYaw = this.attackAimYaw;
+        }
+        ctx.combatController.feedback.updateBossBiteTelegraphTransform(
+          this.position,
+          this.attackAimYaw,
+          biteReach,
+          progress,
         );
-        this.attackAimYaw = dampYaw(this.attackAimYaw, aim, 6.2, dt);
-        this.facingYaw = this.attackAimYaw;
       }
       return;
     }
@@ -858,6 +916,7 @@ export class DeepLakeCrocodile implements CombatTarget {
       this.attackSubPhase = 'active';
       const activeElapsed = this.stateElapsedSec - telegraphSec;
       const activeProgress = Math.max(0, Math.min(1, activeElapsed / Math.max(0.05, spec.activeSec)));
+      const logicMaxRadius = getBossAttackLogicMaxRadius(spec.id, this.phase);
 
       if (!this.attackActiveFxFired) {
         this.attackActiveFxFired = true;
@@ -869,16 +928,19 @@ export class DeepLakeCrocodile implements CombatTarget {
           ctx.combatController.audio.play('boss_water_wave', { isHeavy: true });
           ctx.combatController.feedback.spawnBossWaterWave(
             this.position,
-            1.8,
+            cfg.waterWaveStartRadiusMeters,
             effectiveRadius,
             spec.activeSec,
+            logicMaxRadius,
+            cfg.waterWaveHitHalfWidthMeters,
           );
         }
       }
 
       if (spec.id === 'boss_bite') {
         // 巨鳄撕咬短距离扑咬前冲（经由 CollisionWorld，绝不冲进深水或穿障）
-        const lungeSpeed = (this.phase === 2 ? 5.2 : 4.4) * (1 - activeProgress * 0.65);
+        const baseLungeSpeed = this.phase === 2 ? cfg.biteLungeSpeedP2 : cfg.biteLungeSpeedP1;
+        const lungeSpeed = baseLungeSpeed * (1 - activeProgress * cfg.biteLungeDecayFactor);
         this.moveWithinIsland(
           Math.sin(this.attackAimYaw),
           Math.cos(this.attackAimYaw),
@@ -895,8 +957,17 @@ export class DeepLakeCrocodile implements CombatTarget {
           this.tryDeliverTailSweepHit(spec, effectiveRadius, ctx);
         }
       } else {
-        // 深湖水浪：伤害判定环严格与视觉扩散波纹（1.8m → effectiveRadius）实时同步，绝非全图无差别伤害
-        this.currentWaveRadius = THREE.MathUtils.lerp(1.8, effectiveRadius, activeProgress);
+        // 深湖水浪：伤害判定环与视觉窄核心亮带（±1.15m）严格随 currentWaveRadius 实时同步
+        this.currentWaveRadius = THREE.MathUtils.lerp(
+          cfg.waterWaveStartRadiusMeters,
+          effectiveRadius,
+          activeProgress,
+        );
+        ctx.combatController.feedback.updateBossWaterWaveCore(
+          this.currentWaveRadius,
+          logicMaxRadius,
+          cfg.waterWaveHitHalfWidthMeters,
+        );
         if (!this.attackHitDelivered) {
           this.tryDeliverWaterWaveHit(spec, effectiveRadius, this.currentWaveRadius, ctx);
         }
@@ -936,7 +1007,7 @@ export class DeepLakeCrocodile implements CombatTarget {
     this.facingYaw = dampYaw(this.facingYaw, aim, 5.0, dt);
 
     if (this.stateElapsedSec >= cfg.phaseTransitionDurationSec) {
-      this.globalAttackCooldownSec = 0.4;
+      this.globalAttackCooldownSec = cfg.phase2GlobalGapSec;
       this.transitionTo('Chase');
     }
   }
@@ -964,7 +1035,7 @@ export class DeepLakeCrocodile implements CombatTarget {
       this.hp = this.maxHp;
       this.phase = 1;
       this.phase2Triggered = false;
-      this.staggerAccum = 0;
+      this.lastAttackId = null;
       this.forceReturnUntilHome = false;
       this.idleWaitSec = 1.8;
       this.transitionTo('Idle');
@@ -1011,7 +1082,10 @@ export class DeepLakeCrocodile implements CombatTarget {
     }
 
     // 2. 第二阶段狂暴或中距离周旋 → 提高「深湖水浪」触发优先级
+    // OPT-5：P2 若上一招已是深湖水浪，则不走高优先级水浪分支，优先衔接撕咬/横扫；若其他招式均不可用仍可由步骤 5 兜底
+    const allowPriorityWave = this.phase !== 2 || this.lastAttackId !== 'boss_water_wave';
     if (
+      allowPriorityWave &&
       this.attackCooldowns.boss_water_wave <= 0 &&
       distToPlayer >= 2.6 &&
       distToPlayer <= waveR * 0.96 &&
@@ -1054,6 +1128,7 @@ export class DeepLakeCrocodile implements CombatTarget {
     }
     this.currentWaveRadius = 0;
     this.attackSequenceCounter += 1;
+    this.lastAttackId = attackId;
 
     if (attackId === 'boss_bite') {
       this.attackAimYaw = Math.atan2(
@@ -1076,7 +1151,7 @@ export class DeepLakeCrocodile implements CombatTarget {
     const dx = ctx.playerPos.x - this.position.x;
     const dz = ctx.playerPos.z - this.position.z;
     const dist = Math.hypot(dx, dz);
-    if (dist > effectiveRadius + 0.45) return;
+    if (dist > effectiveRadius + DEEP_LAKE_CROC_CONFIG.biteHitToleranceMeters) return;
 
     const verticalGap = Math.abs(ctx.playerPos.y - this.position.y);
     if (verticalGap > spec.jumpAvoidHeight) return;
@@ -1084,7 +1159,7 @@ export class DeepLakeCrocodile implements CombatTarget {
     if (dist > 0.35) {
       const angleToPlayer = Math.atan2(dx, dz);
       const diff = Math.abs(normalizeAngleDelta(this.attackAimYaw, angleToPlayer));
-      if (diff > spec.arcRad * 0.5 + 0.08) return;
+      if (diff > getBossBiteLogicHalfAngleRad()) return;
     }
 
     if (!this.hasClearAttackLos(ctx)) return;
@@ -1100,14 +1175,14 @@ export class DeepLakeCrocodile implements CombatTarget {
     const dx = ctx.playerPos.x - this.position.x;
     const dz = ctx.playerPos.z - this.position.z;
     const dist = Math.hypot(dx, dz);
-    if (dist > effectiveRadius + 0.45) return;
+    if (dist > effectiveRadius + DEEP_LAKE_CROC_CONFIG.tailHitToleranceMeters) return;
 
     // 巨尾低空横扫：玩家及时跳跃跃过尾高（>= 1.15m）即可安全闪避
     const heightAboveBoss = ctx.playerPos.y - this.position.y;
     if (heightAboveBoss >= spec.jumpAvoidHeight) return;
 
-    // 240° 侧后方大弧（以鳄鱼背向 attackAimYaw + PI 为中心覆盖两侧与背后）
-    if (dist > 1.2) {
+    // 360° 全周低空甩尾与地面橙金预警圈严格对齐；仅当配置为非全周扇形时执行侧后方角度裁剪
+    if (spec.arcRad < Math.PI * 1.99 && dist > 1.2) {
       const angleToPlayer = Math.atan2(dx, dz);
       const rearYaw = this.attackAimYaw + Math.PI;
       const diffFromRear = Math.abs(normalizeAngleDelta(rearYaw, angleToPlayer));
@@ -1125,13 +1200,14 @@ export class DeepLakeCrocodile implements CombatTarget {
     waveRadius: number,
     ctx: BossAIStepContext,
   ): void {
+    const cfg = DEEP_LAKE_CROC_CONFIG;
     const dx = ctx.playerPos.x - this.position.x;
     const dz = ctx.playerPos.z - this.position.z;
     const dist = Math.hypot(dx, dz);
-    if (dist > maxRadius + 0.35) return;
+    if (dist > maxRadius + cfg.waterWaveHitToleranceMeters) return;
 
     // 仅命中处于当前扩散水环波峰带内的玩家（波宽 ±1.15m），绝非全图必定命中
-    if (Math.abs(dist - waveRadius) > 1.15) return;
+    if (Math.abs(dist - waveRadius) > cfg.waterWaveHitHalfWidthMeters) return;
 
     // 跳跃越过水浪波峰（>= 1.25m）可安全躲避
     const heightAboveBoss = ctx.playerPos.y - this.position.y;
@@ -1156,12 +1232,17 @@ export class DeepLakeCrocodile implements CombatTarget {
       1,
       Math.round(DEEP_LAKE_CROC_CONFIG.attack * spec.damageMultiplier),
     );
+    const crowdControl =
+      spec.id === 'boss_water_wave' || spec.id === 'boss_tail_sweep'
+        ? { kind: 'stun' as const, durationSec: 1.8, label: '深湖震晕' }
+        : undefined;
     ctx.combatController.receiveIncomingAttack(
       {
         attackerId: this.id,
         attackerPosition: { ...this.position },
         baseDamage,
         label: `${this.name} · ${spec.name}`,
+        crowdControl,
       },
       ctx.playerPos,
       ctx.playerFacingYaw,
@@ -1171,8 +1252,8 @@ export class DeepLakeCrocodile implements CombatTarget {
   private enterPhase2Transition(): void {
     this.phase = 2;
     this.phase2Triggered = true;
+    this.lastAttackId = null;
     this.cancelActiveAttack();
-    this.staggerAccum = 0;
     this.staggerImmunitySec = Math.max(this.staggerImmunitySec, 3.0);
     this.transitionTo('PhaseTransition');
     this.onPhaseTransitionFxCb?.(this.position);
@@ -1181,6 +1262,7 @@ export class DeepLakeCrocodile implements CombatTarget {
   }
 
   private enterDeadState(): void {
+    this.lastAttackId = null;
     this.cancelActiveAttack();
     this.aiState = 'Dead';
     this.stateElapsedSec = 0;
@@ -1195,6 +1277,7 @@ export class DeepLakeCrocodile implements CombatTarget {
   }
 
   private beginReturn(forceUntilHome: boolean): void {
+    this.lastAttackId = null;
     this.cancelActiveAttack();
     this.forceReturnUntilHome = forceUntilHome;
     this.transitionTo('Return');
@@ -1466,13 +1549,13 @@ export class DeepLakeCrocodile implements CombatTarget {
             p.jawOpenRad = Math.max(0.03, 1.12 * (1 - activeT * 1.65));
             p.walkAmp = 0.95;
           } else if (spec.id === 'boss_tail_sweep') {
-            // 剧烈低空甩尾：尾巴快速压低至可跳跃高度以下并自右侧大力扫至左侧 240°
+            // 剧烈 360° 低空甩尾：尾巴快速压低至可跳跃高度以下并带动躯干大幅回旋横扫周身
             const sweepEase = 1 - Math.pow(1 - activeT, 2);
-            p.bodySideShift = THREE.MathUtils.lerp(0.56, -0.42, sweepEase);
-            p.torsoYawRad = THREE.MathUtils.lerp(0.48, -0.56, sweepEase);
-            p.tailCoilRad = THREE.MathUtils.lerp(1.65, -1.78, sweepEase);
-            p.tailLiftRad = THREE.MathUtils.lerp(0.2, -0.08, Math.min(1, activeT * 3.5));
-            p.roll = Math.sin(activeT * Math.PI) * 0.24;
+            p.bodySideShift = THREE.MathUtils.lerp(0.56, -0.46, sweepEase);
+            p.torsoYawRad = THREE.MathUtils.lerp(0.48, -0.82, sweepEase);
+            p.tailCoilRad = THREE.MathUtils.lerp(1.65, -2.05, sweepEase);
+            p.tailLiftRad = THREE.MathUtils.lerp(0.18, -0.08, Math.min(1, activeT * 3.5));
+            p.roll = Math.sin(activeT * Math.PI) * 0.26;
           } else {
             // 重踏拍水并昂首激起 360° 深湖水浪
             const slam = Math.sin(Math.min(1, activeT * 2.4) * Math.PI);

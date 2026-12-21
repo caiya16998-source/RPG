@@ -1,6 +1,9 @@
+import { HERO_RULES } from '../../data/hero.data.ts';
+import { RPG_COMBAT_RULES } from '../../data/rpgBalance.data.ts';
 import type { CollisionWorld } from '../../engine/collision/CollisionWorld.ts';
 import type { QualityRuntimeInfo } from '../../engine/rendering/QualityManager.ts';
-import { createAttackHitbox } from './AttackHitbox.ts';
+import type { SkillId } from '../rpg/HeroProfileTypes.ts';
+import { createAttackHitbox, type AttackHitboxVolume } from './AttackHitbox.ts';
 import { CombatAudioManager, type ICombatAudio } from './CombatAudio.ts';
 import { CombatCollision } from './CombatCollision.ts';
 import { CombatFeedback } from './CombatFeedback.ts';
@@ -11,16 +14,39 @@ import { TrainingDummy, type CombatTarget } from './CombatTarget.ts';
 import {
   COMBAT_RULES,
   SOFT_LOCK_ON_CONFIG,
+  type ActivePlayerCrowdControl,
   type CombatAnimationOverride,
   type CombatRuntimeSnapshot,
   type FutureCombatLifecycleHooks,
   type IncomingAttackSpec,
   type PlayerCombatModifiers,
+  type PlayerCrowdControlKind,
   type PlayerIncomingHitOutcome,
 } from './CombatTypes.ts';
 import { DamageCalculator } from './DamageCalculator.ts';
 import { ShieldCombat } from './ShieldCombat.ts';
 import { SwordCombat } from './SwordCombat.ts';
+
+export interface SkillExecutionSpec {
+  readonly skillId: SkillId;
+  readonly name: string;
+  readonly kind: 'sword_skill' | 'buff_skill' | 'crit_finisher';
+  readonly damageMultiplier: number;
+  readonly stunSec?: number;
+  readonly buffDurationSec?: number;
+  readonly buffKind?: 'damage_reduction' | 'double_damage';
+  readonly range: number;
+  readonly arcDegrees: number;
+  readonly guaranteedCrit: boolean;
+}
+
+export interface SkillExecutionOutcome {
+  readonly hitCount: number;
+  readonly totalDamage: number;
+  readonly critCount: number;
+  readonly stunnedCount: number;
+  readonly defeatedTargetIds: readonly string[];
+}
 
 export interface CombatStepContext {
   dtSec: number;
@@ -55,10 +81,21 @@ export class CombatController {
   private heroHp: number = COMBAT_RULES.defaultHeroMaxHp;
   private heroAttack: number = COMBAT_RULES.defaultHeroAttack;
   private heroDefense: number = COMBAT_RULES.defaultHeroDefense;
+  private heroCritRate = 0.08;
+  private heroOutgoingDamageMultiplier = 1.0;
+  private heroIncomingDamageReduction = 0;
+  private incomingDamageScale = 1.0;
+  private nextSkillInstanceId = 10000;
+  private heroDefeatedTriggered = false;
 
   private hitReactRemainingSec = 0;
   private blockImpactRemainingSec = 0;
   private readonly blockImpactDurationSec = 0.18;
+  private activePlayerCc: ActivePlayerCrowdControl | null = null;
+  private ccImmunityRemainingSec = 0;
+  private readonly postCcImmunityWindowSec = 8.5;
+  private cinematicInvulnerable = false;
+  private cinematicAnimationOverride: CombatAnimationOverride | null = null;
   private totalHitsLanded = 0;
   private totalBlocksSucceeded = 0;
   private lastEventMessage: string | null = null;
@@ -105,9 +142,98 @@ export class CombatController {
     return this.heroHp;
   }
 
+  setHeroStats(
+    stats: {
+      maxHp: number;
+      attack: number;
+      defense: number;
+      critRate: number;
+      outgoingDamageMultiplier?: number;
+      incomingDamageReduction?: number;
+    },
+    options?: { currentHp?: number; healToFull?: boolean },
+  ): void {
+    const nextMaxHp = Math.max(1, Math.round(stats.maxHp));
+    this.heroMaxHp = nextMaxHp;
+    this.heroAttack = Math.max(1, Math.round(stats.attack));
+    this.heroDefense = Math.max(0, Math.round(stats.defense));
+    this.heroCritRate = Math.max(0, Math.min(0.85, stats.critRate));
+    if (typeof stats.outgoingDamageMultiplier === 'number' && Number.isFinite(stats.outgoingDamageMultiplier)) {
+      this.heroOutgoingDamageMultiplier = Math.max(0.1, stats.outgoingDamageMultiplier);
+    }
+    if (typeof stats.incomingDamageReduction === 'number' && Number.isFinite(stats.incomingDamageReduction)) {
+      this.heroIncomingDamageReduction = Math.max(0, Math.min(0.95, stats.incomingDamageReduction));
+    }
+
+    if (options?.healToFull) {
+      this.heroHp = nextMaxHp;
+      this.heroDefeatedTriggered = false;
+    } else if (typeof options?.currentHp === 'number' && Number.isFinite(options.currentHp)) {
+      this.heroHp = Math.max(0, Math.min(nextMaxHp, Math.round(options.currentHp)));
+      if (this.heroHp > 0) this.heroDefeatedTriggered = false;
+    } else {
+      this.heroHp = Math.min(nextMaxHp, this.heroHp);
+    }
+  }
+
+  setIncomingDamageScale(scale: number): void {
+    this.incomingDamageScale = Number.isFinite(scale) && scale > 0 ? scale : 1.0;
+  }
+
+  setCinematicInvulnerable(active: boolean): void {
+    this.cinematicInvulnerable = active;
+    if (active) {
+      this.activePlayerCc = null;
+      this.hitReactRemainingSec = 0;
+    }
+  }
+
+  setCinematicAnimationOverride(override: CombatAnimationOverride | null): void {
+    this.cinematicAnimationOverride = override;
+  }
+
+  isHardCrowdControlled(): boolean {
+    if (!this.activePlayerCc) return false;
+    return (
+      this.activePlayerCc.kind === 'stun' ||
+      this.activePlayerCc.kind === 'petrify' ||
+      this.activePlayerCc.kind === 'freeze'
+    );
+  }
+
+  getActivePlayerCc(): ActivePlayerCrowdControl | null {
+    return this.activePlayerCc ? { ...this.activePlayerCc } : null;
+  }
+
+  getCcImmunityRemainingSec(): number {
+    return this.ccImmunityRemainingSec;
+  }
+
+  healHero(amount: number, heroPos?: { x: number; y: number; z: number }): number {
+    const safeAmount = Math.max(0, Math.round(amount));
+    if (safeAmount <= 0) return 0;
+    const prev = this.heroHp;
+    this.heroHp = Math.min(this.heroMaxHp, this.heroHp + safeAmount);
+    const healed = this.heroHp - prev;
+    if (healed > 0) {
+      this.heroDefeatedTriggered = false;
+      this.hooks.onHeroHpChanged?.(this.heroHp, this.heroMaxHp);
+      const pos = heroPos ?? this.lastHeroPos;
+      this.feedback.addPopup(
+        `+${healed} HP`,
+        'heal',
+        { x: pos.x, y: pos.y + 1.9, z: pos.z },
+        1.0,
+      );
+    }
+    return healed;
+  }
+
   resetHeroHp(): void {
     this.heroHp = this.heroMaxHp;
+    this.heroDefeatedTriggered = false;
     this.hitReactRemainingSec = 0;
+    this.hooks.onHeroHpChanged?.(this.heroHp, this.heroMaxHp);
   }
 
   resetAllTargets(): void {
@@ -143,6 +269,41 @@ export class CombatController {
   ): PlayerCombatModifiers {
     const pos = heroPos ?? this.lastHeroPos;
     const yaw = heroFacingYaw ?? this.lastHeroFacingYaw;
+
+    if (this.cinematicInvulnerable) {
+      return {
+        moveSpeedMultiplier: 0,
+        allowJump: false,
+        allowDodge: false,
+        allowTurn: false,
+        forwardLungeSpeed: 0,
+        softLockDesiredYaw: null,
+        blockForwardDirIntoTarget: null,
+      };
+    }
+
+    if (this.activePlayerCc) {
+      if (this.activePlayerCc.kind === 'root') {
+        return {
+          moveSpeedMultiplier: 0,
+          allowJump: false,
+          allowDodge: false,
+          allowTurn: true,
+          forwardLungeSpeed: 0,
+          softLockDesiredYaw: null,
+          blockForwardDirIntoTarget: null,
+        };
+      }
+      return {
+        moveSpeedMultiplier: 0,
+        allowJump: false,
+        allowDodge: false,
+        allowTurn: false,
+        forwardLungeSpeed: 0,
+        softLockDesiredYaw: null,
+        blockForwardDirIntoTarget: null,
+      };
+    }
 
     if (this.hitReactRemainingSec > 0) {
       return {
@@ -218,6 +379,24 @@ export class CombatController {
    * 提供给 PlayerAnimationController 的统一战斗动画覆写信息（无战斗动作时返回 null，回落原 8 状态）
    */
   getAnimationOverride(): CombatAnimationOverride | null {
+    if (this.cinematicAnimationOverride) {
+      return this.cinematicAnimationOverride;
+    }
+
+    if (this.activePlayerCc && this.activePlayerCc.kind !== 'root') {
+      const p =
+        this.activePlayerCc.durationSec > 0
+          ? 1 - this.activePlayerCc.remainingSec / this.activePlayerCc.durationSec
+          : 0.5;
+      return {
+        state: 'HitReact',
+        progress: Math.max(0.15, Math.min(0.85, p)),
+        phase: 'recovery',
+        phaseProgress: Math.max(0.15, Math.min(0.85, p)),
+        heavyChargeRatio: 0,
+      };
+    }
+
     if (this.hitReactRemainingSec > 0) {
       const p = 1 - this.hitReactRemainingSec / COMBAT_RULES.hitReactDurationSec;
       return {
@@ -295,34 +474,49 @@ export class CombatController {
     if (this.blockImpactRemainingSec > 0) {
       this.blockImpactRemainingSec = Math.max(0, this.blockImpactRemainingSec - dt);
     }
+    if (this.ccImmunityRemainingSec > 0) {
+      this.ccImmunityRemainingSec = Math.max(0, this.ccImmunityRemainingSec - dt);
+    }
+    if (this.activePlayerCc) {
+      const nextRem = Math.max(0, this.activePlayerCc.remainingSec - dt);
+      if (nextRem <= 0.0001) {
+        this.activePlayerCc = null;
+      } else {
+        this.activePlayerCc = {
+          ...this.activePlayerCc,
+          remainingSec: nextRem,
+        };
+      }
+    }
 
+    const hardCc = this.isHardCrowdControlled() || this.cinematicInvulnerable;
     const prevCharging = this.lastChargingHeavy;
     const cmd = this.combatInput.consumeFrameCommand(dt);
     this.lastChargingHeavy =
-      cmd.isChargingHeavy && ctx.playerGrounded && !this.shieldCombat.isBlocking();
+      !hardCc && cmd.isChargingHeavy && ctx.playerGrounded && !this.shieldCombat.isBlocking();
     this.lastHeavyChargeRatio = this.lastChargingHeavy ? cmd.heavyChargeRatio : 0;
     if (this.lastChargingHeavy && !prevCharging) {
       this.audio.play('heavy_charge');
     }
 
-    // 1. 先刷新格挡状态（若正在攻击、空中、闪避或受击则不得举盾）
+    // 1. 先刷新格挡状态（若正在攻击、空中、闪避、硬控或受击则不得举盾；仅束缚时允许举盾反制）
     const isBlocking = this.shieldCombat.update({
-      blockHeld: cmd.blockHeld,
+      blockHeld: !hardCc && cmd.blockHeld,
       grounded: ctx.playerGrounded,
       isAttacking: this.swordCombat.isAttacking(),
       isDodging: ctx.playerIsDodging,
-      isHitReacting: this.hitReactRemainingSec > 0,
+      isHitReacting: this.hitReactRemainingSec > 0 || hardCc,
     });
 
-    // 2. 推进单手剑三段普攻与长按重攻击状态机（空中、格挡、闪避、受击均禁止起攻）
+    // 2. 推进单手剑三段普攻与长按重攻击状态机（空中、格挡、闪避、硬控、受击均禁止起攻；束缚允许出招）
     const swordTick = this.swordCombat.update({
       dtSec: dt,
       grounded: ctx.playerGrounded,
       isBlocking,
       isDodging: ctx.playerIsDodging,
-      isHitReacting: this.hitReactRemainingSec > 0,
-      lightAttackRequested: cmd.lightAttackRequested,
-      heavyAttackRequested: cmd.heavyAttackRequested,
+      isHitReacting: this.hitReactRemainingSec > 0 || hardCc,
+      lightAttackRequested: !hardCc && cmd.lightAttackRequested,
+      heavyAttackRequested: !hardCc && cmd.heavyAttackRequested,
     });
 
     // 2.5 轻度自动索敌（软锁定）：攻击起手/切段时刷新前方目标，闪避/死亡/超距/自由移动远离时自动释放
@@ -380,39 +574,56 @@ export class CombatController {
 
       for (const cand of candidates) {
         hitSet.add(cand.target.id);
+        const rng = this.hooks.critRng ?? Math.random;
+        const rolledCrit = Boolean(this.hooks.enableRandomCrit) && rng() < this.heroCritRate;
         const dmg = DamageCalculator.calculate({
           baseAttack: this.heroAttack,
           attackMultiplier: swordTick.activeAttack.damageMultiplier,
           targetDefense: cand.target.defense,
           isFrontBlocked: false,
+          critMultiplier: rolledCrit ? RPG_COMBAT_RULES.critDamageMultiplier : 1,
+          bonusMultiplier: this.heroOutgoingDamageMultiplier,
         });
 
         cand.target.applyDamage(
           dmg,
           ctx.playerPos,
           swordTick.activeAttack.knockback,
-          swordTick.activeAttack.isHeavy,
+          swordTick.activeAttack.isHeavy || rolledCrit,
         );
         this.totalHitsLanded += 1;
+        if (dmg.finalDamage > 0) {
+          this.hooks.onCritGaugeGain?.(HERO_RULES.critGainPerHit);
+        }
 
-        this.feedback.spawnHitImpact(cand.hitPoint, swordTick.activeAttack.isHeavy);
+        this.feedback.spawnHitImpact(cand.hitPoint, swordTick.activeAttack.isHeavy || rolledCrit);
         this.audio.play('sword_hit', {
           comboStep: swordTick.comboStep,
-          isHeavy: swordTick.activeAttack.isHeavy,
+          isHeavy: swordTick.activeAttack.isHeavy || rolledCrit,
         });
         const safeDamage =
           Number.isFinite(dmg.finalDamage) && dmg.finalDamage > 0
             ? Math.round(dmg.finalDamage)
             : 1;
+        const popupKind = rolledCrit
+          ? 'crit'
+          : swordTick.activeAttack.isHeavy
+            ? 'heavy'
+            : 'normal';
+        const popupText = rolledCrit
+          ? `暴击 -${safeDamage}`
+          : swordTick.activeAttack.isHeavy
+            ? `重击 -${safeDamage}`
+            : `-${safeDamage}`;
         this.feedback.addPopup(
-          swordTick.activeAttack.isHeavy ? `重击 -${safeDamage}` : `-${safeDamage}`,
-          swordTick.activeAttack.isHeavy ? 'heavy' : 'normal',
+          popupText,
+          popupKind,
           {
             x: cand.target.position.x,
             y: cand.target.position.y + cand.target.hitHeight + 0.18,
             z: cand.target.position.z,
           },
-          swordTick.activeAttack.isHeavy ? 1.0 : 0.8,
+          rolledCrit || swordTick.activeAttack.isHeavy ? 1.05 : 0.8,
         );
 
         if (!cand.target.isAlive()) {
@@ -426,7 +637,7 @@ export class CombatController {
           );
         } else {
           this.setEventMessage(
-            `${swordTick.activeAttack.label} 命中 ${cand.target.name}（-${dmg.finalDamage}）`,
+            `${swordTick.activeAttack.label}${rolledCrit ? '暴击' : ''} 命中 ${cand.target.name}（-${dmg.finalDamage}）`,
           );
         }
       }
@@ -442,6 +653,176 @@ export class CombatController {
   }
 
   /**
+   * 释放四项主动剑术/星辉暴击终结技能，直接执行真实扇形/360°范围判定、伤害结算、暴击与视觉音效反馈。
+   */
+  executeSkill(
+    spec: SkillExecutionSpec,
+    heroPos: { x: number; y: number; z: number },
+    heroFacingYaw: number,
+    collisionWorld: CollisionWorld,
+    alreadyHitIds?: Set<string>,
+    suppressVisuals = false,
+  ): SkillExecutionOutcome {
+    // 自身增益型技能（坚毅 / 狂暴）：无需命中敌方即可立即生效
+    if (spec.kind === 'buff_skill') {
+      if (spec.buffKind === 'damage_reduction') {
+        this.feedback.spawnShieldBlockFlash(heroPos, heroFacingYaw);
+        this.feedback.spawnBossWaterRipple(heroPos, 2.6, 0.45);
+        this.audio.play('shield_block');
+        this.feedback.addPopup(
+          `坚毅 · 减伤90% (${spec.buffDurationSec ?? 15}s)`,
+          'blocked',
+          { x: heroPos.x, y: heroPos.y + 2.05, z: heroPos.z },
+          1.35,
+        );
+        this.setEventMessage(`开启「${spec.name}」：15 秒内承受伤害降低 90%！`);
+      } else {
+        this.feedback.spawnBossWaterRipple(heroPos, 3.0, 0.48);
+        this.audio.play('heavy_release', { isHeavy: true });
+        this.feedback.addPopup(
+          `狂暴 · 伤害翻倍 (${spec.buffDurationSec ?? 15}s)`,
+          'crit',
+          { x: heroPos.x, y: heroPos.y + 2.05, z: heroPos.z },
+          1.35,
+        );
+        this.setEventMessage(`开启「${spec.name}」：15 秒内造成的全部伤害翻倍！`);
+      }
+      return {
+        hitCount: 0,
+        totalDamage: 0,
+        critCount: 0,
+        stunnedCount: 0,
+        defeatedTargetIds: [],
+      };
+    }
+
+    const isFullCircle = spec.arcDegrees >= 355;
+    const halfAngleRad = isFullCircle ? Math.PI : ((spec.arcDegrees * Math.PI) / 180) * 0.5;
+    const hitbox: AttackHitboxVolume = {
+      attackerId: 'hero_player',
+      attackInstanceId: this.nextSkillInstanceId++,
+      originX: heroPos.x,
+      originY: heroPos.y,
+      originZ: heroPos.z,
+      forwardX: Math.sin(heroFacingYaw),
+      forwardZ: Math.cos(heroFacingYaw),
+      range: spec.range,
+      arcHalfAngleRad: halfAngleRad,
+      minY: heroPos.y - 0.6,
+      maxY: heroPos.y + 3.0,
+    };
+
+    // 视觉与音效反馈（复用既有对象池，零运行期 Geometry/Material 分配）
+    if (!suppressVisuals) {
+      if (spec.kind === 'crit_finisher') {
+        this.feedback.spawnSwordSlash('HeavyAttack', heroPos, heroFacingYaw);
+        this.feedback.spawnBossWaterRipple(heroPos, spec.range * 0.95, 0.55);
+        this.audio.play('heavy_release', { isHeavy: true });
+      } else if (spec.skillId === 'skill_shield_bash') {
+        this.feedback.spawnShieldBlockFlash(heroPos, heroFacingYaw);
+        this.feedback.spawnBossWaterRipple(heroPos, spec.range * 0.72, 0.35);
+        this.audio.play('shield_block');
+      } else if (spec.skillId === 'skill_azure_thrust') {
+        this.feedback.spawnDodgeWind(heroPos, heroFacingYaw);
+        this.feedback.spawnSwordSlash('HeavyAttack', heroPos, heroFacingYaw);
+        this.audio.play('dodge_whoosh');
+        this.audio.play('sword_light', { comboStep: 3, isHeavy: true });
+      } else if (isFullCircle) {
+        this.feedback.spawnSwordSlash('Attack_3', heroPos, heroFacingYaw);
+        this.feedback.spawnSwordSlash('Attack_2', heroPos, heroFacingYaw + Math.PI);
+        this.feedback.spawnBossWaterRipple(heroPos, spec.range * 0.85, 0.45);
+        this.audio.play('heavy_release', { isHeavy: true });
+      } else {
+        this.feedback.spawnSwordSlash('HeavyAttack', heroPos, heroFacingYaw);
+        this.audio.play('sword_light', { comboStep: 3, isHeavy: true });
+      }
+    }
+
+    const hitSet = alreadyHitIds ?? new Set<string>();
+    const candidates = CombatCollision.detectHits(hitbox, this.targets, hitSet, collisionWorld);
+    const rng = this.hooks.critRng ?? Math.random;
+    let totalDamage = 0;
+    let critCount = 0;
+    let stunnedCount = 0;
+    const defeatedTargetIds: string[] = [];
+
+    for (const cand of candidates) {
+      hitSet.add(cand.target.id);
+      const isCrit =
+        spec.guaranteedCrit || (Boolean(this.hooks.enableRandomCrit) && rng() < this.heroCritRate);
+      const dmg = DamageCalculator.calculate({
+        baseAttack: this.heroAttack,
+        attackMultiplier: spec.damageMultiplier,
+        targetDefense: cand.target.defense,
+        isFrontBlocked: false,
+        critMultiplier: isCrit ? RPG_COMBAT_RULES.critDamageMultiplier : 1,
+        bonusMultiplier: this.heroOutgoingDamageMultiplier,
+      });
+
+      const knockback = spec.kind === 'crit_finisher' ? 1.25 : 0.78;
+      cand.target.applyDamage(dmg, heroPos, knockback, true);
+      this.totalHitsLanded += 1;
+      totalDamage += dmg.finalDamage;
+      if (isCrit) critCount += 1;
+      if (spec.kind === 'sword_skill' && dmg.finalDamage > 0) {
+        this.hooks.onCritGaugeGain?.(HERO_RULES.critGainPerHit);
+      }
+
+      let didStun = false;
+      const stunSec = spec.stunSec ?? 0;
+      if (stunSec > 0 && cand.target.isAlive() && cand.target.applyStun) {
+        didStun = cand.target.applyStun(stunSec);
+        if (didStun) {
+          stunnedCount += 1;
+        }
+      }
+
+      this.feedback.spawnHitImpact(cand.hitPoint, true);
+      this.audio.play('sword_hit', { comboStep: 3, isHeavy: true });
+
+      const safeDamage = Math.max(1, Math.round(dmg.finalDamage));
+      const stunTag = didStun ? ` · 眩晕${Number(stunSec.toFixed(2))}s` : '';
+      this.feedback.addPopup(
+        isCrit ? `${spec.name} 暴击 -${safeDamage}${stunTag}` : `${spec.name} -${safeDamage}${stunTag}`,
+        isCrit ? 'crit' : 'skill',
+        {
+          x: cand.target.position.x,
+          y: cand.target.position.y + cand.target.hitHeight + 0.24,
+          z: cand.target.position.z,
+        },
+        isCrit || didStun ? 1.15 : 0.95,
+      );
+
+      if (!cand.target.isAlive()) {
+        defeatedTargetIds.push(cand.target.id);
+        if (this.softLock.getLockedTargetId() === cand.target.id) {
+          this.softLock.clear();
+        }
+      }
+    }
+
+    if (!suppressVisuals || candidates.length > 0) {
+      const stunSummary =
+        stunnedCount > 0 && spec.stunSec
+          ? `，眩晕 ${stunnedCount} 个目标 ${Number(spec.stunSec.toFixed(2))}s`
+          : '';
+      this.setEventMessage(
+        candidates.length > 0
+          ? `释放「${spec.name}」命中 ${candidates.length} 个目标（总伤 ${totalDamage}${stunSummary}）`
+          : `释放「${spec.name}」`,
+      );
+    }
+
+    return {
+      hitCount: candidates.length,
+      totalDamage,
+      critCount,
+      stunnedCount,
+      defeatedTargetIds,
+    };
+  }
+
+  /**
    * 接收外部攻击（供测试脚本与木桩“试击测格挡”功能验证正面 65% 格挡减伤 / 背面无减伤 / 受击反馈）
    * 严格遵循规则：闪避无无敌帧，因此闪避中若被命中仍照常结算伤害。
    */
@@ -450,39 +831,99 @@ export class CombatController {
     heroPos: { x: number; y: number; z: number },
     heroFacingYaw: number,
   ): PlayerIncomingHitOutcome {
+    if (this.cinematicInvulnerable) {
+      return {
+        rawDamage: 0,
+        finalDamage: 0,
+        wasFrontBlocked: false,
+        wasBackAttack: false,
+        heroHpRemaining: this.heroHp,
+        heroMaxHp: this.heroMaxHp,
+        triggeredHitReact: false,
+        appliedCrowdControl: null,
+        resistedCrowdControl: Boolean(attack.crowdControl),
+      };
+    }
+
     const evalBlock = this.shieldCombat.evaluateIncomingAttack(
       heroPos,
       heroFacingYaw,
       attack.attackerPosition,
     );
 
-    const dmg = DamageCalculator.calculate({
-      baseAttack: attack.baseDamage,
+    const baseDmg = DamageCalculator.calculate({
+      baseAttack: attack.baseDamage * this.incomingDamageScale,
       attackMultiplier: 1.0,
       targetDefense: this.heroDefense,
       isFrontBlocked: evalBlock.effectiveBlock,
       blockDamageReduction: evalBlock.damageReduction,
     });
 
-    this.heroHp = Math.max(1, this.heroHp - dmg.finalDamage);
-    // 预留未来死亡系统钩子（本阶段不启用死亡，测试模式最低保底 1 HP 以便持续测试格挡）
-    if (this.heroHp <= 1 && this.hooks.onHeroHpDepleted) {
+    const hasFortitude = this.heroIncomingDamageReduction > 0.001;
+    const finalDamage =
+      baseDmg.finalDamage > 0 && hasFortitude
+        ? Math.max(1, Math.round(baseDmg.finalDamage * (1 - this.heroIncomingDamageReduction)))
+        : baseDmg.finalDamage;
+    const dmg = {
+      ...baseDmg,
+      finalDamage,
+    };
+
+    const minHpFloor = this.hooks.allowHeroDeath ? 0 : 1;
+    this.heroHp = Math.max(minHpFloor, this.heroHp - dmg.finalDamage);
+    this.hooks.onHeroHpChanged?.(this.heroHp, this.heroMaxHp);
+
+    if (
+      (this.hooks.allowHeroDeath ? this.heroHp <= 0 : this.heroHp <= 1) &&
+      this.hooks.onHeroHpDepleted &&
+      !this.heroDefeatedTriggered
+    ) {
+      if (this.hooks.allowHeroDeath) {
+        this.heroDefeatedTriggered = true;
+      }
       this.hooks.onHeroHpDepleted();
     }
 
     let triggeredHitReact = false;
+    let appliedCrowdControl: PlayerCrowdControlKind | null = null;
+    let resistedCrowdControl = false;
+
     if (evalBlock.effectiveBlock) {
       this.totalBlocksSucceeded += 1;
       this.blockImpactRemainingSec = this.blockImpactDurationSec;
       this.feedback.spawnShieldBlockFlash(heroPos, heroFacingYaw);
       this.audio.play('shield_block');
+      if (attack.crowdControl) {
+        resistedCrowdControl = true;
+      }
       this.feedback.addPopup(
-        `格挡 -${dmg.finalDamage} (-65%)`,
+        attack.crowdControl
+          ? `格挡免疫控制 -${dmg.finalDamage}`
+          : hasFortitude
+            ? `坚毅格挡 -${dmg.finalDamage}`
+            : `格挡 -${dmg.finalDamage} (-65%)`,
         'blocked',
         { x: heroPos.x, y: heroPos.y + 1.85, z: heroPos.z },
         1.05,
       );
-      this.setEventMessage(`盾牌正面格挡成功！伤害减免 65%（仅受 ${dmg.finalDamage} 点伤害）`);
+      this.setEventMessage(
+        attack.crowdControl
+          ? `盾牌正面格挡免疫「${attack.crowdControl.label}」（仅受 ${dmg.finalDamage} 点伤害）`
+          : hasFortitude
+            ? `坚毅护盾 + 盾牌格挡生效！仅受 ${dmg.finalDamage} 点伤害`
+            : `盾牌正面格挡成功！伤害减免 65%（仅受 ${dmg.finalDamage} 点伤害）`,
+      );
+    } else if (hasFortitude) {
+      this.feedback.spawnShieldBlockFlash(heroPos, heroFacingYaw);
+      this.audio.play('shield_block');
+      const pct = Math.round(this.heroIncomingDamageReduction * 100);
+      this.feedback.addPopup(
+        `坚毅 -${dmg.finalDamage} (-${pct}%)`,
+        'blocked',
+        { x: heroPos.x, y: heroPos.y + 1.85, z: heroPos.z },
+        1.0,
+      );
+      this.setEventMessage(`坚毅减伤 ${pct}% 生效！仅受 ${dmg.finalDamage} 点伤害`);
     } else {
       // 未格挡或背面被袭：进入短促受击反馈并中止当前出招（背面绝不误播正面格挡特效）
       this.swordCombat.cancelCurrentAttack();
@@ -503,6 +944,45 @@ export class CombatController {
       );
     }
 
+    // BOSS 控制技能结算（严格防连控：正面格挡免疫；免控保护期内免疫；坚毅减半时长；受控结束自动获得 8.5s 免控期）
+    if (attack.crowdControl && !evalBlock.effectiveBlock && this.heroHp > 0) {
+      if (this.activePlayerCc !== null || this.ccImmunityRemainingSec > 0.001) {
+        resistedCrowdControl = true;
+        this.feedback.addPopup(
+          '免控保护',
+          'blocked',
+          { x: heroPos.x, y: heroPos.y + 2.25, z: heroPos.z },
+          0.9,
+        );
+      } else {
+        const rawDur = Math.max(0.6, Math.min(2.4, attack.crowdControl.durationSec));
+        const effectiveDur = hasFortitude ? Number(Math.max(0.6, rawDur * 0.5).toFixed(2)) : rawDur;
+        this.activePlayerCc = {
+          kind: attack.crowdControl.kind,
+          label: attack.crowdControl.label,
+          remainingSec: effectiveDur,
+          durationSec: effectiveDur,
+        };
+        this.ccImmunityRemainingSec = effectiveDur + this.postCcImmunityWindowSec;
+        appliedCrowdControl = attack.crowdControl.kind;
+        if (attack.crowdControl.kind !== 'root') {
+          this.swordCombat.cancelCurrentAttack();
+          this.shieldCombat.reset();
+        }
+        this.feedback.addPopup(
+          `${attack.crowdControl.label} ${effectiveDur.toFixed(1)}s`,
+          'player_hit',
+          { x: heroPos.x, y: heroPos.y + 2.28, z: heroPos.z },
+          1.2,
+        );
+        this.setEventMessage(
+          attack.crowdControl.kind === 'root'
+            ? `陷入「${attack.crowdControl.label}」（${effectiveDur.toFixed(1)}s，无法移动但仍可攻击与格挡）`
+            : `陷入「${attack.crowdControl.label}」（${effectiveDur.toFixed(1)}s），解除后获得免控保护`,
+        );
+      }
+    }
+
     return {
       rawDamage: dmg.rawDamage,
       finalDamage: dmg.finalDamage,
@@ -511,6 +991,8 @@ export class CombatController {
       heroHpRemaining: this.heroHp,
       heroMaxHp: this.heroMaxHp,
       triggeredHitReact,
+      appliedCrowdControl,
+      resistedCrowdControl,
     };
   }
 
@@ -552,6 +1034,10 @@ export class CombatController {
     this.feedback.clear();
     this.hitReactRemainingSec = 0;
     this.blockImpactRemainingSec = 0;
+    this.activePlayerCc = null;
+    this.ccImmunityRemainingSec = 0;
+    this.cinematicInvulnerable = false;
+    this.cinematicAnimationOverride = null;
     this.lastChargingHeavy = false;
     this.lastHeavyChargeRatio = 0;
   }
@@ -577,6 +1063,8 @@ export class CombatController {
       lastEventMessage: this.lastEventMessage,
       softLockTargetId: lockedTarget ? lockedTarget.id : null,
       softLockTargetName: lockedTarget ? lockedTarget.name : null,
+      activePlayerCc: this.activePlayerCc,
+      ccImmunityRemainingSec: this.ccImmunityRemainingSec,
       targets: this.targets.map((t) => t.getSnapshot()),
       popups: this.feedback.getPopups(),
     });
@@ -590,6 +1078,10 @@ export class CombatController {
       target.dispose();
     }
     this.targets.length = 0;
+  }
+
+  notifyEventMessage(msg: string): void {
+    this.setEventMessage(msg);
   }
 
   private setEventMessage(msg: string): void {

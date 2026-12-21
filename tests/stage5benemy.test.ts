@@ -11,7 +11,10 @@ import {
 import type { AssetManifest, QualityTier } from '../src/data/types.ts';
 import { AssetManager } from '../src/engine/AssetManager.ts';
 import { CollisionWorld } from '../src/engine/collision/CollisionWorld.ts';
-import type { QualityRuntimeInfo } from '../src/engine/rendering/QualityManager.ts';
+import {
+  DRAW_DISTANCE_BY_TIER,
+  type QualityRuntimeInfo,
+} from '../src/engine/rendering/QualityManager.ts';
 import { SceneManager } from '../src/engine/rendering/SceneManager.ts';
 import { BossManager } from '../src/game/boss/BossManager.ts';
 import { CombatController } from '../src/game/combat/CombatController.ts';
@@ -37,7 +40,7 @@ function makeQuality(tier: QualityTier): QualityRuntimeInfo {
     device: tier === 'low' ? 'mobile' : 'pc',
     isSoftwareGl: false,
     gpuRenderer: 'node-test-static',
-    drawDistance: tier === 'low' ? 190 : tier === 'medium' ? 240 : tier === 'high' ? 300 : 360,
+    drawDistance: DRAW_DISTANCE_BY_TIER[tier],
     autoAdapt: false,
   };
 }
@@ -206,10 +209,11 @@ describe('PHASE 05-B-ENEMY — 湖泊秘境 12 只湖泡精灵扩充与生态分
     for (const zone of LAKE_SECRET_ZONE_ALLOCATION) {
       expect(zoneCounts.get(zone.zoneId)).toBe(zone.targetCount);
     }
-    expect(zoneCounts.get('zone_a_overlook')).toBe(2);
-    expect(zoneCounts.get('zone_b_shore')).toBe(3);
-    expect(zoneCounts.get('zone_c_bridge')).toBe(3);
-    expect(zoneCounts.get('zone_d_island_outer')).toBe(4);
+    expect(zoneCounts.get('zone_a_summit')).toBe(2);
+    expect(zoneCounts.get('zone_b_east_road')).toBe(3);
+    expect(zoneCounts.get('zone_c_north_west_road')).toBe(2);
+    expect(zoneCounts.get('zone_d_south_shore')).toBe(2);
+    expect(zoneCounts.get('zone_e_bridge_island')).toBe(3);
 
     const env = await setupLakeSecret12Env();
     expect(env.enemyManager.getSprites().length).toBe(12);
@@ -302,12 +306,12 @@ describe('PHASE 05-B-ENEMY — 湖泊秘境 12 只湖泡精灵扩充与生态分
     for (const sp of spawns) {
       checkSafeGroundPoint(sp.position.x, sp.position.z, 1.5);
 
-      // 校验世界边界余量 >= 15.0m 与深水安全距 >= 2.0m
+      // 校验世界边界余量 >= 15.0m（基于 PHASE A 盆地环山可游玩边界 x∈[-115,115], z∈[-95,130]）与深水安全距 >= 2.0m
       const boundMargin = Math.min(
-        sp.position.x - -62,
-        62 - sp.position.x,
-        sp.position.z - -44,
-        68 - sp.position.z,
+        sp.position.x - -115,
+        115 - sp.position.x,
+        sp.position.z - -95,
+        130 - sp.position.z,
       );
       expect(boundMargin).toBeGreaterThanOrEqual(15.0);
       for (let deg = 0; deg < 360; deg += 30) {
@@ -420,7 +424,7 @@ describe('PHASE 05-B-ENEMY — 湖泊秘境 12 只湖泡精灵扩充与生态分
 
     // 验证拉脱 leash 后平滑回归巡逻中心且绝不进入深水区
     const s01 = env.enemyManager.getSpriteById('lake_sprite_01')!;
-    const lureHero = { x: s01.patrolCenter.x, y: s01.position.y, z: s01.patrolCenter.z + 5.0 };
+    const lureHero = { x: s01.patrolCenter.x, y: s01.position.y, z: s01.patrolCenter.z - 2.0 };
     for (let step = 0; step < 35; step += 1) {
       s01.stepAI({
         dtSec: 0.05,
@@ -432,7 +436,7 @@ describe('PHASE 05-B-ENEMY — 湖泊秘境 12 只湖泡精灵扩充与生态分
         allSprites: sprites,
       });
     }
-    const outOfLeashHero = { x: s01.patrolCenter.x, y: 1.4, z: s01.patrolCenter.z + s01.leashRadius + 10 };
+    const outOfLeashHero = { x: s01.patrolCenter.x, y: s01.position.y, z: s01.patrolCenter.z + s01.leashRadius + 10 };
     let minReturnHomeDist = Infinity;
     for (let step = 0; step < 120; step += 1) {
       s01.stepAI({

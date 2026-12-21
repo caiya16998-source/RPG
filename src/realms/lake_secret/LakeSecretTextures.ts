@@ -10,6 +10,7 @@ export interface LakeSecretTextureBundle {
   barkColor: THREE.Texture;
   barkBump: THREE.Texture;
   foliageColor: THREE.Texture;
+  cliffRockColor: THREE.Texture;
   applyAnisotropy(maxAnisotropy: number): void;
   dispose(): void;
 }
@@ -382,6 +383,68 @@ export function createLakeSecretTextureBundle(initialAnisotropy = 4): LakeSecret
     [236, 239, 233, 255],
   );
 
+  // 6. 盆地峭壁层理岩石微纹理（与 grassColor 明度对齐的中性微暖灰基底，保留岩层、石块与裂缝细节，避免与顶点色二次压暗或偏蓝）
+  const cliffRockColor = createCanvasOrFallback(
+    256,
+    THREE.SRGBColorSpace,
+    1,
+    1,
+    (ctx, s) => {
+      const rand = seededRand(611);
+      ctx.fillStyle = '#E5E4DF';
+      ctx.fillRect(0, 0, s, s);
+
+      // 水平沉积岩层色带（自然中性层理感）
+      for (let i = 0; i < 28; i += 1) {
+        const y = rand() * s;
+        const h = 5 + rand() * 14;
+        const light = rand() > 0.48;
+        ctx.fillStyle = light ? 'rgba(248, 247, 244, 0.22)' : 'rgba(182, 180, 174, 0.24)';
+        for (const oy of [-s, 0, s]) {
+          ctx.fillRect(0, y + oy, s, h);
+        }
+      }
+
+      // 不规则岩块切面斑块
+      for (let i = 0; i < 72; i += 1) {
+        const x = rand() * s;
+        const y = rand() * s;
+        const w = 14 + rand() * 34;
+        const h = 8 + rand() * 18;
+        const dark = rand() > 0.45;
+        ctx.fillStyle = dark ? 'rgba(168, 166, 160, 0.22)' : 'rgba(244, 243, 238, 0.20)';
+        for (const ox of [-s, 0, s]) {
+          for (const oy of [-s, 0, s]) {
+            ctx.beginPath();
+            ctx.roundRect(x + ox, y + oy, w, h, 4);
+            ctx.fill();
+          }
+        }
+      }
+
+      // 细微岩缝与矿石颗粒
+      ctx.lineCap = 'round';
+      for (let i = 0; i < 90; i += 1) {
+        const x = rand() * s;
+        const y = rand() * s;
+        const dx = (rand() - 0.5) * 34;
+        const dy = (rand() - 0.5) * 14;
+        ctx.strokeStyle =
+          rand() > 0.3 ? 'rgba(124, 122, 117, 0.28)' : 'rgba(250, 249, 246, 0.24)';
+        ctx.lineWidth = 1.0 + rand() * 1.4;
+        for (const ox of [-s, 0, s]) {
+          for (const oy of [-s, 0, s]) {
+            ctx.beginPath();
+            ctx.moveTo(x + ox, y + oy);
+            ctx.lineTo(x + ox + dx, y + oy + dy);
+            ctx.stroke();
+          }
+        }
+      }
+    },
+    [229, 228, 223, 255],
+  );
+
   const allTextures: THREE.Texture[] = [
     grassColor,
     grassBump,
@@ -392,6 +455,7 @@ export function createLakeSecretTextureBundle(initialAnisotropy = 4): LakeSecret
     barkColor,
     barkBump,
     foliageColor,
+    cliffRockColor,
   ];
 
   const applyAnisotropy = (maxAnisotropy: number) => {
@@ -416,6 +480,7 @@ export function createLakeSecretTextureBundle(initialAnisotropy = 4): LakeSecret
     barkColor,
     barkBump,
     foliageColor,
+    cliffRockColor,
     applyAnisotropy,
     dispose() {
       for (const tex of allTextures) {

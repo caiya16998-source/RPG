@@ -1,94 +1,195 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import type { RealmVisualTheme } from '../../data/types.ts';
+import type { QualityTier, RealmVisualTheme } from '../../data/types.ts';
 import type { QualityRuntimeInfo } from './QualityManager.ts';
+import { DEFAULT_SUN_DIRECTION } from './LightingManager.ts';
+import {
+  createSkyAndCloudsSystem,
+  type SkyAndCloudsSystemHandle,
+} from './SkyAndCloudsSystem.ts';
+
+/** 四档 FogExp2 指数雾密度基准常量（PHASE B-02-C 仅做常量结构化，严格保持原值不变） */
+export const FOG_DENSITY_BY_TIER = {
+  low: 0.0038,
+  medium: 0.0032,
+  high: 0.0027,
+  ultra: 0.0024,
+} as const satisfies Readonly<Record<QualityTier, number>>;
+
+export type EnvironmentReflectionMode = 'outdoor_sky' | 'room_legacy';
+
+export interface OutdoorEnvironmentMetrics {
+  readonly mode: EnvironmentReflectionMode;
+  readonly environmentIntensity: number;
+  readonly skyZenithHex: string;
+  readonly skyHorizonHex: string;
+  readonly groundMeadowHex: string;
+  readonly lakeBounceHex: string;
+  readonly sunDirection: readonly [number, number, number];
+}
 
 /**
- * 环境与天空管理器：
- * - 生成零外部依赖的 PMREM 室内外通用反射环境贴图（避免金属与水面暗淡）；
- * - 构建明快梦幻的渐变天空穹顶与柔和云朵光晕；
- * - 配置与地平线色彩一致的环境雾效。
+ * 构建轻量级室外晴空-草地-湖泊环境反射源场景（供 PMREMGenerator 一次性烘焙立方体反射贴图）：
+ * - 替代纯室内摄影棚风格的 RoomEnvironment，消除灰白洗淡感；
+ * - 顶部晴空蓝 + 地平线澄明薄雾 + 与主方向光 1:1 对齐的暖阳高光瓣 + 底部草地与碧水弹射反射；
+ * - 仅包含 1 个低面数内翻渐变球体，烘焙完成后立即销毁，零运行时 Draw Call 开销。
+ */
+export function buildOutdoorEnvironmentScene(
+  theme: RealmVisualTheme,
+  sunDirection: THREE.Vector3,
+): { scene: THREE.Scene; dispose: () => void } {
+  const envScene = new THREE.Scene();
+
+  const zenith = new THREE.Color(theme.skyTop).lerp(new THREE.Color('#3E9DE2'), 0.35);
+  const horizon = new THREE.Color(theme.skyBottom).lerp(new THREE.Color('#C4E8FF'), 0.5);
+  const sunTint = new THREE.Color(theme.sunColor).lerp(new THREE.Color('#FFE8B2'), 0.45);
+  const meadowBounce = new THREE.Color(theme.groundTint).lerp(new THREE.Color('#3F7A4C'), 0.55);
+  const lakeBounce = new THREE.Color(theme.waterColor).lerp(new THREE.Color('#278EA8'), 0.6);
+  const rockRimBounce = new THREE.Color('#7C8994');
+
+  const sphereGeo = new THREE.SphereGeometry(24, 24, 16);
+  const sphereMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    toneMapped: false,
+    uniforms: {
+      uZenith: { value: zenith },
+      uHorizon: { value: horizon },
+      uSunColor: { value: sunTint },
+      uSunDir: { value: sunDirection.clone().normalize() },
+      uMeadow: { value: meadowBounce },
+      uLake: { value: lakeBounce },
+      uRockRim: { value: rockRimBounce },
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vDir;
+      void main() {
+        vDir = normalize(position);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uZenith;
+      uniform vec3 uHorizon;
+      uniform vec3 uSunColor;
+      uniform vec3 uSunDir;
+      uniform vec3 uMeadow;
+      uniform vec3 uLake;
+      uniform vec3 uRockRim;
+      varying vec3 vDir;
+
+      void main() {
+        vec3 d = normalize(vDir);
+        float y = d.y;
+
+        // 上半球：晴空天光过渡（保留饱和天空蓝供金属剑盾与水面反射）
+        vec3 skyCol = mix(uHorizon, uZenith, smoothstep(0.0, 0.72, max(y, 0.0)));
+
+        // 下半球：近地平线暖灰岩壁反射 -> 中段草地绿弹射 -> 底部碧蓝湖水弹射
+        float downT = clamp(-y, 0.0, 1.0);
+        vec3 groundCol = mix(uRockRim, uMeadow, smoothstep(0.0, 0.35, downT));
+        groundCol = mix(groundCol, uLake, smoothstep(0.32, 0.92, downT) * 0.55);
+
+        // 地平线柔和衔接（避免生硬分割线）
+        vec3 col = mix(groundCol, skyCol, smoothstep(-0.08, 0.1, y));
+
+        // 太阳方向高光瓣（为金属、湿岩与木桥铜饰提供自然暖阳镜面反射，不过曝）
+        float sunDot = max(dot(d, normalize(uSunDir)), 0.0);
+        col += uSunColor * (pow(sunDot, 12.0) * 0.45 + pow(sunDot, 96.0) * 1.45);
+
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+
+  const envSphere = new THREE.Mesh(sphereGeo, sphereMat);
+  envScene.add(envSphere);
+
+  return {
+    scene: envScene,
+    dispose() {
+      sphereGeo.dispose();
+      sphereMat.dispose();
+      envScene.clear();
+    },
+  };
+}
+
+/**
+ * 环境与天空管理器（PHASE B-01 升级版）：
+ * - 生成室外晴空-草地-湖泊 PMREM 环境反射贴图（并保留 room_legacy 对照回退能力）；
+ * - 将天空穹顶 uSunDir 与 LightingManager 主平行光方向 1:1 统一；
+ * - 配置与地平线色彩一致的环境雾效与童话白云群。
  */
 export class EnvironmentManager {
   private readonly scene: THREE.Scene;
   private envRenderTarget: THREE.WebGLRenderTarget | null = null;
-  private skyMesh: THREE.Mesh | null = null;
-  private skyMaterial: THREE.ShaderMaterial | null = null;
-  private readonly cloudsGroup = new THREE.Group();
+  private skyAndClouds: SkyAndCloudsSystemHandle | null = null;
+  private readonly sunDirection = new THREE.Vector3();
+  private readonly reflectionMode: EnvironmentReflectionMode;
+  private readonly metrics: OutdoorEnvironmentMetrics;
 
   constructor(
     renderer: THREE.WebGLRenderer,
     scene: THREE.Scene,
     theme: RealmVisualTheme,
     qualityInfo: QualityRuntimeInfo,
+    options?: {
+      sunDirection?: THREE.Vector3;
+      reflectionMode?: EnvironmentReflectionMode;
+    },
   ) {
     this.scene = scene;
-    this.cloudsGroup.name = 'fairytale_clouds';
+    this.sunDirection
+      .copy(options?.sunDirection ?? DEFAULT_SUN_DIRECTION)
+      .normalize();
+    this.reflectionMode = options?.reflectionMode ?? 'outdoor_sky';
 
-    // 1. PMREM 环境反射贴图（调至 0.42 保留金属/晶石立体高光，同时防止草地与石面被白光洗淡）
+    // 1. PMREM 环境反射贴图（默认使用室外晴空-草地-湖泊环境，保留 room_legacy 对照模式）
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    const roomEnv = new RoomEnvironment();
-    this.envRenderTarget = pmremGenerator.fromScene(roomEnv, 0.04);
+    if (this.reflectionMode === 'outdoor_sky') {
+      const outdoorEnv = buildOutdoorEnvironmentScene(theme, this.sunDirection);
+      this.envRenderTarget = pmremGenerator.fromScene(outdoorEnv.scene, 0.035);
+      outdoorEnv.dispose();
+      scene.environmentIntensity = 0.50;
+    } else {
+      const roomEnv = new RoomEnvironment();
+      this.envRenderTarget = pmremGenerator.fromScene(roomEnv, 0.04);
+      roomEnv.dispose();
+      scene.environmentIntensity = 0.42;
+    }
     scene.environment = this.envRenderTarget.texture;
-    scene.environmentIntensity = 0.42;
-    roomEnv.dispose();
     pmremGenerator.dispose();
 
-    // 2. 渐变天空穹顶（晴朗梦幻澄澈天蓝 + 柔和地平线薄雾，确保远景雪山峰顶清晰分离）
-    const skyGeo = new THREE.SphereGeometry(260, 28, 18);
-    this.skyMaterial = new THREE.ShaderMaterial({
-      side: THREE.BackSide,
-      depthWrite: false,
-      fog: false,
-      uniforms: {
-        uTopColor: { value: new THREE.Color('#238CE0') },
-        uMidColor: { value: new THREE.Color('#64C7F8') },
-        uHorizonColor: { value: new THREE.Color('#C8ECFF') },
-        uSunColor: { value: new THREE.Color('#FFF2CA') },
-        uSunDir: { value: new THREE.Vector3(0.46, 0.62, 0.34).normalize() },
-      },
-      vertexShader: /* glsl */ `
-        varying vec3 vWorldDir;
-        void main() {
-          vec4 wp = modelMatrix * vec4(position, 1.0);
-          vWorldDir = normalize(position);
-          gl_Position = projectionMatrix * viewMatrix * wp;
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        uniform vec3 uTopColor;
-        uniform vec3 uMidColor;
-        uniform vec3 uHorizonColor;
-        uniform vec3 uSunColor;
-        uniform vec3 uSunDir;
-        varying vec3 vWorldDir;
+    this.metrics = {
+      mode: this.reflectionMode,
+      environmentIntensity: scene.environmentIntensity,
+      skyZenithHex: theme.skyTop,
+      skyHorizonHex: theme.skyBottom,
+      groundMeadowHex: theme.groundTint,
+      lakeBounceHex: theme.waterColor,
+      sunDirection: [this.sunDirection.x, this.sunDirection.y, this.sunDirection.z],
+    };
 
-        void main() {
-          vec3 dir = normalize(vWorldDir);
-          float h = clamp(dir.y, 0.0, 1.0);
-          vec3 sky = mix(uHorizonColor, uMidColor, smoothstep(0.0, 0.28, h));
-          sky = mix(sky, uTopColor, smoothstep(0.22, 0.85, h));
-
-          float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
-          float sunGlow = pow(sunDot, 16.0) * 0.28 + pow(sunDot, 220.0) * 0.72;
-          sky += uSunColor * sunGlow;
-
-          gl_FragColor = vec4(sky, 1.0);
-        }
-      `,
-    });
-
-    this.skyMesh = new THREE.Mesh(skyGeo, this.skyMaterial);
-    this.skyMesh.name = 'sky_dome';
-    this.skyMesh.frustumCulled = false;
-    scene.add(this.skyMesh);
-
-    // 3. 蓬松童话立体白云群
-    this.buildFairytaleClouds();
-    scene.add(this.cloudsGroup);
+    // 2 & 3. PHASE B-02-B：委托独立模块构建 r187 大气散射天空穹顶与双层动态云（1 Draw Call / 四档实例控制）
+    this.skyAndClouds = createSkyAndCloudsSystem(this.sunDirection, qualityInfo, theme);
+    scene.add(this.skyAndClouds.sky.mesh);
+    scene.add(this.skyAndClouds.clouds.group);
 
     scene.background = new THREE.Color('#C2E8FF');
     this.applyQuality(qualityInfo, theme);
+  }
+
+  getSunDirection(out = new THREE.Vector3()): THREE.Vector3 {
+    return out.copy(this.sunDirection);
+  }
+
+  getEnvironmentMetrics(): OutdoorEnvironmentMetrics {
+    return this.metrics;
+  }
+
+  getSkyAndClouds(): SkyAndCloudsSystemHandle | null {
+    return this.skyAndClouds;
   }
 
   applyQuality(info: QualityRuntimeInfo, theme?: RealmVisualTheme): void {
@@ -97,111 +198,33 @@ export class EnvironmentManager {
       (this.scene.fog instanceof THREE.FogExp2
         ? `#${this.scene.fog.color.getHexString()}`
         : '#C4E9FF');
-    const density =
-      info.tier === 'low'
-        ? 0.0038
-        : info.tier === 'medium'
-          ? 0.0032
-          : info.tier === 'high'
-            ? 0.0027
-            : 0.0024;
-    this.scene.fog = new THREE.FogExp2(fogColor, density);
-    this.cloudsGroup.visible = true;
+    const density = FOG_DENSITY_BY_TIER[info.tier];
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.color.set(fogColor);
+      this.scene.fog.density = density;
+    } else {
+      this.scene.fog = new THREE.FogExp2(fogColor, density);
+    }
+    if (this.skyAndClouds) {
+      this.skyAndClouds.clouds.group.visible = true;
+      this.skyAndClouds.applyQuality(info, theme);
+    }
   }
 
   update(dt: number, cameraPos: THREE.Vector3): void {
-    if (this.skyMesh) {
-      this.skyMesh.position.set(cameraPos.x, 0, cameraPos.z);
-    }
-    this.cloudsGroup.rotation.y += dt * 0.0045;
+    this.skyAndClouds?.update(dt, cameraPos);
   }
 
   dispose(): void {
-    if (this.skyMesh) {
-      this.scene.remove(this.skyMesh);
-      this.skyMesh.geometry.dispose();
-      this.skyMaterial?.dispose();
-      this.skyMesh = null;
-      this.skyMaterial = null;
+    if (this.skyAndClouds) {
+      this.skyAndClouds.dispose();
+      this.skyAndClouds = null;
     }
-
-    this.cloudsGroup.traverse((obj) => {
-      const mesh = obj as THREE.Mesh;
-      if (mesh.isMesh) {
-        mesh.geometry.dispose();
-        if (Array.isArray(mesh.material)) {
-          mesh.material.forEach((m) => m.dispose());
-        } else {
-          mesh.material.dispose();
-        }
-      }
-    });
-    this.scene.remove(this.cloudsGroup);
-    this.cloudsGroup.clear();
 
     if (this.envRenderTarget) {
       this.envRenderTarget.dispose();
       this.envRenderTarget = null;
     }
     this.scene.environment = null;
-  }
-
-  private buildFairytaleClouds(): void {
-    const cloudMat = new THREE.MeshStandardMaterial({
-      color: '#FFFFFF',
-      roughness: 0.92,
-      metalness: 0.0,
-      emissive: '#E0F2FE',
-      emissiveIntensity: 0.25,
-    });
-    const puffGeo = new THREE.IcosahedronGeometry(1, 2);
-
-    const cloudAnchors: Array<{ x: number; y: number; z: number; scale: number }> = [
-      { x: -65, y: 42, z: -95, scale: 8.5 },
-      { x: 18, y: 48, z: -118, scale: 11.0 },
-      { x: 78, y: 40, z: -86, scale: 8.0 },
-      { x: -92, y: 38, z: -20, scale: 7.2 },
-      { x: 96, y: 44, z: 12, scale: 9.0 },
-      { x: -34, y: 46, z: -135, scale: 9.5 },
-      { x: 52, y: 50, z: -140, scale: 10.2 },
-      { x: -12, y: 44, z: 98, scale: 8.4 },
-    ];
-
-    const puffOffsets: Array<[number, number, number, number]> = [
-      [0, 0, 0, 1.0],
-      [-0.85, -0.15, 0.12, 0.76],
-      [0.92, -0.1, -0.08, 0.8],
-      [0.25, 0.35, 0.15, 0.72],
-      [-0.35, 0.28, -0.2, 0.66],
-    ];
-
-    const totalInstances = cloudAnchors.length * puffOffsets.length;
-    const instanced = new THREE.InstancedMesh(puffGeo, cloudMat, totalInstances);
-    const dummy = new THREE.Object3D();
-    let idx = 0;
-
-    for (const anchor of cloudAnchors) {
-      for (const [ox, oy, oz, s] of puffOffsets) {
-        dummy.position.set(
-          anchor.x + ox * anchor.scale,
-          anchor.y + oy * anchor.scale * 0.55,
-          anchor.z + oz * anchor.scale,
-        );
-        dummy.scale.set(
-          anchor.scale * s * 1.15,
-          anchor.scale * s * 0.58,
-          anchor.scale * s * 0.88,
-        );
-        dummy.rotation.set(0, (idx * 0.7) % Math.PI, 0);
-        dummy.updateMatrix();
-        instanced.setMatrixAt(idx, dummy.matrix);
-        idx += 1;
-      }
-    }
-
-    instanced.instanceMatrix.needsUpdate = true;
-    instanced.computeBoundingSphere();
-    instanced.frustumCulled = false;
-    this.cloudsGroup.add(instanced);
   }
 }

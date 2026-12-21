@@ -24,19 +24,43 @@ import {
 import type { AssetManifest } from '../src/data/types.ts';
 
 describe('Stage 2: Data Architecture & Design Rule Invariants', () => {
-  it('defines exactly 10 realms ending at 天空之境 with only 湖泊秘境 implemented in v1', () => {
+  it('defines exactly 10 realms ending at 天空之境 with 湖泊秘境, 天瀑山谷, 晶露森林 and 琥珀风谷 implemented', () => {
     expect(DREAMLAND_REALMS).toHaveLength(10);
     expect(DREAMLAND_REALMS[0].id).toBe('lake_secret');
     expect(DREAMLAND_REALMS[0].name).toBe('湖泊秘境');
     expect(DREAMLAND_REALMS[0].implemented).toBe(true);
 
+    const ninthRealm = DREAMLAND_REALMS[8];
+    expect(ninthRealm.order).toBe(9);
+    expect(ninthRealm.id).toBe('sky_realm');
+    expect(ninthRealm.name).toBe('天空之境');
+    expect(ninthRealm.implemented).toBe(true);
+
     const lastRealm = DREAMLAND_REALMS[DREAMLAND_REALMS.length - 1];
-    expect(lastRealm.id).toBe('sky_realm');
-    expect(lastRealm.name).toBe('天空之境');
+    expect(lastRealm.order).toBe(10);
+    expect(lastRealm.name).toBe('天空神殿');
     expect(lastRealm.isFinalRealm).toBe(true);
+    expect(lastRealm.implemented).toBe(true);
 
     const implementedRealms = DREAMLAND_REALMS.filter((r) => r.implemented);
-    expect(implementedRealms.map((r) => r.id)).toEqual(['lake_secret']);
+    expect(implementedRealms.map((r) => r.id)).toEqual([
+      'lake_secret',
+      'whisper_meadow',
+      'crystal_grove',
+      'amber_canyon',
+      'frost_mirror',
+      'moonlit_marsh',
+      'coral_coast',
+      'starlight_ruins',
+      'sky_realm',
+      'cloud_terrace',
+    ]);
+    expect(DREAMLAND_REALMS[5].order).toBe(6);
+    expect(DREAMLAND_REALMS[5].name).toBe('冰冠堡垒');
+    expect(DREAMLAND_REALMS[6].order).toBe(7);
+    expect(DREAMLAND_REALMS[6].name).toBe('碧海群岛');
+    expect(DREAMLAND_REALMS[7].order).toBe(8);
+    expect(DREAMLAND_REALMS[7].name).toBe('星沙圣域');
 
     // Difficulty increases strictly across all 10 realms
     for (let i = 1; i < DREAMLAND_REALMS.length; i += 1) {
@@ -279,7 +303,7 @@ describe('Stage 2: Express Online Verification API', () => {
   });
 });
 
-describe('Stage 2: NetworkGuard Mandatory Online & Disconnect Protection', () => {
+describe('Stage 2 (Offline-First Updated): Optional Service Probe Non-Blocking Contract', () => {
   it('compares semantic versions accurately', () => {
     expect(compareSemver('0.2.0', '0.2.0')).toBe(0);
     expect(compareSemver('0.2.1', '0.2.0')).toBe(1);
@@ -287,15 +311,27 @@ describe('Stage 2: NetworkGuard Mandatory Online & Disconnect Protection', () =>
     expect(compareSemver('1.0.0', '0.9.9')).toBe(1);
   });
 
-  it('blocks entry when offline or version incompatible', async () => {
-    const offlineGuard = new NetworkGuard({
-      fetchFn: vi.fn().mockRejectedValue(new Error('network error')),
+  it('allows immediate offline play on startup without calling fetch or blocking', async () => {
+    const fetchSpy = vi.fn().mockRejectedValue(new Error('network error'));
+    const protectSpy = vi.fn();
+    const guard = new NetworkGuard({
+      fetchFn: fetchSpy as typeof fetch,
+      onEmergencyProtect: protectSpy,
     });
-    const okOffline = await offlineGuard.verifyBootstrap();
+
+    // start() 不再发起强制启动校验、不阻塞、不触发紧急保护
+    guard.start();
+    expect(guard.getSnapshot().hasVerifiedOnce).toBe(true);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(protectSpy).not.toHaveBeenCalled();
+
+    // 手动触发可选探测失败时仍保持非阻塞可用状态
+    const okOffline = await guard.verifyBootstrap();
     expect(okOffline).toBe(false);
-    expect(offlineGuard.getSnapshot().status).toBe('offline');
-    expect(offlineGuard.getSnapshot().hasVerifiedOnce).toBe(false);
-    offlineGuard.dispose();
+    expect(guard.getSnapshot().status).toBe('offline');
+    expect(guard.getSnapshot().hasVerifiedOnce).toBe(true);
+    expect(protectSpy).not.toHaveBeenCalled();
+    guard.dispose();
 
     const outdatedGuard = new NetworkGuard({
       clientVersion: '0.1.0',
@@ -319,10 +355,11 @@ describe('Stage 2: NetworkGuard Mandatory Online & Disconnect Protection', () =>
     const okOutdated = await outdatedGuard.verifyBootstrap();
     expect(okOutdated).toBe(false);
     expect(outdatedGuard.getSnapshot().status).toBe('incompatible');
+    expect(outdatedGuard.getSnapshot().hasVerifiedOnce).toBe(true);
     outdatedGuard.dispose();
   });
 
-  it('triggers emergency progress protection on mid-session disconnect and resumes on reconnect', async () => {
+  it('never pauses or triggers emergency protect on mid-session disconnect', async () => {
     const onProtect = vi.fn();
     const onReconnected = vi.fn();
     let shouldFail = false;
@@ -363,17 +400,18 @@ describe('Stage 2: NetworkGuard Mandatory Online & Disconnect Protection', () =>
     expect(await guard.verifyBootstrap()).toBe(true);
     expect(guard.getSnapshot().status).toBe('online');
 
-    // Simulate network drop during heartbeat
+    // Simulate network drop during manual ping — must NOT trigger pause/protect or disconnected overlay
     shouldFail = true;
     expect(await guard.checkHeartbeat()).toBe(false);
-    expect(guard.getSnapshot().status).toBe('disconnected');
-    expect(onProtect).toHaveBeenCalledTimes(1);
+    expect(guard.getSnapshot().status).toBe('offline');
+    expect(guard.getSnapshot().hasVerifiedOnce).toBe(true);
+    expect(onProtect).not.toHaveBeenCalled();
 
-    // Simulate network restored
+    // Optional recovery still works when explicitly called
     shouldFail = false;
     expect(await guard.verifyBootstrap()).toBe(true);
     expect(guard.getSnapshot().status).toBe('online');
-    expect(onReconnected).toHaveBeenCalledTimes(1);
+    expect(onReconnected).toHaveBeenCalledTimes(2);
 
     guard.dispose();
   });

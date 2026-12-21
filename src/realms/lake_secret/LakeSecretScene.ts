@@ -53,6 +53,104 @@ interface FoliageBatch {
   mesh: THREE.InstancedMesh;
   maxCount: number;
   minRatio: number;
+  minShadowTier?: 'medium' | 'high';
+}
+
+interface FoliageWindConfig {
+  minHeight: number;
+  heightSpan: number;
+  amplitude: number;
+  frequency: number;
+  cacheKey: string;
+}
+
+interface FoliageSharedUniforms {
+  uWindTime: { value: number };
+  uWindStrength: { value: number };
+  uWindDir: { value: THREE.Vector2 };
+  uShadowFocus: { value: THREE.Vector3 };
+  uShadowCullRadiusSq: { value: number };
+  uHeroFocus: { value: THREE.Vector3 };
+}
+
+/**
+ * PHASE B-03-D-04-B：树冠局部遮挡淡出集中配置
+ * - 目标锚点：playerModel.root.position + (0, 1.05, 0)
+ * - 视线胶囊内径 0.72m / 外径 1.55m，maxFade = 1.0（中心完全镂空）
+ * - 距离门控：18.5m 内完整淡出，18.5m~22.0m 平滑衰减，22.0m 外不再镂空
+ */
+export const CANOPY_DITHER_CONFIG = {
+  heroAnchorOffsetY: 1.05,
+  innerRadius: 0.72,
+  outerRadius: 1.55,
+  gateStartDist: 18.5,
+  gateEndDist: 22.0,
+  endFadeIn: 0.04,
+  endFadeOutStart: 0.92,
+  maxFade: 1.0,
+} as const;
+
+function smoothstepJS(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / Math.max(1e-6, edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+function bayer2Index(x: number, y: number): number {
+  return 2 * x + 3 * y - 4 * x * y;
+}
+
+/**
+ * 经典 8×8 Bayer 有序抖动索引（0..63 唯一整数，纯算术无查找表/无位运算，与 GLSL 实现严格一致）
+ */
+export function computeBayer8x8Index(pixelX: number, pixelY: number): number {
+  const px = ((Math.floor(pixelX) % 8) + 8) % 8;
+  const py = ((Math.floor(pixelY) % 8) + 8) % 8;
+  const b0 = bayer2Index(px % 2, py % 2);
+  const b1 = bayer2Index(Math.floor(px * 0.5) % 2, Math.floor(py * 0.5) % 2);
+  const b2 = bayer2Index(Math.floor(px * 0.25), Math.floor(py * 0.25));
+  return b0 * 16 + b1 * 4 + b2;
+}
+
+/**
+ * 归一化 8×8 Bayer 有序阈值（严格落在 (0, 1) 内，fade=0 零裁剪，fade=1 64/64 全镂空）
+ */
+export function computeBayer8x8Threshold(pixelX: number, pixelY: number): number {
+  return (computeBayer8x8Index(pixelX, pixelY) + 0.5) / 64.0;
+}
+
+/**
+ * 与树冠片元着色器严格一致的视线胶囊淡出权重计算（供专项测试与数值核验复用）
+ */
+export function computeCanopyDitherFade(
+  worldPos: { x: number; y: number; z: number },
+  cameraPos: { x: number; y: number; z: number },
+  heroAnchor: { x: number; y: number; z: number },
+): number {
+  const segX = heroAnchor.x - cameraPos.x;
+  const segY = heroAnchor.y - cameraPos.y;
+  const segZ = heroAnchor.z - cameraPos.z;
+  const segLenSq = Math.max(segX * segX + segY * segY + segZ * segZ, 0.0001);
+  const camDist = Math.sqrt(segLenSq);
+  const distGate =
+    1.0 - smoothstepJS(CANOPY_DITHER_CONFIG.gateStartDist, CANOPY_DITHER_CONFIG.gateEndDist, camDist);
+  if (distGate <= 0.001) return 0;
+
+  const toFragX = worldPos.x - cameraPos.x;
+  const toFragY = worldPos.y - cameraPos.y;
+  const toFragZ = worldPos.z - cameraPos.z;
+  const proj = (toFragX * segX + toFragY * segY + toFragZ * segZ) / segLenSq;
+  if (proj <= 0 || proj >= 1) return 0;
+
+  const dx = toFragX - segX * proj;
+  const dy = toFragY - segY * proj;
+  const dz = toFragZ - segZ * proj;
+  const radialDist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+  const radialMask =
+    1.0 - smoothstepJS(CANOPY_DITHER_CONFIG.innerRadius, CANOPY_DITHER_CONFIG.outerRadius, radialDist);
+  const endMask =
+    smoothstepJS(0.0, CANOPY_DITHER_CONFIG.endFadeIn, proj) *
+    (1.0 - smoothstepJS(CANOPY_DITHER_CONFIG.endFadeOutStart, 1.0, proj));
+  return Math.min(CANOPY_DITHER_CONFIG.maxFade, radialMask * endMask * distGate);
 }
 
 interface AtmosphericMotesHandle {
@@ -60,6 +158,240 @@ interface AtmosphericMotesHandle {
   maxCount: number;
   update(elapsedSec: number): void;
   applyQuality(preset: QualityPreset): void;
+}
+
+const WIND_STRENGTH_BY_TIER: Record<QualityPreset['tier'], number> = {
+  low: 0.0,
+  medium: 0.52,
+  high: 0.85,
+  ultra: 1.0,
+};
+
+function buildWindVertexSnippet(cfg: FoliageWindConfig): string {
+  const minH = cfg.minHeight.toFixed(3);
+  const spanH = Math.max(0.05, cfg.heightSpan).toFixed(3);
+  const amp = cfg.amplitude.toFixed(4);
+  const freq = cfg.frequency.toFixed(3);
+  const gustFreq = (cfg.frequency * 0.43).toFixed(3);
+  return `
+  if (uWindStrength > 0.001) {
+    vec3 windInstPos = vec3(0.0);
+    #ifdef USE_INSTANCING
+      windInstPos = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
+    #endif
+    float windH = clamp((position.y - ${minH}) / ${spanH}, 0.0, 1.0);
+    float windBend = windH * windH;
+    float windPhase = dot(windInstPos.xz, vec2(0.11, 0.085)) + position.x * 0.45 + position.z * 0.35;
+    float windPrimary = sin(uWindTime * ${freq} + windPhase);
+    float windGust = sin(uWindTime * ${gustFreq} + dot(windInstPos.xz, uWindDir) * 0.055 + 1.4);
+    float windSway = (windPrimary * 0.72 + windGust * 0.28) * ${amp} * uWindStrength * windBend;
+    transformed.x += uWindDir.x * windSway;
+    transformed.z += uWindDir.y * windSway;
+    transformed.y -= abs(windSway) * 0.14;
+  }
+`;
+}
+
+function buildCanopyDitherCommonGlsl(): string {
+  return `
+uniform vec3 uHeroFocus;
+varying vec3 vCanopyWorldPos;
+
+float canopyBayer2(vec2 p) {
+  return 2.0 * p.x + 3.0 * p.y - 4.0 * p.x * p.y;
+}
+
+float canopyBayer8x8(vec2 fragCoord) {
+  vec2 px = mod(floor(fragCoord), 8.0);
+  vec2 b0 = mod(px, 2.0);
+  vec2 b1 = mod(floor(px * 0.5), 2.0);
+  vec2 b2 = floor(px * 0.25);
+  float idx = canopyBayer2(b0) * 16.0 + canopyBayer2(b1) * 4.0 + canopyBayer2(b2);
+  return (idx + 0.5) / 64.0;
+}
+`;
+}
+
+function buildCanopyDitherFragmentGlsl(): string {
+  const innerR = CANOPY_DITHER_CONFIG.innerRadius.toFixed(3);
+  const outerR = CANOPY_DITHER_CONFIG.outerRadius.toFixed(3);
+  const gateStart = CANOPY_DITHER_CONFIG.gateStartDist.toFixed(3);
+  const gateEnd = CANOPY_DITHER_CONFIG.gateEndDist.toFixed(3);
+  const endIn = CANOPY_DITHER_CONFIG.endFadeIn.toFixed(3);
+  const endOutStart = CANOPY_DITHER_CONFIG.endFadeOutStart.toFixed(3);
+  const maxFade = CANOPY_DITHER_CONFIG.maxFade.toFixed(3);
+  return `
+  {
+    vec3 canopySeg = uHeroFocus - cameraPosition;
+    float canopySegLenSq = max(dot(canopySeg, canopySeg), 0.0001);
+    float canopyCamDist = sqrt(canopySegLenSq);
+    float canopyDistGate = 1.0 - smoothstep(${gateStart}, ${gateEnd}, canopyCamDist);
+    if (canopyDistGate > 0.001) {
+      vec3 canopyToFrag = vCanopyWorldPos - cameraPosition;
+      float canopyProj = dot(canopyToFrag, canopySeg) / canopySegLenSq;
+      if (canopyProj > 0.0 && canopyProj < 1.0) {
+        vec3 canopyClosest = cameraPosition + canopySeg * canopyProj;
+        float canopyRadialDist = length(vCanopyWorldPos - canopyClosest);
+        float canopyRadialMask = 1.0 - smoothstep(${innerR}, ${outerR}, canopyRadialDist);
+        float canopyEndMask = smoothstep(0.0, ${endIn}, canopyProj) * (1.0 - smoothstep(${endOutStart}, 1.0, canopyProj));
+        float canopyFade = min(${maxFade}, canopyRadialMask * canopyEndMask * canopyDistGate);
+        if (canopyFade > 0.001 && canopyFade > canopyBayer8x8(gl_FragCoord.xy)) {
+          discard;
+        }
+      }
+    }
+  }
+`;
+}
+
+/**
+ * 为叶冠、灌木、草丛、芦苇与野花注入低开销顶点微风着色器（树干保持 100% 稳固不摆动，零新增 Draw Call）。
+ * 仅当 enableCanopyDither 为 true 时，额外在主渲染树冠材质注入风动后世界坐标 + 8×8 Bayer 局部视线胶囊裁剪。
+ */
+function applyFoliageWindShader(
+  material: THREE.MeshStandardMaterial,
+  shared: FoliageSharedUniforms,
+  cfg: FoliageWindConfig,
+  enableCanopyDither = false,
+): void {
+  material.userData.foliageWindConfig = cfg;
+  if (enableCanopyDither) {
+    material.userData.canopyDitherEnabled = true;
+    material.userData.canopyDitherConfig = CANOPY_DITHER_CONFIG;
+  }
+  material.customProgramCacheKey = () => cfg.cacheKey;
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uWindTime = shared.uWindTime;
+    shader.uniforms.uWindStrength = shared.uWindStrength;
+    shader.uniforms.uWindDir = shared.uWindDir;
+    if (enableCanopyDither) {
+      shader.uniforms.uHeroFocus = shared.uHeroFocus;
+    }
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform float uWindTime;
+uniform float uWindStrength;
+uniform vec2 uWindDir;
+${enableCanopyDither ? 'varying vec3 vCanopyWorldPos;' : ''}
+`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+${buildWindVertexSnippet(cfg)}`,
+      );
+
+    if (enableCanopyDither) {
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+  vec4 canopyWorldPos = vec4(transformed, 1.0);
+  #ifdef USE_INSTANCING
+    canopyWorldPos = instanceMatrix * canopyWorldPos;
+  #endif
+  vCanopyWorldPos = (modelMatrix * canopyWorldPos).xyz;
+`,
+      );
+
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+${buildCanopyDitherCommonGlsl()}`,
+        )
+        .replace(
+          '#include <clipping_planes_fragment>',
+          `#include <clipping_planes_fragment>
+${buildCanopyDitherFragmentGlsl()}`,
+        );
+    }
+  };
+}
+
+/**
+ * 为实例化树木与景石创建带距离剔除的阴影深度材质：
+ * - 远距离普通植被在阴影顶点着色器阶段直接剔出裁剪空间，避免百米外植被无条件进入阴影光栅化；
+ * - 叶冠阴影同步接入微风位移，使树冠投影随微风轻柔摆动；
+ * - 不改变 InstancedMesh.count，不增加任何 Draw Call。
+ */
+function createDistanceCulledDepthMaterial(
+  shared: FoliageSharedUniforms,
+  cacheKey: string,
+  windCfg?: FoliageWindConfig,
+): THREE.MeshDepthMaterial {
+  const depthMat = new THREE.MeshDepthMaterial({
+    depthPacking: THREE.RGBADepthPacking,
+  });
+  depthMat.userData.distanceCulledShadow = true;
+  depthMat.customProgramCacheKey = () => cacheKey;
+  depthMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uShadowFocus = shared.uShadowFocus;
+    shader.uniforms.uShadowCullRadiusSq = shared.uShadowCullRadiusSq;
+    if (windCfg) {
+      shader.uniforms.uWindTime = shared.uWindTime;
+      shader.uniforms.uWindStrength = shared.uWindStrength;
+      shader.uniforms.uWindDir = shared.uWindDir;
+    }
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform vec3 uShadowFocus;
+uniform float uShadowCullRadiusSq;
+${windCfg ? 'uniform float uWindTime;\nuniform float uWindStrength;\nuniform vec2 uWindDir;' : ''}
+`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+${windCfg ? buildWindVertexSnippet(windCfg) : ''}`,
+      )
+      .replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+#ifdef USE_INSTANCING
+  if (uShadowCullRadiusSq > 0.0) {
+    vec2 shadowInstDelta = vec2(instanceMatrix[3][0] - uShadowFocus.x, instanceMatrix[3][2] - uShadowFocus.z);
+    if (dot(shadowInstDelta, shadowInstDelta) > uShadowCullRadiusSq) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    }
+  }
+#endif
+`,
+      );
+  };
+  return depthMat;
+}
+
+type LakeRegionId =
+  | 'summit'
+  | 'east_road'
+  | 'north_valley'
+  | 'east_gorge'
+  | 'west_pine'
+  | 'lakeshore';
+
+function classifyLakeVisualRegion(x: number, y: number, z: number): LakeRegionId {
+  if (z > 70 && y > 13.5) return 'summit';
+  if (z < -34) return 'north_valley';
+  if (x > 38 && z >= -42 && z <= 22) return 'east_gorge';
+  if (x < -30 && z >= -52 && z <= 48) return 'west_pine';
+  if (x > 30 && z > 12) return 'east_road';
+  return 'lakeshore';
+}
+
+function pickRegionalColor(
+  region: LakeRegionId,
+  palettes: Record<LakeRegionId, readonly string[]>,
+  idx: number,
+  out: THREE.Color,
+): THREE.Color {
+  const list = palettes[region];
+  return out.set(list[idx % list.length]);
 }
 
 /**
@@ -153,11 +485,14 @@ export async function createLakeSecretScene(
   );
   ctx.sceneManager.addToLayer('water', waterHandle.mesh);
 
-  // 4. 构建 360° 远景雪山天际线、山体瀑布群、山顶观景台、道路路界桩与木桥/传送门
-  const mountains = buildDistantSnowMountains();
+  // 4. 构建山体瀑布群（水体 1 Draw Call；嵌入山壁的岩口与两侧崖石零开销合批进山体岩石网格，总 Draw Calls 零增长）
+  const waterfallsHandle = buildLakeWaterfalls(terrainMesh, textures, {
+    mergeRocksExternally: true,
+  });
+  const mountains = buildDistantSnowMountains(
+    waterfallsHandle.rockGorgeGeometry ? [waterfallsHandle.rockGorgeGeometry] : [],
+  );
   ctx.sceneManager.addToLayer('environment', mountains);
-
-  const waterfallsHandle = buildLakeWaterfalls();
   ctx.sceneManager.addToLayer('environment', waterfallsHandle.group);
 
   const platformDecor = buildOverlookPlatformDecor(textures);
@@ -192,6 +527,7 @@ export async function createLakeSecretScene(
       radius: 0.96,
       minY: summit.y - 1.2,
       maxY: summit.y + 3.0,
+      blocksCamera: false,
       label: '观景台悬崖护栏',
     });
   }
@@ -220,27 +556,88 @@ export async function createLakeSecretScene(
       ? portalVeilMesh.material
       : null;
 
-  // 传送门左右石柱碰撞体
+  // 传送门圆形双层石阶可行走碰撞台座（精确匹配 createProceduralRealmPortal 的 base1 +0.36m / base2 +0.64m 几何轮廓）
+  const portalX = LAKE_SECRET_LAYOUT.portalPosition.x;
+  const portalZ = LAKE_SECRET_LAYOUT.portalPosition.z;
+  const portalBaseY = portalGround.height;
+  const portalOuterR = 4.02;
+  ctx.collisionWorld.addWalkableDeck({
+    id: 'realm_portal_steps',
+    surfaceType: 'island',
+    minX: portalX - portalOuterR,
+    maxX: portalX + portalOuterR,
+    minZ: portalZ - portalOuterR,
+    maxZ: portalZ + portalOuterR,
+    contains: (x: number, z: number) => Math.hypot(x - portalX, z - portalZ) <= portalOuterR,
+    getDeckHeight: (x: number, z: number) => {
+      const r = Math.hypot(x - portalX, z - portalZ);
+      // 上层圆台 (base2: topR=2.75, bottomR=3.05, topY=+0.64)
+      if (r <= 2.78) return portalBaseY + 0.64;
+      if (r <= 3.06) {
+        const t = (r - 2.78) / (3.06 - 2.78);
+        return portalBaseY + 0.64 - t * 0.28;
+      }
+      // 下层圆台 (base1: topR=3.45, bottomR=4.0, topY=+0.36)
+      if (r <= 3.52) return portalBaseY + 0.36;
+      const t = Math.min(1, (r - 3.52) / (portalOuterR - 3.52));
+      return portalBaseY + 0.36 * (1 - t);
+    },
+    deckThickness: 0.7,
+    blockPassUnder: false,
+  });
+
+  // 传送门左右石柱碰撞体（minY 从底层石阶起算，确保石柱实体阻挡准确）
   ctx.collisionWorld.addObstacle({
     id: 'portal_pillar_l',
     kind: 'cylinder',
-    x: LAKE_SECRET_LAYOUT.portalPosition.x - 2.1,
-    z: LAKE_SECRET_LAYOUT.portalPosition.z,
+    x: portalX - 2.1,
+    z: portalZ,
     radius: 0.58,
+    minY: portalBaseY,
+    maxY: portalBaseY + 6.0,
     label: '传送门石柱',
   });
   ctx.collisionWorld.addObstacle({
     id: 'portal_pillar_r',
     kind: 'cylinder',
-    x: LAKE_SECRET_LAYOUT.portalPosition.x + 2.1,
-    z: LAKE_SECRET_LAYOUT.portalPosition.z,
+    x: portalX + 2.1,
+    z: portalZ,
     radius: 0.58,
+    minY: portalBaseY,
+    maxY: portalBaseY + 6.0,
     label: '传送门石柱',
   });
 
-  // 5. 构建自然群落式实例化植被与苔藓景石（严格控制 Draw Call）
+  // 5. 构建自然群落式实例化植被与苔藓景石（含低开销微风动画、区域色差与距离剔除阴影深度材质，严格控制 Draw Call）
   const foliageBatches: FoliageBatch[] = [];
-  const counts = buildLayeredFoliageAndRocks(ctx, foliageBatches, textures);
+  const customDepthMaterials: THREE.Material[] = [];
+  const windSharedUniforms: FoliageSharedUniforms = {
+    uWindTime: { value: 0 },
+    uWindStrength: { value: WIND_STRENGTH_BY_TIER[ctx.qualityInfo.tier] },
+    uWindDir: { value: new THREE.Vector2(0.81, 0.58) },
+    uShadowFocus: {
+      value: new THREE.Vector3(
+        LAKE_SECRET_LAYOUT.playerSpawn.x,
+        LAKE_SECRET_LAYOUT.playerSpawn.y,
+        LAKE_SECRET_LAYOUT.playerSpawn.z,
+      ),
+    },
+    uShadowCullRadiusSq: { value: 52 * 52 },
+    uHeroFocus: {
+      value: new THREE.Vector3(
+        LAKE_SECRET_LAYOUT.playerSpawn.x,
+        LAKE_SECRET_LAYOUT.playerSpawn.y + CANOPY_DITHER_CONFIG.heroAnchorOffsetY,
+        LAKE_SECRET_LAYOUT.playerSpawn.z,
+      ),
+    },
+  };
+  const counts = buildLayeredFoliageAndRocks(
+    ctx,
+    foliageBatches,
+    textures,
+    windSharedUniforms,
+    customDepthMaterials,
+  );
 
   // 6. 轻量化日光微尘/樱瓣飘浮点阵（1 Draw Call，按画质档位自动调节数量）
   const motesHandle = buildAtmosphericMotes(ctx.qualityInfo.preset);
@@ -270,11 +667,19 @@ export async function createLakeSecretScene(
   const applyFoliageQuality = (info: QualityRuntimeInfo) => {
     const preset = info.preset;
     const enableShadows = !info.isSoftwareGl && preset.shadowMapSize > 0;
+    const allowSecondaryShadows =
+      enableShadows && (info.tier === 'high' || info.tier === 'ultra');
+
+    windSharedUniforms.uWindStrength.value = info.isSoftwareGl
+      ? 0.0
+      : WIND_STRENGTH_BY_TIER[info.tier];
+
     for (const batch of foliageBatches) {
       const ratio = Math.max(batch.minRatio, preset.foliageDensity);
       batch.mesh.count = Math.max(1, Math.round(batch.maxCount * ratio));
       if (batch.mesh.userData.canCastShadow) {
-        batch.mesh.castShadow = enableShadows;
+        batch.mesh.castShadow =
+          batch.minShadowTier === 'high' ? allowSecondaryShadows : enableShadows;
       }
     }
     textures.applyAnisotropy(preset.textureAnisotropy);
@@ -301,9 +706,28 @@ export async function createLakeSecretScene(
     setExplorerPosition(x: number, y: number, z: number, facingYaw: number) {
       playerModel.root.position.set(x, y, z);
       playerModel.root.rotation.y = facingYaw;
+      windSharedUniforms.uHeroFocus.value.set(
+        x,
+        y + CANOPY_DITHER_CONFIG.heroAnchorOffsetY,
+        z,
+      );
+    },
+
+    updateShadowFocus(x: number, y: number, z: number, cullRadius: number) {
+      windSharedUniforms.uShadowFocus.value.set(x, y, z);
+      windSharedUniforms.uShadowCullRadiusSq.value = cullRadius > 0 ? cullRadius * cullRadius : 0;
     },
 
     update(_dtSec: number, elapsedSec: number) {
+      windSharedUniforms.uWindTime.value = elapsedSec;
+      const windAngle = 0.62 + Math.sin(elapsedSec * 0.16) * 0.36;
+      windSharedUniforms.uWindDir.value.set(Math.cos(windAngle), Math.sin(windAngle));
+      windSharedUniforms.uHeroFocus.value.set(
+        playerModel.root.position.x,
+        playerModel.root.position.y + CANOPY_DITHER_CONFIG.heroAnchorOffsetY,
+        playerModel.root.position.z,
+      );
+
       waterHandle.update(elapsedSec);
       waterfallsHandle.update(elapsedSec);
       motesHandle.update(elapsedSec);
@@ -328,6 +752,10 @@ export async function createLakeSecretScene(
     },
 
     dispose() {
+      for (const depthMat of customDepthMaterials) {
+        depthMat.dispose();
+      }
+      customDepthMaterials.length = 0;
       foliageBatches.length = 0;
       playerModel.dispose();
       setLakeSecretProceduralTextures(null);
@@ -487,6 +915,8 @@ function buildLayeredFoliageAndRocks(
   ctx: RealmSceneBuildContext,
   batches: FoliageBatch[],
   textures: LakeSecretTextureBundle,
+  windShared: FoliageSharedUniforms,
+  customDepthMaterials: THREE.Material[],
 ): {
   trees: number;
   slenderTrees: number;
@@ -631,7 +1061,7 @@ function buildLayeredFoliageAndRocks(
     }
   }
 
-  // 共享树干/叶冠材质（启用手绘树皮与叶簇贴图 + 顶点 AO 色彩）
+  // 共享树干/叶冠材质（树干保持刚性稳固，叶冠注入低开销顶部微风动画 + 手绘树皮/叶簇贴图 + 顶点 AO 色彩）
   const trunkMat = new THREE.MeshStandardMaterial({
     color: '#88593C',
     map: textures.barkColor,
@@ -640,6 +1070,13 @@ function buildLayeredFoliageAndRocks(
     roughness: 0.9,
     metalness: 0.02,
   });
+  const canopyWindCfg: FoliageWindConfig = {
+    minHeight: 2.0,
+    heightSpan: 2.6,
+    amplitude: 0.085,
+    frequency: 1.05,
+    cacheKey: 'lake_foliage_wind_canopy_dither_v2',
+  };
   const greenLeafMat = new THREE.MeshStandardMaterial({
     color: '#FFFFFF',
     vertexColors: true,
@@ -647,6 +1084,8 @@ function buildLayeredFoliageAndRocks(
     roughness: 0.72,
     metalness: 0.02,
   });
+  applyFoliageWindShader(greenLeafMat, windShared, canopyWindCfg, true);
+
   const blossomLeafMat = new THREE.MeshStandardMaterial({
     color: '#FFFFFF',
     vertexColors: true,
@@ -654,6 +1093,29 @@ function buildLayeredFoliageAndRocks(
     roughness: 0.68,
     metalness: 0.02,
   });
+  applyFoliageWindShader(
+    blossomLeafMat,
+    windShared,
+    {
+      ...canopyWindCfg,
+      amplitude: 0.075,
+      frequency: 1.12,
+      cacheKey: 'lake_foliage_wind_blossom_dither_v2',
+    },
+    true,
+  );
+
+  // 远距离树木阴影剔除深度材质（与叶冠风动同步，零 Draw Call 增量，退出场景时由 dispose 统一释放）
+  const trunkDepthMat = createDistanceCulledDepthMaterial(
+    windShared,
+    'lake_depth_cull_trunk_v1',
+  );
+  const canopyDepthMat = createDistanceCulledDepthMaterial(
+    windShared,
+    'lake_depth_cull_canopy_v1',
+    canopyWindCfg,
+  );
+  customDepthMaterials.push(trunkDepthMat, canopyDepthMat);
 
   const broadTrunkGeo = createSculptedTreeTrunkGeometry('broad');
   const broadCanopyGeo = createLayeredCanopyGeometry('broad');
@@ -661,21 +1123,53 @@ function buildLayeredFoliageAndRocks(
   const slenderCanopyGeo = createLayeredCanopyGeometry('slender');
   const blossomCanopyGeo = createLayeredCanopyGeometry('blossom');
 
+  const broadRegionalPalettes: Record<LakeRegionId, readonly string[]> = {
+    summit: ['#5AC460', '#70CE64', '#4EB85A', '#7AD46C'],
+    east_road: ['#5BB450', '#6EC058', '#4EA54C', '#76C25E'],
+    north_valley: ['#2D9262', '#389E6E', '#27845A', '#41A874'],
+    east_gorge: ['#37A86A', '#47B875', '#2E9660', '#54C07C'],
+    west_pine: ['#28845B', '#329264', '#227854', '#3D9D6C'],
+    lakeshore: ['#40AC56', '#52BE5F', '#369654', '#64C660', '#48B264'],
+  };
+
+  const slenderRegionalPalettes: Record<LakeRegionId, readonly string[]> = {
+    summit: ['#3A9E62', '#47AD6A', '#328F5C', '#52B672'],
+    east_road: ['#3B9456', '#48A25C', '#328650', '#52AB64'],
+    north_valley: ['#227A5A', '#2B8765', '#1E6D52', '#33936E'],
+    east_gorge: ['#298E64', '#349C6E', '#237E5B', '#3FA676'],
+    west_pine: ['#1E7152', '#26805D', '#1A654A', '#2F8B64'],
+    lakeshore: ['#2E8B57', '#369A64', '#297C56', '#42A668'],
+  };
+
+  const blossomRegionalPalettes: Record<LakeRegionId, readonly string[]> = {
+    summit: ['#FBC4D4', '#FAD6E0', '#F8B2C4', '#FDE0E8'],
+    east_road: ['#F8B2BE', '#FBC8CE', '#F5A4B4', '#FAD4DA'],
+    north_valley: ['#F4B4CC', '#F8C6DC', '#EEAAC4', '#FBD2E4'],
+    east_gorge: ['#F8B8CC', '#FBC8D8', '#F6ACC2', '#FAD6E2'],
+    west_pine: ['#F3AEC6', '#F8C0D4', '#EDA4BE', '#FACCDC'],
+    lakeshore: ['#F7A8B8', '#FBC4D4', '#F9B8C6', '#FAD2DC'],
+  };
+
   const registerTreeBatch = (
     list: Array<{ x: number; y: number; z: number; scale: number }>,
     trunkGeo: THREE.BufferGeometry,
     canopyGeo: THREE.BufferGeometry,
     canopyMat: THREE.Material,
-    palette: string[],
+    regionalPalettes: Record<LakeRegionId, readonly string[]>,
     idPrefix: string,
     label: string,
     minRatio: number,
   ) => {
     if (list.length === 0) return;
+    if (!trunkGeo.boundingBox) trunkGeo.computeBoundingBox();
+    const trunkLocalBox = trunkGeo.boundingBox;
+    const worldBox = new THREE.Box3();
     const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, list.length);
     const canopies = new THREE.InstancedMesh(canopyGeo, canopyMat, list.length);
     trunks.userData.canCastShadow = true;
     canopies.userData.canCastShadow = true;
+    trunks.customDepthMaterial = trunkDepthMat;
+    canopies.customDepthMaterial = canopyDepthMat;
     trunks.receiveShadow = true;
     canopies.receiveShadow = true;
 
@@ -689,7 +1183,8 @@ function buildLayeredFoliageAndRocks(
       trunks.setMatrixAt(idx, dummy.matrix);
       canopies.setMatrixAt(idx, dummy.matrix);
 
-      color.set(palette[idx % palette.length]);
+      const region = classifyLakeVisualRegion(t.x, t.y, t.z);
+      pickRegionalColor(region, regionalPalettes, idx, color);
       canopies.setColorAt(idx, color);
 
       if (
@@ -698,12 +1193,21 @@ function buildLayeredFoliageAndRocks(
         t.z > LAKE_WORLD_BOUNDS.minZ &&
         t.z < LAKE_WORLD_BOUNDS.maxZ
       ) {
+        let minY = t.y - 0.25;
+        let maxY = t.y + 2.6 * sy;
+        if (trunkLocalBox) {
+          worldBox.copy(trunkLocalBox).applyMatrix4(dummy.matrix);
+          minY = Math.min(t.y - 0.2, worldBox.min.y);
+          maxY = worldBox.max.y;
+        }
         ctx.collisionWorld.addObstacle({
           id: `${idPrefix}_${idx}`,
           kind: 'cylinder',
           x: t.x,
           z: t.z,
           radius: 0.54 * t.scale,
+          minY,
+          maxY,
           label,
         });
       }
@@ -727,7 +1231,7 @@ function buildLayeredFoliageAndRocks(
     broadTrunkGeo,
     broadCanopyGeo,
     greenLeafMat,
-    ['#3FA954', '#50BC5D', '#359452', '#64C65E', '#46B064'],
+    broadRegionalPalettes,
     'tree_broad',
     '阔叶树',
     0.6,
@@ -737,7 +1241,7 @@ function buildLayeredFoliageAndRocks(
     slenderTrunkGeo,
     slenderCanopyGeo,
     greenLeafMat,
-    ['#2E8B57', '#369A64', '#297C56', '#42A668'],
+    slenderRegionalPalettes,
     'tree_slender',
     '松柏树',
     0.55,
@@ -747,7 +1251,7 @@ function buildLayeredFoliageAndRocks(
     broadTrunkGeo,
     blossomCanopyGeo,
     blossomLeafMat,
-    ['#F7A8B8', '#FBC4D4', '#F9B8C6', '#FAD2DC'],
+    blossomRegionalPalettes,
     'tree_blossom',
     '粉樱花树',
     0.75,
@@ -809,15 +1313,30 @@ function buildLayeredFoliageAndRocks(
     roughness: 0.78,
     metalness: 0.02,
   });
+  applyFoliageWindShader(bushMat, windShared, {
+    minHeight: 0.08,
+    heightSpan: 0.9,
+    amplitude: 0.035,
+    frequency: 1.25,
+    cacheKey: 'lake_foliage_wind_bush_v1',
+  });
   const bushMesh = new THREE.InstancedMesh(bushGeo, bushMat, bushCoords.length);
-  const bushColors = ['#39A858', '#4FBD62', '#2E9460', '#63C264'];
+  const bushRegionalPalettes: Record<LakeRegionId, readonly string[]> = {
+    summit: ['#52BE5E', '#67CA64', '#46B258', '#74D06C'],
+    east_road: ['#56B252', '#68BC58', '#4CA24E', '#72C25E'],
+    north_valley: ['#298E62', '#339A6C', '#24805A', '#3EA474'],
+    east_gorge: ['#32A468', '#42B474', '#2B9460', '#4EBE7C'],
+    west_pine: ['#237E58', '#2C8A62', '#1F7250', '#36946A'],
+    lakeshore: ['#39A858', '#4FBD62', '#2E9460', '#63C264'],
+  };
   bushCoords.forEach((b, idx) => {
     dummy.position.set(b.x, b.y - 0.06, b.z);
     dummy.rotation.set(0, rng() * Math.PI * 2, 0);
     dummy.scale.set(b.sx, b.sy, b.sz);
     dummy.updateMatrix();
     bushMesh.setMatrixAt(idx, dummy.matrix);
-    color.set(bushColors[idx % bushColors.length]);
+    const region = classifyLakeVisualRegion(b.x, b.y, b.z);
+    pickRegionalColor(region, bushRegionalPalettes, idx, color);
     bushMesh.setColorAt(idx, color);
   });
   bushMesh.instanceMatrix.needsUpdate = true;
@@ -853,6 +1372,13 @@ function buildLayeredFoliageAndRocks(
     vertexColors: true,
     roughness: 0.84,
     metalness: 0.01,
+  });
+  applyFoliageWindShader(reedMat, windShared, {
+    minHeight: 0.1,
+    heightSpan: 1.45,
+    amplitude: 0.095,
+    frequency: 1.45,
+    cacheKey: 'lake_foliage_wind_reed_v1',
   });
   const reedMesh = new THREE.InstancedMesh(reedGeo, reedMat, Math.max(1, reedCoords.length));
   reedCoords.forEach((r, idx) => {
@@ -901,8 +1427,22 @@ function buildLayeredFoliageAndRocks(
     roughness: 0.86,
     metalness: 0.01,
   });
+  applyFoliageWindShader(grassMat, windShared, {
+    minHeight: 0.04,
+    heightSpan: 0.55,
+    amplitude: 0.055,
+    frequency: 1.55,
+    cacheKey: 'lake_foliage_wind_grass_v1',
+  });
   const grassMesh = new THREE.InstancedMesh(grassGeo, grassMat, grassCoords.length);
-  const grassPalette = ['#57BC5B', '#6EC860', '#48A955', '#7CCF68'];
+  const grassRegionalPalettes: Record<LakeRegionId, readonly string[]> = {
+    summit: ['#6CC862', '#82D46A', '#60BE5A', '#8CDA72'],
+    east_road: ['#66BE56', '#79C85C', '#58B050', '#84CE62'],
+    north_valley: ['#3E9F6A', '#4CAA74', '#369060', '#58B47E'],
+    east_gorge: ['#46B270', '#58BF7A', '#3DA466', '#66C884'],
+    west_pine: ['#379260', '#449E6A', '#2F8658', '#4FA872'],
+    lakeshore: ['#57BC5B', '#6EC860', '#48A955', '#7CCF68'],
+  };
   grassCoords.forEach((g, idx) => {
     dummy.position.set(g.x, g.y - 0.04, g.z);
     tiltNormal.set(g.nx * 0.35, 1.0 - (1.0 - g.ny) * 0.35, g.nz * 0.35).normalize();
@@ -912,7 +1452,8 @@ function buildLayeredFoliageAndRocks(
     dummy.scale.set(g.s, g.s * (0.85 + rng() * 0.3), g.s);
     dummy.updateMatrix();
     grassMesh.setMatrixAt(idx, dummy.matrix);
-    color.set(grassPalette[idx % grassPalette.length]);
+    const region = classifyLakeVisualRegion(g.x, g.y, g.z);
+    pickRegionalColor(region, grassRegionalPalettes, idx, color);
     grassMesh.setColorAt(idx, color);
   });
   grassMesh.instanceMatrix.needsUpdate = true;
@@ -963,6 +1504,13 @@ function buildLayeredFoliageAndRocks(
     color: '#FFFFFF',
     roughness: 0.58,
     metalness: 0.02,
+  });
+  applyFoliageWindShader(flowerMat, windShared, {
+    minHeight: 0.04,
+    heightSpan: 0.5,
+    amplitude: 0.045,
+    frequency: 1.5,
+    cacheKey: 'lake_foliage_wind_flower_v1',
   });
   const flowerMesh = new THREE.InstancedMesh(flowerGeo, flowerMat, flowerCoords.length);
   const flowerColors = ['#F8D54B', '#F48FB1', '#60B8F5', '#F7F3E3', '#C09BF5'];
@@ -1021,20 +1569,36 @@ function buildLayeredFoliageAndRocks(
   });
 
   const rockGeo = createSculptedBoulderGeometry();
+  const rockPosAttr = rockGeo.attributes.position as THREE.BufferAttribute;
+  const rockVertex = new THREE.Vector3();
   const rockMat = new THREE.MeshStandardMaterial({
     color: '#FFFFFF',
     vertexColors: true,
-    map: textures.stoneColor,
+    map: textures.cliffRockColor,
     bumpMap: textures.stoneBump,
-    bumpScale: 0.04,
-    roughness: 0.88,
+    bumpScale: 0.045,
+    roughness: 0.86,
     metalness: 0.04,
   });
+  const rockDepthMat = createDistanceCulledDepthMaterial(
+    windShared,
+    'lake_depth_cull_rock_v1',
+  );
+  customDepthMaterials.push(rockDepthMat);
+
   const rockMesh = new THREE.InstancedMesh(rockGeo, rockMat, rockAnchors.length);
   rockMesh.receiveShadow = true;
   rockMesh.userData.canCastShadow = true;
+  rockMesh.customDepthMaterial = rockDepthMat;
 
-  const rockTints = ['#CFD6DC', '#C2CCD4', '#D7D2C6', '#BAC6CE'];
+  const rockRegionalPalettes: Record<LakeRegionId, readonly string[]> = {
+    summit: ['#D6D9DD', '#CCD2D8', '#DFDCD2'],
+    east_road: ['#DDD0BA', '#D2C5AE', '#C9BEAA'],
+    north_valley: ['#9DB2BF', '#8FA5B4', '#A8BAC6'],
+    east_gorge: ['#A8BCB4', '#9BB2AA', '#B4C4BC'],
+    west_pine: ['#AEBCCA', '#A2B2C0', '#BAC6D0'],
+    lakeshore: ['#CFD6DC', '#C2CCD4', '#D7D2C6', '#BAC6CE'],
+  };
   rockAnchors.forEach(([rx, rz, rs], idx) => {
     const center = sampleLakeSecretTerrain(rx, rz);
     const probeR = rs * 0.65;
@@ -1050,8 +1614,19 @@ function buildLayeredFoliageAndRocks(
     dummy.scale.set(rs * 1.18, rs * 0.78, rs * 0.96);
     dummy.updateMatrix();
     rockMesh.setMatrixAt(idx, dummy.matrix);
-    color.set(rockTints[idx % rockTints.length]);
+    const region = classifyLakeVisualRegion(rx, center.height, rz);
+    pickRegionalColor(region, rockRegionalPalettes, idx, color);
     rockMesh.setColorAt(idx, color);
+
+    let meshMinY = Infinity;
+    let meshMaxY = -Infinity;
+    for (let v = 0; v < rockPosAttr.count; v += 1) {
+      rockVertex.fromBufferAttribute(rockPosAttr, v).applyMatrix4(dummy.matrix);
+      if (rockVertex.y < meshMinY) meshMinY = rockVertex.y;
+      if (rockVertex.y > meshMaxY) meshMaxY = rockVertex.y;
+    }
+    const minY = Math.min(minPeriY - 0.15, meshMinY);
+    const maxY = Math.max(center.height + 0.3, meshMaxY);
 
     ctx.collisionWorld.addObstacle({
       id: `rock_${idx}`,
@@ -1059,6 +1634,8 @@ function buildLayeredFoliageAndRocks(
       x: rx,
       z: rz,
       radius: rs * 0.95,
+      minY,
+      maxY,
       label: '湖畔巨石',
     });
   });
@@ -1066,7 +1643,7 @@ function buildLayeredFoliageAndRocks(
   if (rockMesh.instanceColor) rockMesh.instanceColor.needsUpdate = true;
   rockMesh.computeBoundingSphere();
   ctx.sceneManager.addToLayer('props', rockMesh);
-  batches.push({ mesh: rockMesh, maxCount: rockAnchors.length, minRatio: 1.0 });
+  batches.push({ mesh: rockMesh, maxCount: rockAnchors.length, minRatio: 1.0, minShadowTier: 'high' });
 
   return {
     trees: broadTreePos.length,

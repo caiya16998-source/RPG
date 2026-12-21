@@ -5,6 +5,7 @@ import type { CombatController } from '../combat/CombatController.ts';
 import type { CombatTarget } from '../combat/CombatTarget.ts';
 import type { CombatTargetSnapshot, DamageCalculationResult } from '../combat/CombatTypes.ts';
 import {
+  ENEMY_HP_BAR_CONFIG,
   LAKE_BUBBLE_SPRITE_AI_CONFIG,
   type EnemyAIState,
   type EnemyAttackSubPhase,
@@ -132,8 +133,10 @@ export class LakeBubbleSprite implements CombatTarget {
   private forceReturnUntilHome = false;
 
   private staggerAccumDamage = 0;
+  private stunOverrideSec = 0;
   private lastDamage = 0;
   private hitFlashSec = 0;
+  private recentDamageTimerSec = 0;
   private knockbackVelX = 0;
   private knockbackVelZ = 0;
   private deathAnimElapsedSec = 0;
@@ -262,6 +265,7 @@ export class LakeBubbleSprite implements CombatTarget {
     this.forceReturnUntilHome = false;
     this.knockbackVelX = 0;
     this.knockbackVelZ = 0;
+    this.recentDamageTimerSec = 0;
     this.transitionTo('Idle');
     this.updateVisualPose(0);
   }
@@ -280,6 +284,9 @@ export class LakeBubbleSprite implements CombatTarget {
     const dt = Math.min(Math.max(dtSec, 0), 0.05);
     if (this.hitFlashSec > 0) {
       this.hitFlashSec = Math.max(0, this.hitFlashSec - dt);
+    }
+    if (this.recentDamageTimerSec > 0) {
+      this.recentDamageTimerSec = Math.max(0, this.recentDamageTimerSec - dt);
     }
     if (this.aiState === 'Dead' && this.deathAnimElapsedSec < LAKE_BUBBLE_SPRITE_AI_CONFIG.deathAnimSec) {
       this.deathAnimElapsedSec = Math.min(
@@ -306,6 +313,7 @@ export class LakeBubbleSprite implements CombatTarget {
     this.hp = Math.max(0, this.hp - rawAmount);
     this.lastDamage = rawAmount;
     this.hitFlashSec = isHeavy ? 0.24 : 0.16;
+    this.recentDamageTimerSec = ENEMY_HP_BAR_CONFIG.combatRevealHoldSec;
 
     // 计算安全击退初速度（将在 stepAI 中通过 CollisionWorld 结算，绝不穿墙或掉深水）
     const dx = this.position.x - sourcePos.x;
@@ -318,6 +326,7 @@ export class LakeBubbleSprite implements CombatTarget {
 
     if (this.hp <= 0) {
       this.hp = 0;
+      this.recentDamageTimerSec = 0;
       this.enterDeadState();
       return;
     }
@@ -345,12 +354,29 @@ export class LakeBubbleSprite implements CombatTarget {
     this.updateVisualPose(0);
   }
 
+  applyStun(durationSec: number): boolean {
+    if (!this.isAlive() || durationSec <= 0) return false;
+    const remaining =
+      this.aiState === 'Stagger'
+        ? Math.max(0, Math.max(LAKE_BUBBLE_SPRITE_AI_CONFIG.staggerSec, this.stunOverrideSec) - this.stateElapsedSec)
+        : 0;
+    this.stunOverrideSec = Math.max(remaining, durationSec);
+    this.staggerAccumDamage = 0;
+    this.cancelActiveAttack();
+    this.transitionTo('Stagger');
+    this.updateVisualPose(0);
+    return true;
+  }
+
   stepAI(ctx: SpriteAIStepContext): void {
     const dt = Math.min(Math.max(ctx.dtSec, 0), 0.05);
     const cfg = LAKE_BUBBLE_SPRITE_AI_CONFIG;
 
     if (this.hitFlashSec > 0) {
       this.hitFlashSec = Math.max(0, this.hitFlashSec - dt);
+    }
+    if (this.recentDamageTimerSec > 0) {
+      this.recentDamageTimerSec = Math.max(0, this.recentDamageTimerSec - dt);
     }
     if (this.attackCooldownSec > 0) {
       this.attackCooldownSec = Math.max(0, this.attackCooldownSec - dt);
@@ -441,11 +467,14 @@ export class LakeBubbleSprite implements CombatTarget {
           this.resumeAfterStun(distToPlayer, distFromPatrolCenter, maxChaseDist);
         }
         break;
-      case 'Stagger':
-        if (this.stateElapsedSec >= cfg.staggerSec) {
+      case 'Stagger': {
+        const stunDur = Math.max(cfg.staggerSec, this.stunOverrideSec);
+        if (this.stateElapsedSec >= stunDur) {
+          this.stunOverrideSec = 0;
           this.resumeAfterStun(distToPlayer, distFromPatrolCenter, maxChaseDist);
         }
         break;
+      }
       case 'Return':
         this.stepReturn(dt, distToPlayer, distFromHome, distFromPatrolCenter, ctx);
         break;
@@ -455,19 +484,30 @@ export class LakeBubbleSprite implements CombatTarget {
   }
 
   getSnapshot(): CombatTargetSnapshot {
+    const alive = this.isAlive();
+    const inCombat =
+      alive &&
+      (this.aiState === 'Alert' ||
+        this.aiState === 'Chase' ||
+        this.aiState === 'Attack' ||
+        this.aiState === 'HitReact' ||
+        this.aiState === 'Stagger' ||
+        this.recentDamageTimerSec > 0);
     return {
       id: this.id,
       name: this.name,
       hp: this.hp,
       maxHp: this.maxHp,
-      defeated: !this.isAlive(),
+      defeated: !alive,
       position: { ...this.position },
       lastDamage: this.lastDamage,
       isTemporaryTestTarget: false,
       kind: 'normal_enemy',
       aiState: this.aiState,
       telegraphProgress: this.getTelegraphProgress(),
-      hideHpBar: this.isDeathAnimationFinished(),
+      // 死亡瞬间立刻隐藏头顶血条，绝不残留遮挡视野
+      hideHpBar: !alive,
+      inCombat,
     };
   }
 

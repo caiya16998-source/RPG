@@ -22,27 +22,19 @@ export interface NetworkGuardOptions {
 type Listener = (snapshot: NetworkGuardSnapshot) => void;
 
 /**
- * 强制联网启动验证与断线保护守卫：
- * - 启动必须通过 /api/bootstrap 校验（无账号登录、纯浏览器本地存档）；
- * - 针对 Render 免费实例冷启动提供友好“服务器唤醒中”状态；
- * - 游戏运行期间定期心跳 + 监听浏览器 online/offline；
- * - 一旦断线立即触发 onEmergencyProtect 保护进度并启动自动重连倒计时。
+ * 可选在线服务探测辅助器（PHASE OFFLINE-01 已解除全部强制联网限制）：
+ * - 默认不阻塞游戏启动，不自动监听浏览器 online/offline 事件；
+ * - 不自动启动定期心跳轮询，不触发断线暂停或强制重连弹窗；
+ * - 仅保留给未来用户主动触发的非核心在线功能（如版本信息、公告）复用，请求失败静默降级。
  */
 export class NetworkGuard {
   private readonly clientVersion: string;
   private readonly baseUrl: string;
   private readonly requestTimeoutMs: number;
-  private readonly wakingThresholdMs: number;
-  private readonly reconnectBaseDelaySec: number;
-  private readonly reconnectMaxDelaySec: number;
   private readonly fetchFn: typeof fetch;
-  private readonly onEmergencyProtect?: () => void;
   private readonly onReconnected?: () => void;
 
-  private heartbeatIntervalMs: number;
   private listeners = new Set<Listener>();
-  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
-  private reconnectTimer: ReturnType<typeof setInterval> | null = null;
   private disposed = false;
   private verifying = false;
 
@@ -52,26 +44,22 @@ export class NetworkGuard {
     this.clientVersion = options?.clientVersion ?? CLIENT_VERSION;
     this.baseUrl = (options?.baseUrl ?? '').replace(/\/$/, '');
     this.requestTimeoutMs = options?.requestTimeoutMs ?? 9_000;
-    this.wakingThresholdMs = options?.wakingThresholdMs ?? 2_200;
-    this.heartbeatIntervalMs = options?.defaultHeartbeatMs ?? 20_000;
-    this.reconnectBaseDelaySec = options?.reconnectBaseDelaySec ?? 4;
-    this.reconnectMaxDelaySec = options?.reconnectMaxDelaySec ?? 20;
     this.fetchFn = options?.fetchFn ?? ((input, init) => fetch(input, init));
-    this.onEmergencyProtect = options?.onEmergencyProtect;
     this.onReconnected = options?.onReconnected;
 
+    // 默认直接处于可离线游玩状态（hasVerifiedOnce 语义保留为非阻塞可用标记）
     this.snapshot = {
-      status: 'checking',
+      status: 'offline',
       clientVersion: this.clientVersion,
       serverVersion: null,
       minClientVersion: null,
       lastVerifiedAt: null,
       lastLatencyMs: null,
-      message: '正在连接梦幻世界服务并校验版本…',
+      message: '当前以单机本地模式运行，无需联网即可完整游玩。',
       retryAttempt: 0,
       retryCountdownSec: 0,
       progressProtectedCount: 0,
-      hasVerifiedOnce: false,
+      hasVerifiedOnce: true,
     };
   }
 
@@ -87,111 +75,84 @@ export class NetworkGuard {
     };
   }
 
+  /**
+   * 兼容保留：不再发起强制启动检测、不再注册 offline/online 监听、不再启动心跳定时器。
+   */
   start(): void {
-    if (typeof window !== 'undefined') {
-      window.addEventListener('offline', this.handleBrowserOffline);
-      window.addEventListener('online', this.handleBrowserOnline);
-    }
-    void this.verifyBootstrap();
+    if (this.disposed) return;
+    this.updateSnapshot({
+      hasVerifiedOnce: true,
+      message: '当前以单机本地模式运行，无需联网即可完整游玩。',
+    });
   }
 
   dispose(): void {
     this.disposed = true;
-    this.clearTimers();
-    if (typeof window !== 'undefined') {
-      window.removeEventListener('offline', this.handleBrowserOffline);
-      window.removeEventListener('online', this.handleBrowserOnline);
-    }
     this.listeners.clear();
   }
 
+  /**
+   * 可选手动探测：仅在未来非核心在线功能显式调用时执行，失败绝不阻塞或暂停核心游戏。
+   */
   async verifyBootstrap(): Promise<boolean> {
     if (this.disposed || this.verifying) return false;
     this.verifying = true;
-    this.clearReconnectTimer();
-
-    const wasOnlineBefore = this.snapshot.hasVerifiedOnce;
-    this.updateSnapshot({
-      status: wasOnlineBefore ? 'disconnected' : 'checking',
-      message: wasOnlineBefore
-        ? '正在尝试重新连接服务器…'
-        : '正在连接梦幻世界服务并校验版本…',
-      retryCountdownSec: 0,
-    });
-
-    const wakingTimer = setTimeout(() => {
-      if (!this.disposed && this.verifying && !this.snapshot.hasVerifiedOnce) {
-        this.updateSnapshot({
-          status: 'waking',
-          message: '服务器正在唤醒中，首次连接可能需要数秒，请稍候…',
-        });
-      }
-    }, this.wakingThresholdMs);
-
     const startedAt = Date.now();
     try {
       const data = await this.fetchJson<BootstrapResponse>(`${this.baseUrl}/api/bootstrap`);
       const latencyMs = Math.max(1, Date.now() - startedAt);
-      clearTimeout(wakingTimer);
-
       if (this.disposed) return false;
 
       if (data.maintenance) {
-        this.clearHeartbeatTimer();
         this.updateSnapshot({
           status: 'maintenance',
           serverVersion: data.version,
           minClientVersion: data.minClientVersion,
           lastLatencyMs: latencyMs,
-          message: data.maintenanceMessage || '服务器正在维护中，请稍后再试。',
+          hasVerifiedOnce: true,
+          message: data.maintenanceMessage || '可选在线服务维护中，不影响本地单机游玩。',
         });
         return false;
       }
 
-      if (compareSemver(this.clientVersion, data.minClientVersion) < 0) {
-        this.clearHeartbeatTimer();
-        this.updateSnapshot({
-          status: 'incompatible',
-          serverVersion: data.version,
-          minClientVersion: data.minClientVersion,
-          lastLatencyMs: latencyMs,
-          message: `当前客户端版本 (${this.clientVersion}) 低于最低要求 (${data.minClientVersion})，请刷新页面获取最新版本。`,
-        });
-        return false;
-      }
-
-      if (typeof data.heartbeatIntervalMs === 'number' && data.heartbeatIntervalMs >= 5_000) {
-        this.heartbeatIntervalMs = data.heartbeatIntervalMs;
-      }
-
-      const recovered = this.snapshot.hasVerifiedOnce && this.snapshot.status === 'disconnected';
+      const incompatible = compareSemver(this.clientVersion, data.minClientVersion) < 0;
+      const wasOffline = this.snapshot.status !== 'online';
       this.updateSnapshot({
-        status: 'online',
+        status: incompatible ? 'incompatible' : 'online',
         serverVersion: data.version,
         minClientVersion: data.minClientVersion,
         lastVerifiedAt: data.serverTime,
         lastLatencyMs: latencyMs,
-        message: '已连接梦幻世界服务',
         retryAttempt: 0,
         retryCountdownSec: 0,
         hasVerifiedOnce: true,
+        message: incompatible
+          ? `检测到在线版本更新（最低推荐 ${data.minClientVersion}），本地仍可继续游玩。`
+          : '可选在线服务已连接，游戏进度始终保存于本地。',
       });
 
-      this.startHeartbeat();
-      if (recovered) {
+      if (!incompatible && wasOffline) {
         this.onReconnected?.();
       }
-      return true;
+      return !incompatible;
     } catch {
-      clearTimeout(wakingTimer);
       if (this.disposed) return false;
-      this.handleConnectionFailure();
+      this.updateSnapshot({
+        status: 'offline',
+        retryAttempt: this.snapshot.retryAttempt + 1,
+        retryCountdownSec: 0,
+        hasVerifiedOnce: true,
+        message: '当前未连接在线服务，游戏仍可正常进行本地单机游玩。',
+      });
       return false;
     } finally {
       this.verifying = false;
     }
   }
 
+  /**
+   * 可选单次连通性探测：不会启动轮询，也不会触发断线保护或游戏暂停。
+   */
   async checkHeartbeat(): Promise<boolean> {
     if (this.disposed || this.verifying) return false;
     const startedAt = Date.now();
@@ -201,13 +162,12 @@ export class NetworkGuard {
       if (this.disposed) return false;
 
       if (data.maintenance || !data.ok) {
-        this.clearHeartbeatTimer();
         this.updateSnapshot({
           status: 'maintenance',
           lastLatencyMs: latencyMs,
-          message: '服务器已进入维护状态，您的本地进度已受到保护。',
+          hasVerifiedOnce: true,
+          message: '可选在线服务暂不可用，本地单机游玩不受影响。',
         });
-        this.triggerEmergencyProtect();
         return false;
       }
 
@@ -217,110 +177,21 @@ export class NetworkGuard {
         lastLatencyMs: latencyMs,
         retryAttempt: 0,
         retryCountdownSec: 0,
+        hasVerifiedOnce: true,
+        message: '可选在线服务正常。',
       });
       return true;
     } catch {
       if (this.disposed) return false;
-      this.handleConnectionFailure();
-      return false;
-    }
-  }
-
-  private handleBrowserOffline = (): void => {
-    if (this.disposed) return;
-    this.handleConnectionFailure('检测到本地网络已断开，已立即保护当前游戏进度。');
-  };
-
-  private handleBrowserOnline = (): void => {
-    if (this.disposed) return;
-    if (this.snapshot.status === 'offline' || this.snapshot.status === 'disconnected') {
-      void this.verifyBootstrap();
-    }
-  };
-
-  private handleConnectionFailure(customMessage?: string): void {
-    this.clearHeartbeatTimer();
-    const nextAttempt = this.snapshot.retryAttempt + 1;
-
-    if (this.snapshot.hasVerifiedOnce) {
-      if (this.snapshot.status !== 'disconnected') {
-        this.triggerEmergencyProtect();
-      }
-      this.updateSnapshot({
-        status: 'disconnected',
-        retryAttempt: nextAttempt,
-        message:
-          customMessage ??
-          '与服务器连接中断，游戏已暂停并保护本地进度，正在尝试重新连接…',
-      });
-      this.scheduleAutoReconnect(nextAttempt);
-    } else {
       this.updateSnapshot({
         status: 'offline',
-        retryAttempt: nextAttempt,
-        message:
-          customMessage ??
-          '《幻境之旅》需要联网才能进入。当前无法连接服务，请检查网络后重试。',
+        retryAttempt: this.snapshot.retryAttempt + 1,
+        retryCountdownSec: 0,
+        hasVerifiedOnce: true,
+        message: '可选在线服务暂不可用，本地单机游玩不受影响。',
       });
+      return false;
     }
-  }
-
-  private triggerEmergencyProtect(): void {
-    this.snapshot = {
-      ...this.snapshot,
-      progressProtectedCount: this.snapshot.progressProtectedCount + 1,
-    };
-    this.onEmergencyProtect?.();
-  }
-
-  private startHeartbeat(): void {
-    this.clearHeartbeatTimer();
-    this.heartbeatTimer = setInterval(() => {
-      void this.checkHeartbeat();
-    }, this.heartbeatIntervalMs);
-  }
-
-  private scheduleAutoReconnect(attempt: number): void {
-    this.clearReconnectTimer();
-    const delaySec = Math.min(
-      this.reconnectMaxDelaySec,
-      this.reconnectBaseDelaySec * Math.min(attempt, 4),
-    );
-    let remaining = delaySec;
-    this.updateSnapshot({ retryCountdownSec: remaining });
-
-    this.reconnectTimer = setInterval(() => {
-      if (this.disposed) {
-        this.clearReconnectTimer();
-        return;
-      }
-      remaining -= 1;
-      if (remaining <= 0) {
-        this.clearReconnectTimer();
-        void this.verifyBootstrap();
-      } else {
-        this.updateSnapshot({ retryCountdownSec: remaining });
-      }
-    }, 1_000);
-  }
-
-  private clearHeartbeatTimer(): void {
-    if (this.heartbeatTimer !== null) {
-      clearInterval(this.heartbeatTimer);
-      this.heartbeatTimer = null;
-    }
-  }
-
-  private clearReconnectTimer(): void {
-    if (this.reconnectTimer !== null) {
-      clearInterval(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
-  }
-
-  private clearTimers(): void {
-    this.clearHeartbeatTimer();
-    this.clearReconnectTimer();
   }
 
   private async fetchJson<T>(url: string): Promise<T> {

@@ -1,5 +1,6 @@
 import type { TemporaryAssetRecord } from '../../engine/rendering/SceneLifecycle.ts';
 import type {
+  ActivePlayerCrowdControl,
   AttackPhase,
   CombatAnimationState,
   CombatRuntimeSnapshot,
@@ -25,6 +26,8 @@ export interface CombatTelemetryInput {
   lastEventMessage: string | null;
   softLockTargetId?: string | null;
   softLockTargetName?: string | null;
+  activePlayerCc?: ActivePlayerCrowdControl | null;
+  ccImmunityRemainingSec?: number;
   targets: readonly TrainingDummySnapshot[];
   popups: readonly FloatingCombatPopup[];
 }
@@ -51,21 +54,26 @@ export class CombatTelemetry {
       lastEventMessage: input.lastEventMessage,
       softLockTargetId: input.softLockTargetId ?? null,
       softLockTargetName: input.softLockTargetName ?? null,
+      activePlayerCc: input.activePlayerCc ? { ...input.activePlayerCc } : null,
+      ccImmunityRemainingSec: input.ccImmunityRemainingSec ?? 0,
       targets: input.targets.map((t) => ({ ...t, position: { ...t.position } })),
       popups: input.popups.map((p) => ({ ...p })),
     };
   }
 
   static getTemporaryCombatAssetRecords(dummyCount: number): TemporaryAssetRecord[] {
-    return [
-      {
+    const records: TemporaryAssetRecord[] = [];
+    if (dummyCount > 0) {
+      records.push({
         key: 'temp_training_dummy',
         label: '临时战斗训练木桩（InstancedMesh 合批·非正式怪物·可重置）',
         category: 'combat_test',
         replaceableByGlb: '/assets/models/props/training_dummy_temp.glb',
         instanced: true,
         instanceCount: dummyCount,
-      },
+      });
+    }
+    records.push(
       {
         key: 'temp_combat_procedural_anims',
         label: '主角临时程序化战斗动画（Attack_1~3 / Heavy / Block / HitReact / Dodge）',
@@ -90,6 +98,7 @@ export class CombatTelemetry {
         instanced: false,
         instanceCount: 15,
       },
-    ];
+    );
+    return records;
   }
 }

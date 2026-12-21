@@ -1,0 +1,1075 @@
+import { getHeroLevelEntry, HERO_RULES, HERO_SKILLS } from '../../data/hero.data.ts';
+import {
+  EQUIPMENT_BY_ID,
+  LAKE_SHOP_ITEM_IDS,
+  POTION_BY_ID,
+  REALM_SHOP_ITEM_IDS,
+} from '../../data/items.data.ts';
+import {
+  resolveEnemyRewardSpec,
+  RPG_COMBAT_RULES,
+  SKILL_MASTERY_PER_UPGRADE,
+} from '../../data/rpgBalance.data.ts';
+import type { EquipmentSlot, RealmId } from '../../data/types.ts';
+import type { LocalSaveManager } from '../save/LocalSaveManager.ts';
+import type {
+  ActiveBuffState,
+  ComputedHeroStats,
+  EquipmentInstance,
+  HeroProfileSaveData,
+  HeroProfileSnapshot,
+  KillRewardReceipt,
+  RpgToastEvent,
+  ShopCatalogView,
+  SkillId,
+  SkillRuntimeStatus,
+} from './HeroProfileTypes.ts';
+import { computeHeroStats } from './HeroStatCalculator.ts';
+
+const MAX_RECENT_TOASTS = 6;
+const SKILL_BY_ID = Object.fromEntries(HERO_SKILLS.map((s) => [s.id, s]));
+
+export interface SkillCastResult {
+  readonly ok: boolean;
+  readonly reason?: string;
+  readonly skillId: SkillId;
+  readonly name: string;
+  readonly kind: 'sword_skill' | 'buff_skill' | 'crit_finisher';
+  readonly rank: number;
+  readonly damageMultiplier: number;
+  readonly stunSec: number;
+  readonly buffDurationSec: number;
+  readonly buffKind?: 'damage_reduction' | 'double_damage';
+  readonly range: number;
+  readonly arcDegrees: number;
+  readonly guaranteedCrit: boolean;
+}
+
+export interface PotionUseResult {
+  readonly ok: boolean;
+  readonly reason?: string;
+  readonly potionId: string;
+  readonly healedAmount: number;
+  readonly appliedBuff?: ActiveBuffState;
+}
+
+export interface SimpleActionResult {
+  readonly ok: boolean;
+  readonly reason?: string;
+}
+
+/**
+ * 统一跨场景角色成长、技能、经济、装备与奖励核心管理器（HeroProfileStore）：
+ * - 全 01–10 场景共享单一角色档案，跨场景切换完整继承等级、经验、生命、技能点、金币、背包与 6 槽装备；
+ * - 舍弃装备强化，通过技能加点同时提升主动技能倍率与永久剑术修为面板；
+ * - 严格内置击杀领奖幂等集合（claimedRewardEntityIds），杜绝读档或重复回调刷奖；
+ * - 实时持久化至 LocalSaveManager（Schema V3）。
+ */
+export class HeroProfileStore {
+  private readonly saveManager: LocalSaveManager | null;
+  private readonly listeners = new Set<(snap: HeroProfileSnapshot) => void>();
+
+  private level: number = HERO_RULES.startingLevel;
+  private xp = 0;
+  private currentHp: number = getHeroLevelEntry(HERO_RULES.startingLevel).baseStats.maxHp;
+  private critGauge = 0;
+  private skillPoints = 0;
+  private skillRanks: Record<string, number> = {};
+  private skillCooldowns: Record<string, number> = {};
+  private gold: number = HERO_RULES.startingGold;
+  private equipmentBag: EquipmentInstance[] = [];
+  private equippedBySlot: Partial<Record<EquipmentSlot, string>> = {};
+  private potions: Record<string, number> = {};
+  private potionCooldownRemainingSec = 0;
+  private activeBuffs: ActiveBuffState[] = [];
+  private claimedRewardEntityIds = new Set<string>();
+  private totalKills = 0;
+  private totalBossKills = 0;
+  private nextInstanceSeq = 1;
+  private nextToastId = 1;
+  private recentToasts: RpgToastEvent[] = [];
+  private cachedSnapshot: HeroProfileSnapshot | null = null;
+  private timerEmitAccumSec = 0;
+
+  constructor(saveManager: LocalSaveManager | null = null) {
+    this.saveManager = saveManager;
+    this.initDefaultSkillsForLevel(this.level);
+
+    const saved = this.saveManager?.getRpgProfile();
+    if (saved) {
+      this.hydrateFromSaveData(saved);
+    } else {
+      // 新档案初始赠送 2 瓶清晨露水药水，便于新手熟悉回复节奏（初始金币仍严格保持 60）
+      this.potions['potion_hp_small'] = 2;
+      this.persist();
+    }
+  }
+
+  private initDefaultSkillsForLevel(lv: number): SkillId[] {
+    const newlyUnlocked: SkillId[] = [];
+    for (const sk of HERO_SKILLS) {
+      if (lv >= sk.unlockLevel && !(sk.id in this.skillRanks)) {
+        this.skillRanks[sk.id] = 1;
+        newlyUnlocked.push(sk.id as SkillId);
+      }
+      if (!(sk.id in this.skillCooldowns)) {
+        this.skillCooldowns[sk.id] = 0;
+      }
+    }
+    return newlyUnlocked;
+  }
+
+  private getEquippedInstanceMap(): Partial<Record<EquipmentSlot, EquipmentInstance>> {
+    const bagMap = new Map<string, EquipmentInstance>();
+    for (const inst of this.equipmentBag) {
+      bagMap.set(inst.instanceId, inst);
+    }
+    const out: Partial<Record<EquipmentSlot, EquipmentInstance>> = {};
+    for (const [slot, instId] of Object.entries(this.equippedBySlot) as [EquipmentSlot, string][]) {
+      const found = bagMap.get(instId);
+      if (found) out[slot] = found;
+    }
+    return out;
+  }
+
+  getComputedStats(): ComputedHeroStats {
+    return computeHeroStats({
+      level: this.level,
+      equippedInstances: this.getEquippedInstanceMap(),
+      skillRanks: this.skillRanks,
+      activeBuffs: this.activeBuffs,
+    });
+  }
+
+  getSkillStatuses(): readonly SkillRuntimeStatus[] {
+    return HERO_SKILLS.map((sk) => {
+      const id = sk.id as SkillId;
+      const unlocked = this.level >= sk.unlockLevel;
+      const rank = unlocked ? Math.max(1, Math.min(sk.maxRank, this.skillRanks[id] ?? 1)) : 0;
+      const rankIdx = Math.max(0, rank - 1);
+      const cdReducePerRank = sk.cooldownReductionPerRankSec ?? 0;
+      const effectiveCooldownSec = Math.max(
+        1,
+        Number((sk.cooldownSec - rankIdx * cdReducePerRank).toFixed(2)),
+      );
+      const nextRankCooldownSec =
+        unlocked && rank < sk.maxRank && cdReducePerRank > 0
+          ? Math.max(1, Number((sk.cooldownSec - rank * cdReducePerRank).toFixed(2)))
+          : null;
+      const cdRem = Math.max(0, Number((this.skillCooldowns[id] ?? 0).toFixed(2)));
+      const damageMultiplier =
+        sk.baseDamageMultiplier > 0
+          ? unlocked
+            ? Number((sk.baseDamageMultiplier + rankIdx * sk.damageMultiplierPerRank).toFixed(2))
+            : sk.baseDamageMultiplier
+          : 0;
+      const nextRankMultiplier =
+        sk.baseDamageMultiplier > 0 && unlocked && rank < sk.maxRank && sk.damageMultiplierPerRank > 0
+          ? Number((sk.baseDamageMultiplier + rank * sk.damageMultiplierPerRank).toFixed(2))
+          : null;
+      const baseStun = sk.baseStunSec ?? 0;
+      const stunPerRank = sk.stunSecPerRank ?? 0;
+      const stunSec =
+        baseStun > 0
+          ? unlocked
+            ? Number((baseStun + rankIdx * stunPerRank).toFixed(2))
+            : baseStun
+          : 0;
+      const nextRankStunSec =
+        baseStun > 0 && unlocked && rank < sk.maxRank && stunPerRank > 0
+          ? Number((baseStun + rank * stunPerRank).toFixed(2))
+          : null;
+      const canUpgrade = unlocked && rank < sk.maxRank && this.skillPoints > 0;
+      const critReady = !sk.requiresFullCritGauge || this.critGauge >= HERO_RULES.critGaugeMax;
+      const canCastNow = unlocked && cdRem <= 0.001 && critReady;
+      const mastery = SKILL_MASTERY_PER_UPGRADE[id];
+
+      return {
+        id,
+        name: sk.name,
+        description: sk.description,
+        passiveMasteryLabel: mastery?.label ?? '',
+        kind: sk.kind,
+        unlockLevel: sk.unlockLevel,
+        unlocked,
+        rank,
+        maxRank: sk.maxRank,
+        cooldownSec: effectiveCooldownSec,
+        nextRankCooldownSec,
+        cooldownRemainingSec: cdRem,
+        damageMultiplier,
+        nextRankMultiplier,
+        stunSec,
+        nextRankStunSec,
+        buffDurationSec: sk.buffDurationSec ?? 0,
+        range: sk.range,
+        arcDegrees: sk.arcDegrees,
+        requiresFullCritGauge: sk.requiresFullCritGauge,
+        canUpgrade,
+        canCastNow,
+      };
+    });
+  }
+
+  hasActiveTimers(): boolean {
+    if (this.potionCooldownRemainingSec > 0 || this.activeBuffs.length > 0) {
+      return true;
+    }
+    for (let i = 0; i < HERO_SKILLS.length; i += 1) {
+      if ((this.skillCooldowns[HERO_SKILLS[i].id] ?? 0) > 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  getSnapshot(): HeroProfileSnapshot {
+    if (this.cachedSnapshot) {
+      return this.cachedSnapshot;
+    }
+
+    const entry = getHeroLevelEntry(this.level);
+    const equippedInstances = this.getEquippedInstanceMap();
+    const stats = computeHeroStats({
+      level: this.level,
+      equippedInstances,
+      skillRanks: this.skillRanks,
+      activeBuffs: this.activeBuffs,
+    });
+    const xpToNext = entry.xpToNext;
+    const xpProgressRatio =
+      xpToNext > 0 ? Math.max(0, Math.min(1, this.xp / xpToNext)) : 1;
+
+    let spentSkillPoints = 0;
+    for (const sk of HERO_SKILLS) {
+      const r = this.skillRanks[sk.id] ?? 0;
+      if (r > 1) spentSkillPoints += r - 1;
+    }
+
+    const snap: HeroProfileSnapshot = {
+      level: this.level,
+      maxLevel: HERO_RULES.maxLevel,
+      xp: this.xp,
+      xpToNext,
+      xpProgressRatio,
+      currentHp: Math.min(this.currentHp, stats.total.maxHp),
+      maxHp: stats.total.maxHp,
+      critGauge: Math.round(this.critGauge),
+      critGaugeMax: HERO_RULES.critGaugeMax,
+      critHits: Math.min(
+        HERO_RULES.critHitsToFull,
+        Math.floor(this.critGauge / HERO_RULES.critGainPerHit),
+      ),
+      critHitsMax: HERO_RULES.critHitsToFull,
+      skillPoints: this.skillPoints,
+      spentSkillPoints,
+      gold: this.gold,
+      stats,
+      skills: this.getSkillStatuses(),
+      equipmentBag: this.equipmentBag.map((i) => ({ ...i })),
+      equippedBySlot: equippedInstances,
+      potions: { ...this.potions },
+      potionCooldownRemainingSec: Number(this.potionCooldownRemainingSec.toFixed(2)),
+      activeBuffs: this.activeBuffs.map((b) => ({ ...b })),
+      claimedRewardCount: this.claimedRewardEntityIds.size,
+      totalKills: this.totalKills,
+      totalBossKills: this.totalBossKills,
+      recentToasts: this.recentToasts.map((t) => ({ ...t })),
+    };
+    this.cachedSnapshot = snap;
+    return snap;
+  }
+
+  subscribe(listener: (snap: HeroProfileSnapshot) => void): () => void {
+    this.listeners.add(listener);
+    listener(this.getSnapshot());
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  // ── 经验成长与升级 ──────────────────────────────────────────────────────────
+
+  grantXp(amount: number): {
+    levelBefore: number;
+    levelAfter: number;
+    levelsGained: number;
+    skillPointsGained: number;
+    newlyUnlockedSkillIds: SkillId[];
+  } {
+    const safeXp = Math.max(0, Math.floor(amount));
+    const levelBefore = this.level;
+    const newlyUnlockedSkillIds: SkillId[] = [];
+    if (safeXp <= 0) {
+      return {
+        levelBefore,
+        levelAfter: this.level,
+        levelsGained: 0,
+        skillPointsGained: 0,
+        newlyUnlockedSkillIds,
+      };
+    }
+
+    if (this.level < HERO_RULES.maxLevel) {
+      this.xp += safeXp;
+      while (this.level < HERO_RULES.maxLevel) {
+        const req = getHeroLevelEntry(this.level).xpToNext;
+        if (req <= 0 || this.xp < req) break;
+        this.xp -= req;
+        this.level += 1;
+        this.skillPoints += HERO_RULES.skillPointsPerLevelUp;
+        const unlocked = this.initDefaultSkillsForLevel(this.level);
+        newlyUnlockedSkillIds.push(...unlocked);
+      }
+      if (this.level >= HERO_RULES.maxLevel) {
+        this.level = HERO_RULES.maxLevel;
+        this.xp = 0;
+      }
+    }
+
+    const levelsGained = this.level - levelBefore;
+    const skillPointsGained = levelsGained * HERO_RULES.skillPointsPerLevelUp;
+    if (levelsGained > 0) {
+      const updatedStats = this.getComputedStats();
+      this.currentHp = updatedStats.total.maxHp;
+      const unlockNames = newlyUnlockedSkillIds
+        .map((id) => SKILL_BY_ID[id]?.name)
+        .filter(Boolean)
+        .join('、');
+      this.pushToast(
+        'level_up',
+        `等级提升至 Lv.${this.level}！`,
+        `生命值已回满，获得 +${skillPointsGained} 技能点${unlockNames ? `，解锁技能：${unlockNames}` : ''}`,
+      );
+    }
+
+    this.persist();
+    this.emit();
+    return {
+      levelBefore,
+      levelAfter: this.level,
+      levelsGained,
+      skillPointsGained,
+      newlyUnlockedSkillIds,
+    };
+  }
+
+  // ── 技能升级、洗点、冷却与暴击条 ───────────────────────────────────────────
+
+  upgradeSkill(skillId: SkillId): SimpleActionResult {
+    const sk = SKILL_BY_ID[skillId];
+    if (!sk) return { ok: false, reason: '未知技能' };
+    if (this.level < sk.unlockLevel) {
+      return { ok: false, reason: `需要达到 Lv.${sk.unlockLevel} 解锁` };
+    }
+    const currentRank = this.skillRanks[skillId] ?? 1;
+    if (currentRank >= sk.maxRank) {
+      return { ok: false, reason: '该技能已达最高等级' };
+    }
+    if (this.skillPoints <= 0) {
+      return { ok: false, reason: '可用技能点不足' };
+    }
+
+    const prevMaxHp = this.getComputedStats().total.maxHp;
+    this.skillPoints -= 1;
+    this.skillRanks[skillId] = currentRank + 1;
+    const nextMaxHp = this.getComputedStats().total.maxHp;
+    if (nextMaxHp > prevMaxHp) {
+      this.currentHp = Math.min(nextMaxHp, this.currentHp + (nextMaxHp - prevMaxHp));
+    }
+
+    const mastery = SKILL_MASTERY_PER_UPGRADE[skillId];
+    this.pushToast(
+      'skill',
+      `${sk.name} 升至 Lv.${currentRank + 1}`,
+      mastery ? `${mastery.label}` : '技能伤害倍率已提升',
+    );
+    this.persist();
+    this.emit();
+    return { ok: true };
+  }
+
+  resetSkillPoints(): SimpleActionResult {
+    let refunded = 0;
+    for (const sk of HERO_SKILLS) {
+      if (this.level >= sk.unlockLevel) {
+        const cur = this.skillRanks[sk.id] ?? 1;
+        if (cur > 1) {
+          refunded += cur - 1;
+          this.skillRanks[sk.id] = 1;
+        }
+      }
+    }
+    if (refunded <= 0) {
+      return { ok: false, reason: '当前没有可返还的技能加点' };
+    }
+    this.skillPoints += refunded;
+    const stats = this.getComputedStats();
+    this.currentHp = Math.min(this.currentHp, stats.total.maxHp);
+    this.pushToast('skill', '技能加点已重置', `已返还 ${refunded} 点技能点，可自由重新分配`);
+    this.persist();
+    this.emit();
+    return { ok: true };
+  }
+
+  addCritGauge(amount: number): number {
+    if (amount <= 0) return this.critGauge;
+    const prev = this.critGauge;
+    this.critGauge = Math.min(HERO_RULES.critGaugeMax, this.critGauge + amount);
+    if (this.critGauge !== prev) {
+      if (prev < HERO_RULES.critGaugeMax && this.critGauge >= HERO_RULES.critGaugeMax) {
+        this.pushToast(
+          'skill',
+          `暴击条已集满（${HERO_RULES.critHitsToFull}/${HERO_RULES.critHitsToFull}）！`,
+          '按 [5] 或点击技能栏释放「星辉暴击终结」',
+        );
+      }
+      this.persist();
+      this.emit();
+    }
+    return this.critGauge;
+  }
+
+  commitSkillCast(skillId: SkillId): SkillCastResult {
+    const sk = SKILL_BY_ID[skillId];
+    if (!sk) {
+      return {
+        ok: false,
+        reason: '未知技能',
+        skillId,
+        name: skillId,
+        kind: 'sword_skill',
+        rank: 0,
+        damageMultiplier: 1,
+        stunSec: 0,
+        buffDurationSec: 0,
+        range: 3,
+        arcDegrees: 120,
+        guaranteedCrit: false,
+      };
+    }
+
+    const unlocked = this.level >= sk.unlockLevel;
+    const rank = unlocked ? Math.max(1, Math.min(sk.maxRank, this.skillRanks[skillId] ?? 1)) : 0;
+    const rankIdx = Math.max(0, rank - 1);
+    const effectiveCooldownSec = Math.max(
+      1,
+      Number((sk.cooldownSec - rankIdx * (sk.cooldownReductionPerRankSec ?? 0)).toFixed(2)),
+    );
+    const damageMultiplier =
+      sk.baseDamageMultiplier > 0
+        ? Number((sk.baseDamageMultiplier + rankIdx * sk.damageMultiplierPerRank).toFixed(2))
+        : 0;
+    const stunSec =
+      sk.baseStunSec && sk.baseStunSec > 0
+        ? Number((sk.baseStunSec + rankIdx * (sk.stunSecPerRank ?? 0)).toFixed(2))
+        : 0;
+    const buffDurationSec = sk.buffDurationSec ?? 0;
+
+    if (!unlocked) {
+      return {
+        ok: false,
+        reason: `${sk.name} 需要 Lv.${sk.unlockLevel} 解锁`,
+        skillId,
+        name: sk.name,
+        kind: sk.kind,
+        rank: 0,
+        damageMultiplier,
+        stunSec,
+        buffDurationSec,
+        buffKind: sk.buffKind,
+        range: sk.range,
+        arcDegrees: sk.arcDegrees,
+        guaranteedCrit: sk.requiresFullCritGauge,
+      };
+    }
+
+    const cdRem = this.skillCooldowns[skillId] ?? 0;
+    if (cdRem > 0.001) {
+      return {
+        ok: false,
+        reason: `${sk.name} 冷却中（${cdRem.toFixed(1)}s）`,
+        skillId,
+        name: sk.name,
+        kind: sk.kind,
+        rank,
+        damageMultiplier,
+        stunSec,
+        buffDurationSec,
+        buffKind: sk.buffKind,
+        range: sk.range,
+        arcDegrees: sk.arcDegrees,
+        guaranteedCrit: sk.requiresFullCritGauge,
+      };
+    }
+
+    if (sk.requiresFullCritGauge && this.critGauge < HERO_RULES.critGaugeMax) {
+      const currentHits = Math.min(
+        HERO_RULES.critHitsToFull,
+        Math.floor(this.critGauge / HERO_RULES.critGainPerHit),
+      );
+      return {
+        ok: false,
+        reason: `暴击条未满（${currentHits}/${HERO_RULES.critHitsToFull} 次伤害），集满后可释放「${sk.name}」`,
+        skillId,
+        name: sk.name,
+        kind: sk.kind,
+        rank,
+        damageMultiplier,
+        stunSec,
+        buffDurationSec,
+        buffKind: sk.buffKind,
+        range: sk.range,
+        arcDegrees: sk.arcDegrees,
+        guaranteedCrit: true,
+      };
+    }
+
+    this.skillCooldowns[skillId] = effectiveCooldownSec;
+    if (sk.requiresFullCritGauge) {
+      this.critGauge = 0;
+    }
+
+    if (sk.kind === 'buff_skill' && sk.buffKind && buffDurationSec > 0) {
+      const buff: ActiveBuffState = {
+        kind: sk.buffKind,
+        name: sk.name,
+        multiplierBonus: sk.buffValue ?? 0,
+        remainingSec: buffDurationSec,
+        durationSec: buffDurationSec,
+      };
+      this.activeBuffs = [
+        ...this.activeBuffs.filter((b) => b.kind !== buff.kind),
+        buff,
+      ];
+      this.pushToast(
+        'skill',
+        `开启「${sk.name}」！`,
+        sk.buffKind === 'damage_reduction'
+          ? `减伤 ${Math.round((sk.buffValue ?? 0.9) * 100)}%，持续 ${buffDurationSec} 秒`
+          : `全伤害翻倍（200%），持续 ${buffDurationSec} 秒`,
+      );
+    }
+
+    this.persist();
+    this.emit();
+
+    return {
+      ok: true,
+      skillId,
+      name: sk.name,
+      kind: sk.kind,
+      rank,
+      damageMultiplier,
+      stunSec,
+      buffDurationSec,
+      buffKind: sk.buffKind,
+      range: sk.range,
+      arcDegrees: sk.arcDegrees,
+      guaranteedCrit: sk.requiresFullCritGauge,
+    };
+  }
+
+  // ── 01–05 击杀奖励与掉落防重结算 ────────────────────────────────────────────
+
+  settleKillReward(params: {
+    entityId: string;
+    speciesOrBossId: string;
+    realmId: RealmId;
+    entityName: string;
+    tier: 'normal' | 'elite' | 'boss';
+    rng?: () => number;
+  }): KillRewardReceipt {
+    const claimKey = `${params.realmId}:${params.entityId}`;
+    if (this.claimedRewardEntityIds.has(claimKey)) {
+      return {
+        entityId: params.entityId,
+        speciesOrBossId: params.speciesOrBossId,
+        realmId: params.realmId,
+        entityName: params.entityName,
+        tier: params.tier,
+        alreadyClaimed: true,
+        xpGained: 0,
+        goldGained: 0,
+        droppedItemIds: [],
+        droppedInstances: [],
+        levelBefore: this.level,
+        levelAfter: this.level,
+        levelsGained: 0,
+        skillPointsGained: 0,
+        newlyUnlockedSkillIds: [],
+      };
+    }
+
+    this.claimedRewardEntityIds.add(claimKey);
+    this.totalKills += 1;
+    if (params.tier === 'boss') {
+      this.totalBossKills += 1;
+    }
+
+    const spec = resolveEnemyRewardSpec(params.speciesOrBossId);
+    const rng = params.rng ?? Math.random;
+
+    this.gold += spec.goldReward;
+
+    const droppedItemIds: string[] = [];
+    const droppedInstances: EquipmentInstance[] = [];
+    if (params.tier === 'boss') {
+      for (const drop of spec.drops) {
+        if (!EQUIPMENT_BY_ID[drop.itemId]) continue;
+        if (drop.chance >= 1 || rng() < drop.chance) {
+          const inst = this.createEquipmentInstance(drop.itemId);
+          this.equipmentBag.push(inst);
+          droppedItemIds.push(drop.itemId);
+          droppedInstances.push(inst);
+        }
+      }
+    }
+
+    const xpOutcome = this.grantXp(spec.xpReward);
+
+    const dropText =
+      droppedItemIds.length > 0
+        ? ` · 掉落：${droppedItemIds.map((id) => EQUIPMENT_BY_ID[id]?.name ?? id).join('、')}`
+        : '';
+    this.pushToast(
+      droppedItemIds.length > 0 ? 'drop' : 'reward',
+      `击败 ${params.entityName}`,
+      `+${spec.xpReward} XP · +${spec.goldReward} 金币${dropText}`,
+    );
+
+    this.persist();
+    this.emit();
+
+    return {
+      entityId: params.entityId,
+      speciesOrBossId: params.speciesOrBossId,
+      realmId: params.realmId,
+      entityName: params.entityName,
+      tier: params.tier,
+      alreadyClaimed: false,
+      xpGained: spec.xpReward,
+      goldGained: spec.goldReward,
+      droppedItemIds,
+      droppedInstances,
+      levelBefore: xpOutcome.levelBefore,
+      levelAfter: xpOutcome.levelAfter,
+      levelsGained: xpOutcome.levelsGained,
+      skillPointsGained: xpOutcome.skillPointsGained,
+      newlyUnlockedSkillIds: xpOutcome.newlyUnlockedSkillIds,
+    };
+  }
+
+  // ── 装备穿戴、卸下、商店买卖与药水 ─────────────────────────────────────────
+
+  equipItem(instanceId: string): SimpleActionResult {
+    const inst = this.equipmentBag.find((e) => e.instanceId === instanceId);
+    if (!inst) return { ok: false, reason: '背包中未找到该装备' };
+    const def = EQUIPMENT_BY_ID[inst.itemId];
+    if (!def) return { ok: false, reason: '无效装备数据' };
+    if (this.level < def.requiredLevel) {
+      return { ok: false, reason: `需要 Lv.${def.requiredLevel} 才能穿戴 ${def.name}` };
+    }
+
+    const prevMaxHp = this.getComputedStats().total.maxHp;
+    this.equippedBySlot[def.slot] = inst.instanceId;
+    const nextMaxHp = this.getComputedStats().total.maxHp;
+    if (nextMaxHp > prevMaxHp) {
+      this.currentHp = Math.min(nextMaxHp, this.currentHp + (nextMaxHp - prevMaxHp));
+    } else {
+      this.currentHp = Math.min(this.currentHp, nextMaxHp);
+    }
+
+    this.persist();
+    this.emit();
+    return { ok: true };
+  }
+
+  unequipSlot(slot: EquipmentSlot): SimpleActionResult {
+    if (!this.equippedBySlot[slot]) {
+      return { ok: false, reason: '该部位未穿戴装备' };
+    }
+    delete this.equippedBySlot[slot];
+    const nextMaxHp = this.getComputedStats().total.maxHp;
+    this.currentHp = Math.min(this.currentHp, nextMaxHp);
+    this.persist();
+    this.emit();
+    return { ok: true };
+  }
+
+  isInstanceEquipped(instanceId: string): boolean {
+    return Object.values(this.equippedBySlot).includes(instanceId);
+  }
+
+  getShopCatalog(realmId: RealmId): ShopCatalogView {
+    const mapping = REALM_SHOP_ITEM_IDS[realmId] ?? LAKE_SHOP_ITEM_IDS;
+    return {
+      realmId,
+      equipment: mapping.equipment
+        .map((id) => EQUIPMENT_BY_ID[id])
+        .filter((x): x is NonNullable<typeof x> => Boolean(x)),
+      potions: mapping.potions
+        .map((id) => POTION_BY_ID[id])
+        .filter((x): x is NonNullable<typeof x> => Boolean(x)),
+    };
+  }
+
+  buyEquipment(itemId: string): SimpleActionResult {
+    const def = EQUIPMENT_BY_ID[itemId];
+    if (!def) return { ok: false, reason: '商品不存在' };
+    if (this.gold < def.buyPrice) {
+      return { ok: false, reason: `金币不足（需要 ${def.buyPrice} 金币）` };
+    }
+    this.gold -= def.buyPrice;
+    const inst = this.createEquipmentInstance(itemId);
+    this.equipmentBag.push(inst);
+    this.pushToast('shop', `购入 ${def.name}`, `花费 ${def.buyPrice} 金币，已放入装备背包`);
+    this.persist();
+    this.emit();
+    return { ok: true };
+  }
+
+  sellEquipment(instanceId: string): SimpleActionResult {
+    if (this.isInstanceEquipped(instanceId)) {
+      return { ok: false, reason: '请先卸下已穿戴的装备再出售' };
+    }
+    const idx = this.equipmentBag.findIndex((e) => e.instanceId === instanceId);
+    if (idx < 0) return { ok: false, reason: '装备不存在' };
+    const inst = this.equipmentBag[idx];
+    const def = EQUIPMENT_BY_ID[inst.itemId];
+    const sellPrice = def?.sellPrice ?? 10;
+    this.equipmentBag.splice(idx, 1);
+    this.gold += sellPrice;
+    this.pushToast('shop', `出售 ${def?.name ?? inst.itemId}`, `获得 +${sellPrice} 金币`);
+    this.persist();
+    this.emit();
+    return { ok: true };
+  }
+
+  buyPotion(potionId: string, quantity = 1): SimpleActionResult {
+    const def = POTION_BY_ID[potionId];
+    const qty = Math.max(1, Math.floor(quantity));
+    if (!def) return { ok: false, reason: '药水不存在' };
+    const currentCount = this.potions[potionId] ?? 0;
+    if (currentCount + qty > def.maxStack) {
+      return { ok: false, reason: `${def.name} 已达携带上限（${def.maxStack} 瓶）` };
+    }
+    const totalCost = def.buyPrice * qty;
+    if (this.gold < totalCost) {
+      return { ok: false, reason: `金币不足（需要 ${totalCost} 金币）` };
+    }
+    this.gold -= totalCost;
+    this.potions[potionId] = currentCount + qty;
+    this.pushToast('shop', `购入 ${def.name} ×${qty}`, `花费 ${totalCost} 金币`);
+    this.persist();
+    this.emit();
+    return { ok: true };
+  }
+
+  usePotion(potionId: string): PotionUseResult {
+    const def = POTION_BY_ID[potionId];
+    if (!def) {
+      return { ok: false, reason: '未知药水', potionId, healedAmount: 0 };
+    }
+    if (this.potionCooldownRemainingSec > 0.001) {
+      return {
+        ok: false,
+        reason: `药水冷却中（${this.potionCooldownRemainingSec.toFixed(1)}s）`,
+        potionId,
+        healedAmount: 0,
+      };
+    }
+    const count = this.potions[potionId] ?? 0;
+    if (count <= 0) {
+      return { ok: false, reason: `${def.name} 数量不足`, potionId, healedAmount: 0 };
+    }
+
+    const stats = this.getComputedStats();
+    if (def.effect === 'heal') {
+      if (this.currentHp >= stats.total.maxHp) {
+        return { ok: false, reason: '当前生命值已满', potionId, healedAmount: 0 };
+      }
+      const prevHp = this.currentHp;
+      this.currentHp = Math.min(stats.total.maxHp, this.currentHp + def.value);
+      const healedAmount = this.currentHp - prevHp;
+      this.potions[potionId] = count - 1;
+      if (this.potions[potionId] <= 0) delete this.potions[potionId];
+      this.potionCooldownRemainingSec = RPG_COMBAT_RULES.potionCooldownSec;
+      this.pushToast('potion', `饮用 ${def.name}`, `恢复 +${healedAmount} 生命值`);
+      this.persist();
+      this.emit();
+      return { ok: true, potionId, healedAmount };
+    }
+
+    // attack_boost / defense_boost
+    const buff: ActiveBuffState = {
+      kind: def.effect,
+      name: def.name,
+      multiplierBonus: def.value,
+      remainingSec: def.durationSec,
+      durationSec: def.durationSec,
+    };
+    this.activeBuffs = [
+      ...this.activeBuffs.filter((b) => b.kind !== buff.kind),
+      buff,
+    ];
+    this.potions[potionId] = count - 1;
+    if (this.potions[potionId] <= 0) delete this.potions[potionId];
+    this.potionCooldownRemainingSec = RPG_COMBAT_RULES.potionCooldownSec;
+    this.pushToast(
+      'potion',
+      `饮用 ${def.name}`,
+      `${def.effect === 'attack_boost' ? `攻击力 +${Math.round(def.value * 100)}%` : `防御力 +${Math.round(def.value * 100)}%`}（持续 ${def.durationSec}s）`,
+    );
+    this.persist();
+    this.emit();
+    return { ok: true, potionId, healedAmount: 0, appliedBuff: buff };
+  }
+
+  /** 一键使用背包里最合适的一瓶生命药水（快捷键 F / 手机快捷回血） */
+  useBestHealPotion(): PotionUseResult {
+    const healOrder = ['potion_hp_grand', 'potion_hp_large', 'potion_hp_medium', 'potion_hp_small'];
+    const stats = this.getComputedStats();
+    const missingHp = Math.max(0, stats.total.maxHp - this.currentHp);
+    if (missingHp <= 0) {
+      return { ok: false, reason: '当前生命值已满', potionId: 'potion_hp_small', healedAmount: 0 };
+    }
+
+    // 优先挑选不严重溢出且能尽量回满的血瓶
+    const available = healOrder.filter((id) => (this.potions[id] ?? 0) > 0);
+    if (available.length === 0) {
+      return { ok: false, reason: '背包内暂无生命药水，请前往商店补给', potionId: 'potion_hp_small', healedAmount: 0 };
+    }
+
+    let chosen = available[available.length - 1];
+    for (let i = available.length - 1; i >= 0; i -= 1) {
+      const id = available[i];
+      const def = POTION_BY_ID[id];
+      chosen = id;
+      if (def && def.value >= missingHp * 0.75) {
+        break;
+      }
+    }
+    return this.usePotion(chosen);
+  }
+
+  // ── 实时生命同步与计时推进 ──────────────────────────────────────────────────
+
+  syncCurrentHp(hp: number): void {
+    const maxHp = this.getComputedStats().total.maxHp;
+    const clamped = Math.max(0, Math.min(maxHp, Math.round(hp)));
+    if (clamped !== this.currentHp) {
+      this.currentHp = clamped;
+      this.persist();
+      this.emit();
+    }
+  }
+
+  respawnHeroFullHp(): number {
+    const maxHp = this.getComputedStats().total.maxHp;
+    this.currentHp = maxHp;
+    this.activeBuffs = [];
+    this.pushToast('info', '已在安全复活点重整旗鼓', '生命值已完全恢复（已永久击败的怪物不会复活）');
+    this.persist();
+    this.emit();
+    return maxHp;
+  }
+
+  tickTimers(dtSec: number): { buffsChanged: boolean } {
+    const dt = Math.max(0, Math.min(dtSec, 0.1));
+    if (dt <= 0 || !this.hasActiveTimers()) return { buffsChanged: false };
+
+    let changed = false;
+    let urgentEmit = false;
+    let buffsChanged = false;
+
+    for (let i = 0; i < HERO_SKILLS.length; i += 1) {
+      const id = HERO_SKILLS[i].id;
+      const rem = this.skillCooldowns[id] ?? 0;
+      if (rem > 0) {
+        const nextRem = Math.max(0, rem - dt);
+        this.skillCooldowns[id] = nextRem;
+        changed = true;
+        if (nextRem === 0) urgentEmit = true;
+      }
+    }
+
+    if (this.potionCooldownRemainingSec > 0) {
+      this.potionCooldownRemainingSec = Math.max(0, this.potionCooldownRemainingSec - dt);
+      changed = true;
+      if (this.potionCooldownRemainingSec === 0) urgentEmit = true;
+    }
+
+    if (this.activeBuffs.length > 0) {
+      let anyExpired = false;
+      for (let i = 0; i < this.activeBuffs.length; i += 1) {
+        const buff = this.activeBuffs[i];
+        const nextRem = Math.max(0, buff.remainingSec - dt);
+        (buff as { remainingSec: number }).remainingSec = nextRem;
+        if (nextRem <= 0) {
+          anyExpired = true;
+        }
+      }
+      if (anyExpired) {
+        this.activeBuffs = this.activeBuffs.filter((b) => b.remainingSec > 0);
+        buffsChanged = true;
+        urgentEmit = true;
+      }
+      changed = true;
+    }
+
+    if (changed) {
+      this.cachedSnapshot = null;
+      this.timerEmitAccumSec += dt;
+      if (urgentEmit || this.timerEmitAccumSec >= 0.1) {
+        this.timerEmitAccumSec = 0;
+        this.emit();
+      }
+    }
+    return { buffsChanged };
+  }
+
+  // ── 存档序列化与恢复 ────────────────────────────────────────────────────────
+
+  exportSaveData(): HeroProfileSaveData {
+    return {
+      level: this.level,
+      xp: this.xp,
+      currentHp: this.currentHp,
+      critGauge: Math.round(this.critGauge),
+      skillPoints: this.skillPoints,
+      skillRanks: { ...this.skillRanks },
+      gold: this.gold,
+      equipmentBag: this.equipmentBag.map((i) => ({ ...i })),
+      equippedBySlot: { ...this.equippedBySlot },
+      potions: { ...this.potions },
+      claimedRewardEntityIds: Array.from(this.claimedRewardEntityIds),
+      totalKills: this.totalKills,
+      totalBossKills: this.totalBossKills,
+      nextInstanceSeq: this.nextInstanceSeq,
+    };
+  }
+
+  hydrateFromSaveData(data: HeroProfileSaveData): void {
+    this.level = Math.max(1, Math.min(HERO_RULES.maxLevel, Math.floor(data.level || 1)));
+    this.xp = Math.max(0, Math.floor(data.xp || 0));
+    this.critGauge = Math.max(0, Math.min(HERO_RULES.critGaugeMax, Math.floor(data.critGauge || 0)));
+    this.skillPoints = Math.max(0, Math.floor(data.skillPoints || 0));
+    this.skillRanks = {};
+    const legacySkillIdMap: Record<string, SkillId> = {
+      skill_crescent_slash: 'skill_shield_bash',
+      skill_whirlwind_bloom: 'skill_fortitude',
+    };
+    for (const [rawKey, v] of Object.entries(data.skillRanks ?? {})) {
+      const mappedKey = legacySkillIdMap[rawKey] ?? rawKey;
+      if (SKILL_BY_ID[mappedKey] && typeof v === 'number' && Number.isFinite(v) && v >= 1) {
+        const clamped = Math.min(SKILL_BY_ID[mappedKey].maxRank, Math.floor(v));
+        this.skillRanks[mappedKey] = Math.max(this.skillRanks[mappedKey] ?? 0, clamped);
+      }
+    }
+    this.initDefaultSkillsForLevel(this.level);
+
+    this.gold = Math.max(0, Math.floor(data.gold ?? HERO_RULES.startingGold));
+    this.equipmentBag = (data.equipmentBag ?? [])
+      .filter((inst) => inst && typeof inst.instanceId === 'string' && EQUIPMENT_BY_ID[inst.itemId])
+      .map((inst) => ({
+        instanceId: inst.instanceId,
+        itemId: inst.itemId,
+        acquiredAt: typeof inst.acquiredAt === 'number' ? inst.acquiredAt : Date.now(),
+      }));
+
+    const validInstanceIds = new Set(this.equipmentBag.map((i) => i.instanceId));
+    this.equippedBySlot = {};
+    for (const [slot, instId] of Object.entries(data.equippedBySlot ?? {}) as [EquipmentSlot, string][]) {
+      if (instId && validInstanceIds.has(instId)) {
+        this.equippedBySlot[slot] = instId;
+      }
+    }
+
+    this.potions = {};
+    for (const [potionId, qty] of Object.entries(data.potions ?? {})) {
+      const def = POTION_BY_ID[potionId];
+      if (def && typeof qty === 'number' && qty > 0) {
+        this.potions[potionId] = Math.min(def.maxStack, Math.floor(qty));
+      }
+    }
+
+    this.claimedRewardEntityIds = new Set(
+      (data.claimedRewardEntityIds ?? []).filter((id): id is string => typeof id === 'string' && id.length > 0),
+    );
+    this.totalKills = Math.max(0, Math.floor(data.totalKills || 0));
+    this.totalBossKills = Math.max(0, Math.floor(data.totalBossKills || 0));
+    this.nextInstanceSeq = Math.max(
+      this.equipmentBag.length + 1,
+      Math.floor(data.nextInstanceSeq || 1),
+    );
+
+    const computed = this.getComputedStats();
+    const rawHp = typeof data.currentHp === 'number' && Number.isFinite(data.currentHp) ? data.currentHp : computed.total.maxHp;
+    this.currentHp = rawHp <= 0 ? computed.total.maxHp : Math.min(computed.total.maxHp, Math.round(rawHp));
+    this.cachedSnapshot = null;
+  }
+
+  private createEquipmentInstance(itemId: string): EquipmentInstance {
+    const seq = this.nextInstanceSeq;
+    this.nextInstanceSeq += 1;
+    return {
+      instanceId: `eq_inst_${seq}`,
+      itemId,
+      acquiredAt: Date.now(),
+    };
+  }
+
+  private pushToast(kind: RpgToastEvent['kind'], title: string, detail: string): void {
+    const toast: RpgToastEvent = {
+      id: this.nextToastId++,
+      kind,
+      title,
+      detail,
+      createdAt: Date.now(),
+    };
+    this.recentToasts = [toast, ...this.recentToasts].slice(0, MAX_RECENT_TOASTS);
+  }
+
+  /**
+   * 完整重置角色 RPG 档案至初始状态（配合开始画面「重置存档」使用）。
+   */
+  resetToFreshStart(): void {
+    this.level = HERO_RULES.startingLevel;
+    this.xp = 0;
+    this.critGauge = 0;
+    this.skillPoints = 0;
+    this.skillRanks = {};
+    this.skillCooldowns = {};
+    this.initDefaultSkillsForLevel(this.level);
+    this.gold = HERO_RULES.startingGold;
+    this.equipmentBag = [];
+    this.equippedBySlot = {};
+    this.potions = { potion_hp_small: 2 };
+    this.potionCooldownRemainingSec = 0;
+    this.activeBuffs = [];
+    this.claimedRewardEntityIds = new Set();
+    this.totalKills = 0;
+    this.totalBossKills = 0;
+    this.nextInstanceSeq = 1;
+    this.recentToasts = [];
+    this.currentHp = getHeroLevelEntry(HERO_RULES.startingLevel).baseStats.maxHp;
+    this.cachedSnapshot = null;
+    this.persist();
+    this.emit();
+  }
+
+  private persist(): void {
+    this.saveManager?.saveRpgProfile(this.exportSaveData());
+  }
+
+  private emit(): void {
+    this.cachedSnapshot = null;
+    if (this.listeners.size === 0) return;
+    const snap = this.getSnapshot();
+    for (const listener of this.listeners) {
+      listener(snap);
+    }
+  }
+}
+

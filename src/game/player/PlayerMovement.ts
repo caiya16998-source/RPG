@@ -32,17 +32,18 @@ export interface PlayerMovementConfig {
 }
 
 /**
- * 集中式主角闪避机动配置（PHASE 05-B-FIX）：
- * - 优化前纯闪避位移约 2.94m（dodgeSpeed=13.4, duration=0.25s）；
- * - 优化后目标位移倍率 1.62×（约 4.76m，严格落在 1.5×～1.7× 区间），更适合躲避深湖巨鳄大范围技能；
+ * 集中式主角闪避与突刺冲锋机动配置：
+ * - 初版纯闪避位移约 2.94m，二版提升至 ~4.76m（1.62×），现进一步提升 +50% 至 ~7.14m（约 2.43× 基线）；
+ * - 技能 2「突刺」冲锋位移严格复用同一套速度曲线与位移距离，保证闪避与突刺位移 1:1 等距；
  * - 三段速度曲线：起手快速加速冲出 → 中段高速滑步 → 尾段平滑减速收势，无漂移卡顿；
  * - 严格保持：无无敌帧、无精力条、不穿透地形/障碍/深水/怪物/BOSS、PC Shift 与手机闪避完全一致。
  */
 export const DODGE_MOBILITY_CONFIG = {
   baselineDistanceMeters: 2.94,
-  distanceMultiplier: 1.62,
-  dodgeSpeed: 16.5,
-  dodgeDurationSec: 0.3,
+  previousDistanceMeters: 4.76,
+  distanceMultiplier: 2.43,
+  dodgeSpeed: 21.85,
+  dodgeDurationSec: 0.34,
   dodgeCooldownSec: 0.42,
   launchEndProgress: 0.14,
   cruiseEndProgress: 0.68,
@@ -119,6 +120,8 @@ export interface PlayerMovementStepResult {
   isDodging: boolean;
   dodgeProgress: number;
   dodgeCooldownRemaining: number;
+  isSkillCharging: boolean;
+  skillChargeProgress: number;
   heightAboveGround: number;
   surfaceType: SurfaceType;
   blockedBy: MovementResolution['blockedBy'];
@@ -153,11 +156,17 @@ export class PlayerMovement {
   private dodgeCooldown = 0;
   private readonly dodgeDir = { x: 0, z: -1 };
 
+  private isSkillCharging = false;
+  private skillChargeElapsed = 0;
+  private readonly skillChargeDir = { x: 0, z: -1 };
+
   private surfaceType: SurfaceType = 'platform';
   private blockedBy: MovementResolution['blockedBy'] = 'none';
   private blockedReason: string | null = null;
   private heightAboveGround = 0;
   private isSlidingOnSlope = false;
+  private readonly lastSafeGroundPos = { x: 0, y: 0, z: 0 };
+  private hasLastSafeGround = false;
 
   constructor(config: Partial<PlayerMovementConfig> = {}) {
     this.config = {
@@ -183,11 +192,55 @@ export class PlayerMovement {
     this.isDodging = false;
     this.dodgeElapsed = 0;
     this.dodgeCooldown = 0;
+    this.isSkillCharging = false;
+    this.skillChargeElapsed = 0;
     this.surfaceType = surface;
     this.blockedBy = 'none';
     this.blockedReason = null;
     this.heightAboveGround = 0;
     this.isSlidingOnSlope = false;
+    if (surface !== 'deep_water' && surface !== 'cliff' && surface !== 'steep_slope') {
+      this.lastSafeGroundPos.x = x;
+      this.lastSafeGroundPos.y = y;
+      this.lastSafeGroundPos.z = z;
+      this.hasLastSafeGround = true;
+    } else {
+      this.hasLastSafeGround = false;
+    }
+  }
+
+  /**
+   * 触发技能冲锋位移（技能 2「突刺」）：
+   * 严格复用与闪避完全一致的速度曲线、持续时间与总位移距离，
+   * 不受闪避冷却影响也不消耗闪避冷却，且全程受 CollisionWorld 碰撞与防穿模约束。
+   */
+  startSkillCharge(dirX?: number, dirZ?: number): void {
+    let dx =
+      typeof dirX === 'number' && Number.isFinite(dirX) ? dirX : Math.sin(this.facingYaw);
+    let dz =
+      typeof dirZ === 'number' && Number.isFinite(dirZ) ? dirZ : Math.cos(this.facingYaw);
+    const len = Math.hypot(dx, dz);
+    if (len > 1e-4) {
+      dx /= len;
+      dz /= len;
+    } else {
+      dx = Math.sin(this.facingYaw);
+      dz = Math.cos(this.facingYaw);
+    }
+
+    this.isDodging = false;
+    this.dodgeElapsed = 0;
+    this.isSkillCharging = true;
+    this.skillChargeElapsed = 0;
+    this.skillChargeDir.x = dx;
+    this.skillChargeDir.z = dz;
+    this.facingYaw = Math.atan2(dx, dz);
+    this.vel.x = dx * this.config.dodgeSpeed * DODGE_MOBILITY_CONFIG.launchStartFactor;
+    this.vel.z = dz * this.config.dodgeSpeed * DODGE_MOBILITY_CONFIG.launchStartFactor;
+  }
+
+  isChargingSkill(): boolean {
+    return this.isSkillCharging;
   }
 
   getPosition(): { x: number; y: number; z: number } {
@@ -286,6 +339,8 @@ export class PlayerMovement {
 
     // 2. 闪避触发（无精力消耗、无无敌帧；受 combatModifiers.allowDodge 约束，防止错误覆盖格挡或重攻前摇）
     if (command.dodgeRequested && allowDodge && !this.isDodging && this.dodgeCooldown <= 0) {
+      this.isSkillCharging = false;
+      this.skillChargeElapsed = 0;
       this.isDodging = true;
       this.dodgeElapsed = 0;
       this.dodgeCooldown = cfg.dodgeDurationSec + cfg.dodgeCooldownSec;
@@ -321,7 +376,7 @@ export class PlayerMovement {
 
     // 3. 一段跳与空中二段跳（必须先离地或起跳，空中最多触发 1 次二段跳，落地清零；陡坡/峭壁上禁止借跳跃硬爬）
     const allowJumpOnCurrentSurface = allowJump && !this.isSlidingOnSlope;
-    if (command.jumpRequested && allowJumpOnCurrentSurface && !this.isDodging) {
+    if (command.jumpRequested && allowJumpOnCurrentSurface && !this.isDodging && !this.isSkillCharging) {
       if (this.grounded) {
         this.grounded = false;
         this.jumpsUsed = 1;
@@ -340,7 +395,7 @@ export class PlayerMovement {
       }
     }
 
-    // 4. 水平速度更新（闪避三段加速冲刺 / 陡坡峭壁连续下滑 / 常规地面加减速 / 攻击受控微步 / 空中微调）
+    // 4. 水平速度更新（闪避三段加速冲刺 / 突刺技能等距冲锋 / 陡坡峭壁连续下滑 / 常规地面加减速 / 攻击受控微步 / 空中微调）
     if (this.isDodging) {
       this.dodgeElapsed += dt;
       const progress = Math.min(1, this.dodgeElapsed / cfg.dodgeDurationSec);
@@ -358,6 +413,26 @@ export class PlayerMovement {
       if (this.dodgeElapsed >= cfg.dodgeDurationSec) {
         this.isDodging = false;
         this.dodgeElapsed = 0;
+        this.vel.x *= DODGE_MOBILITY_CONFIG.exitResidualVelocityFactor;
+        this.vel.z *= DODGE_MOBILITY_CONFIG.exitResidualVelocityFactor;
+      }
+    } else if (this.isSkillCharging) {
+      this.skillChargeElapsed += dt;
+      const progress = Math.min(1, this.skillChargeElapsed / cfg.dodgeDurationSec);
+      const chargeSpeedMul = evaluateDodgeSpeedFactor(progress);
+      this.vel.x = this.skillChargeDir.x * cfg.dodgeSpeed * chargeSpeedMul;
+      this.vel.z = this.skillChargeDir.z * cfg.dodgeSpeed * chargeSpeedMul;
+      if (canSlideDown) {
+        const dotDown = this.vel.x * downX + this.vel.z * downZ;
+        if (dotDown < 0) {
+          this.vel.x -= downX * dotDown;
+          this.vel.z -= downZ * dotDown;
+        }
+      }
+
+      if (this.skillChargeElapsed >= cfg.dodgeDurationSec) {
+        this.isSkillCharging = false;
+        this.skillChargeElapsed = 0;
         this.vel.x *= DODGE_MOBILITY_CONFIG.exitResidualVelocityFactor;
         this.vel.z *= DODGE_MOBILITY_CONFIG.exitResidualVelocityFactor;
       }
@@ -535,8 +610,69 @@ export class PlayerMovement {
       }
     }
 
+    // 7. 深水防卡死安全脱困与最后安全落脚点记录：
+    // 若角色因高处跳落、陡坡滑入或外力推挤落入深水区，自动平滑送回最近安全湖岸并恢复全部控制权，绝不沉底卡死
+    const postGround = collisionWorld.sampleGround(
+      this.pos.x,
+      this.pos.z,
+      this.pos.y,
+      cfg.collider.stepUpHeight,
+    );
+    const waterRule = collisionWorld.getWaterRule();
+    const submergedInDeepWater =
+      postGround.walkClass === 'deep_water' &&
+      (this.grounded ||
+        (waterRule !== null && this.pos.y <= waterRule.waterLevelY - 0.12));
+
+    if (submergedInDeepWater) {
+      const recovered =
+        collisionWorld.findNearestSafeGround(this.pos.x, this.pos.z, cfg.collider, 28) ??
+        (this.hasLastSafeGround
+          ? {
+              x: this.lastSafeGroundPos.x,
+              y: this.lastSafeGroundPos.y,
+              z: this.lastSafeGroundPos.z,
+              surfaceType: 'shore' as SurfaceType,
+            }
+          : null);
+      if (recovered) {
+        this.pos.x = recovered.x;
+        this.pos.y = recovered.y;
+        this.pos.z = recovered.z;
+        this.vel.x = 0;
+        this.vel.y = 0;
+        this.vel.z = 0;
+        this.grounded = true;
+        this.jumpsUsed = 0;
+        this.heightAboveGround = 0;
+        this.isSlidingOnSlope = false;
+        this.isDodging = false;
+        this.isSkillCharging = false;
+        this.skillChargeElapsed = 0;
+        this.surfaceType = recovered.surfaceType;
+        this.blockedBy = 'deep_water';
+        this.blockedReason = '误入深水区，已返回安全湖岸';
+      }
+    } else if (
+      this.grounded &&
+      !this.isSlidingOnSlope &&
+      postGround.walkable &&
+      postGround.walkClass !== 'deep_water' &&
+      postGround.walkClass !== 'cliff' &&
+      postGround.walkClass !== 'steep_slope' &&
+      postGround.waterDepth <= 0.24
+    ) {
+      this.lastSafeGroundPos.x = this.pos.x;
+      this.lastSafeGroundPos.y = this.pos.y;
+      this.lastSafeGroundPos.z = this.pos.z;
+      this.hasLastSafeGround = true;
+    }
+
     const dodgeProgress = this.isDodging
       ? Math.min(1, this.dodgeElapsed / cfg.dodgeDurationSec)
+      : 0;
+    const skillChargeProgress = this.isSkillCharging
+      ? Math.min(1, this.skillChargeElapsed / cfg.dodgeDurationSec)
       : 0;
 
     return {
@@ -554,6 +690,8 @@ export class PlayerMovement {
       isDodging: this.isDodging,
       dodgeProgress,
       dodgeCooldownRemaining: this.dodgeCooldown,
+      isSkillCharging: this.isSkillCharging,
+      skillChargeProgress,
       heightAboveGround: this.heightAboveGround,
       surfaceType: this.surfaceType,
       blockedBy: this.blockedBy,

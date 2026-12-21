@@ -1,4 +1,4 @@
-import { ENEMY_DEFINITIONS } from '../../data/enemies.data.ts';
+import { ENEMY_DEFINITIONS, type S01V2SpeciesId } from '../../data/enemies.data.ts';
 import type { RealmId } from '../../data/types.ts';
 
 /**
@@ -152,7 +152,7 @@ export const LAKE_BUBBLE_SPRITE_AI_CONFIG = {
 
 export interface LakeBubbleSpriteSnapshot {
   id: string;
-  definitionId: 'lake_bubble_sprite';
+  definitionId: 'lake_bubble_sprite' | S01V2SpeciesId;
   name: string;
   zoneId?: string;
   hp: number;
@@ -180,6 +180,16 @@ export interface AllNormalEnemiesDefeatedEvent {
   defeatedIds: readonly string[];
   triggeredAt: number;
   fromSaveRestore: boolean;
+  /** 可选新版名册键（legacy_v1 模式下缺省） */
+  rosterKey?: string;
+}
+
+export interface EnemyDefeatedEvent {
+  readonly realmId: RealmId;
+  readonly entityId: string;
+  readonly speciesId: string;
+  readonly name: string;
+  readonly tier: 'normal' | 'elite';
 }
 
 export interface EnemySystemSnapshot {
@@ -190,4 +200,164 @@ export interface EnemySystemSnapshot {
   allNormalEnemiesDefeated: boolean;
   bossTriggerReservedReady: boolean;
   enemies: readonly LakeBubbleSpriteSnapshot[];
+  /** 可选新版分项统计字段（旧版调用方不依赖此字段） */
+  normalTotalCount?: number;
+  normalDefeatedCount?: number;
+  eliteTotalCount?: number;
+  eliteDefeatedCount?: number;
+  rosterKey?: string;
 }
+
+/**
+ * 集中式普通敌人头顶血条显示策略配置（PHASE A-REGRESSION-FIX 问题04）：
+ * - 仅近距离触发显示，远离时彻底隐藏并跳过 3D 投影；
+ * - 设置 3.5m 滞回缓冲区（showDistance < hideDistance），避免在临界距离往复走动时闪烁；
+ * - 受击或进入警戒/追击/攻击战斗态时扩展有效显示半径，保持战斗反馈清晰；
+ * - 敌人死亡瞬间立即隐藏；BOSS 顶部专属血条保持 100% 独立不受影响；
+ * - PC 与移动端共用同一配置与屏幕防重叠错位算法。
+ */
+export const ENEMY_HP_BAR_CONFIG = {
+  /** 进入此水平/三维距离（米）显示普通敌人血条 */
+  showDistance: 16.0,
+  /** 离开此距离（米）隐藏血条（滞回带 16.0m ~ 19.5m 杜绝临界闪烁） */
+  hideDistance: 19.5,
+  /** 处于战斗态或近期受击时的最大显示距离（米） */
+  combatOverrideDistance: 26.0,
+  /** 受击后维持战斗显示优先权的时长（秒） */
+  combatRevealHoldSec: 5.0,
+  /** 同屏最多同时展示的普通头顶血条数量（按战斗态与距离优先） */
+  maxVisibleBars: 5,
+  /** 防叠压屏幕包围盒宽度（像素） */
+  stackBoxWidthPx: 112,
+  /** 防叠压屏幕包围盒垂直间距（像素） */
+  stackBoxHeightPx: 42,
+  /** 单个血条最大向上错位高度（像素） */
+  maxStackLiftPx: 126,
+} as const;
+
+export interface HpBarTargetCandidate {
+  id: string;
+  hp: number;
+  maxHp: number;
+  defeated: boolean;
+  position: { x: number; y: number; z: number };
+  kind?: 'dummy' | 'normal_enemy' | 'boss';
+  aiState?: string;
+  hideHpBar?: boolean;
+  inCombat?: boolean;
+}
+
+const COMBAT_ACTIVE_AI_STATES = new Set(['Alert', 'Chase', 'Attack', 'HitReact', 'Stagger']);
+
+/**
+ * 根据玩家位置、滞回状态与战斗/受击优先权，过滤出当前应当显示的头顶血条目标列表。
+ * 会原地更新 previouslyVisibleIds 以维持平滑滞回，绝不显示已死亡普通怪或 BOSS 头顶条。
+ */
+export function resolveVisibleEnemyHpBars<T extends HpBarTargetCandidate>(
+  targets: readonly T[],
+  playerPos: { x: number; y: number; z: number },
+  previouslyVisibleIds: Set<string>,
+  config: typeof ENEMY_HP_BAR_CONFIG = ENEMY_HP_BAR_CONFIG,
+): Array<{ target: T; distance: number; engaged: boolean }> {
+  const candidates: Array<{ target: T; distance: number; engaged: boolean }> = [];
+  const nextVisibleIds = new Set<string>();
+
+  for (let i = 0; i < targets.length; i += 1) {
+    const t = targets[i];
+    // BOSS 顶部专属血条完全独立，绝不参与普通头顶血条
+    if (t.kind === 'boss') continue;
+    // 普通怪物死亡或显式隐藏标记生效时立刻隐藏
+    if (t.hideHpBar) continue;
+    if (t.kind === 'normal_enemy' && (t.defeated || t.hp <= 0)) continue;
+
+    const dx = t.position.x - playerPos.x;
+    const dy = t.position.y - playerPos.y;
+    const dz = t.position.z - playerPos.z;
+    const distance = Math.hypot(dx, dy, dz);
+
+    const engaged =
+      !t.defeated &&
+      (Boolean(t.inCombat) || (t.aiState !== undefined && COMBAT_ACTIVE_AI_STATES.has(t.aiState)));
+
+    const wasVisible = previouslyVisibleIds.has(t.id);
+    const threshold = engaged
+      ? config.combatOverrideDistance
+      : wasVisible
+        ? config.hideDistance
+        : config.showDistance;
+
+    if (distance <= threshold) {
+      candidates.push({ target: t, distance, engaged });
+    }
+  }
+
+  // 战斗中敌人优先，其次按与主角距离由近到远排序，并限制同屏最大条数避免杂乱遮挡
+  candidates.sort((a, b) => {
+    if (a.engaged !== b.engaged) return a.engaged ? -1 : 1;
+    return a.distance - b.distance;
+  });
+
+  const limited =
+    candidates.length > config.maxVisibleBars
+      ? candidates.slice(0, config.maxVisibleBars)
+      : candidates;
+
+  for (let i = 0; i < limited.length; i += 1) {
+    nextVisibleIds.add(limited[i].target.id);
+  }
+  previouslyVisibleIds.clear();
+  for (const id of nextVisibleIds) {
+    previouslyVisibleIds.add(id);
+  }
+
+  return limited;
+}
+
+export interface ScreenHpBarPlacement<T> {
+  item: T;
+  x: number;
+  y: number;
+  distance: number;
+}
+
+/**
+ * 确定性屏幕空间防叠压错位：
+ * 当多只临近怪物投影坐标在屏幕空间重叠时，将较远的血条轻柔上移，避免完全重叠堆叠。
+ */
+export function resolveHpBarScreenStacking<T>(
+  bars: readonly ScreenHpBarPlacement<T>[],
+  config: typeof ENEMY_HP_BAR_CONFIG = ENEMY_HP_BAR_CONFIG,
+): Array<ScreenHpBarPlacement<T>> {
+  const placed: Array<ScreenHpBarPlacement<T>> = [];
+  for (let i = 0; i < bars.length; i += 1) {
+    const cur = bars[i];
+    let adjustedY = cur.y;
+    let totalLift = 0;
+    let guard = 0;
+    while (guard < 6 && totalLift < config.maxStackLiftPx) {
+      let collided = false;
+      for (let j = 0; j < placed.length; j += 1) {
+        const other = placed[j];
+        if (
+          Math.abs(cur.x - other.x) < config.stackBoxWidthPx &&
+          Math.abs(adjustedY - other.y) < config.stackBoxHeightPx
+        ) {
+          adjustedY = other.y - config.stackBoxHeightPx;
+          totalLift = cur.y - adjustedY;
+          collided = true;
+          break;
+        }
+      }
+      if (!collided) break;
+      guard += 1;
+    }
+    placed.push({
+      item: cur.item,
+      x: cur.x,
+      y: Math.max(48, adjustedY),
+      distance: cur.distance,
+    });
+  }
+  return placed;
+}
+

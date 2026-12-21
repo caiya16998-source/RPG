@@ -18,12 +18,13 @@ export interface QualityRuntimeInfo {
 
 type QualityChangeListener = (info: QualityRuntimeInfo) => void;
 
-const DRAW_DISTANCE_BY_TIER: Readonly<Record<QualityTier, number>> = {
-  low: 190,
-  medium: 240,
-  high: 300,
-  ultra: 360,
-};
+/** PHASE B-02-C 四档全局远裁剪面单一配置源（覆盖全部 15 座远山最远顶点 338.2m 与远空云层） */
+export const DRAW_DISTANCE_BY_TIER = {
+  low: 355,
+  medium: 370,
+  high: 390,
+  ultra: 420,
+} as const satisfies Readonly<Record<QualityTier, number>>;
 
 export function detectDeviceProfile(): DeviceProfile {
   if (typeof window === 'undefined') return 'pc';

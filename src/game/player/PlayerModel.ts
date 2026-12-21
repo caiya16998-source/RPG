@@ -124,10 +124,13 @@ function createHeroTextures(): HeroTextureSet {
     256,
     THREE.SRGBColorSpace,
     (ctx, w, h) => {
+      // PHASE B-02-B-VISUAL-FIX：自然健康、微暖白皙的童话少年肤色基底（额头 -> 面颊 -> 下巴柔和明暗过渡）
       const bg = ctx.createLinearGradient(0, 0, 0, h);
-      bg.addColorStop(0, '#FDE0C6');
-      bg.addColorStop(0.65, '#FCE2CA');
-      bg.addColorStop(1, '#F5CBA9');
+      bg.addColorStop(0, '#F6C9A5');
+      bg.addColorStop(0.32, '#FBD8BC');
+      bg.addColorStop(0.62, '#FCDCC1');
+      bg.addColorStop(0.84, '#F5CBA9');
+      bg.addColorStop(1, '#ECBA94');
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, w, h);
 
@@ -135,15 +138,25 @@ function createHeroTextures(): HeroTextureSet {
       const eyeY = h * 0.54;
       const eyeOffsetX = w * 0.088;
 
+      // 面中柔和受光暖透层（增强额头、鼻梁与面颊自然立体血色，避免平板惨白）
+      const centerGlow = ctx.createRadialGradient(cx, h * 0.56, 6, cx, h * 0.58, w * 0.24);
+      centerGlow.addColorStop(0, 'rgba(255, 224, 198, 0.34)');
+      centerGlow.addColorStop(0.65, 'rgba(252, 206, 174, 0.14)');
+      centerGlow.addColorStop(1, 'rgba(252, 206, 174, 0)');
+      ctx.fillStyle = centerGlow;
+      ctx.fillRect(0, 0, w, h);
+
+      // 柔和自然蜜桃粉腮红（微暖红润健康气色，不过度粉红或发橘）
       for (const side of [-1, 1]) {
         const bx = cx + side * w * 0.12;
         const by = h * 0.625;
-        const blush = ctx.createRadialGradient(bx, by, 2, bx, by, 19);
-        blush.addColorStop(0, 'rgba(248, 146, 152, 0.42)');
-        blush.addColorStop(1, 'rgba(248, 146, 152, 0)');
+        const blush = ctx.createRadialGradient(bx, by, 2, bx, by, 22);
+        blush.addColorStop(0, 'rgba(240, 134, 122, 0.38)');
+        blush.addColorStop(0.55, 'rgba(242, 152, 136, 0.18)');
+        blush.addColorStop(1, 'rgba(242, 152, 136, 0)');
         ctx.fillStyle = blush;
         ctx.beginPath();
-        ctx.arc(bx, by, 19, 0, Math.PI * 2);
+        ctx.arc(bx, by, 22, 0, Math.PI * 2);
         ctx.fill();
       }
 
@@ -206,7 +219,7 @@ function createHeroTextures(): HeroTextureSet {
       ctx.arc(cx, h * 0.648, 8.2, Math.PI * 0.18, Math.PI * 0.82);
       ctx.stroke();
     },
-    [252, 224, 198, 255],
+    [251, 216, 188, 255],
   );
 
   const clothBump = createCanvasTextureOrFallback(
@@ -434,14 +447,21 @@ function buildProceduralHeroBoyGroup(
   const staticMatteMat = new THREE.MeshStandardMaterial({
     color: '#FFFFFF',
     vertexColors: true,
-    roughness: 0.74,
-    metalness: 0.03,
+    roughness: 0.76,
+    metalness: 0.02,
+    envMapIntensity: 0.48,
   });
+  // PHASE B-02-B-VISUAL-FIX：降低冷蓝天空 PMREM 对肤色的冲淡反射，叠加基于面部贴图的微暖次表面弹光，
+  // 使日光与背阴面均呈现健康微暖白皙肤色，同时保持眼瞳/眉睫深邃清晰
   const faceMat = new THREE.MeshStandardMaterial({
     color: '#FFFFFF',
     map: textures.faceMap,
-    roughness: 0.68,
-    metalness: 0.01,
+    emissive: new THREE.Color('#F6B296'),
+    emissiveMap: textures.faceMap,
+    emissiveIntensity: 0.28,
+    roughness: 0.8,
+    metalness: 0.0,
+    envMapIntensity: 0.4,
   });
   const tunicMat = new THREE.MeshStandardMaterial({
     color: costume.tunicColor,
@@ -600,7 +620,7 @@ function buildProceduralHeroBoyGroup(
   const STATIC_MATTE_COLORS: Readonly<Record<number, string>> = {
     [MAT.shirt]: '#F6F4EC',
     [MAT.pants]: '#384B66',
-    [MAT.skin]: '#FCE1C8',
+    [MAT.skin]: '#F6C8A6',
     [MAT.hair]: '#6C4328',
   };
   const bodyMaterials: THREE.Material[] = [

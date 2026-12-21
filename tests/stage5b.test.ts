@@ -8,7 +8,10 @@ import { LAKE_SECRET_LAYOUT } from '../src/data/realms.data.ts';
 import type { AssetManifest, QualityTier } from '../src/data/types.ts';
 import { AssetManager } from '../src/engine/AssetManager.ts';
 import { CollisionWorld } from '../src/engine/collision/CollisionWorld.ts';
-import type { QualityRuntimeInfo } from '../src/engine/rendering/QualityManager.ts';
+import {
+  DRAW_DISTANCE_BY_TIER,
+  type QualityRuntimeInfo,
+} from '../src/engine/rendering/QualityManager.ts';
 import { SceneManager } from '../src/engine/rendering/SceneManager.ts';
 import { BossManager } from '../src/game/boss/BossManager.ts';
 import { BOSS_AI_STATE_RULES, DEEP_LAKE_CROC_CONFIG } from '../src/game/boss/BossTypes.ts';
@@ -84,7 +87,7 @@ function makeQuality(tier: QualityTier): QualityRuntimeInfo {
     device: tier === 'low' ? 'mobile' : 'pc',
     isSoftwareGl: false,
     gpuRenderer: 'node-test-static',
-    drawDistance: tier === 'low' ? 190 : tier === 'medium' ? 240 : tier === 'high' ? 300 : 360,
+    drawDistance: DRAW_DISTANCE_BY_TIER[tier],
     autoAdapt: false,
   };
 }
@@ -497,17 +500,13 @@ describe('PHASE 05-B — 深湖巨鳄 BOSS 系统完整验证（20项核心用�
     );
     visited.add(boss.getAIState());
 
-    boss.applyDamage(
-      { rawDamage: 80, mitigatedByDefense: 80, finalDamage: 80, wasBlocked: false, blockReductionRatio: 0, isCrit: false },
-      nearPlayer,
-      0.9,
-      true,
-    );
+    boss.applyStun(1.0);
     visited.add(boss.getAIState());
 
     // 跌破 50% -> PhaseTransition
+    const halfBreakDmg = Math.ceil(boss.maxHp * 0.54);
     boss.applyDamage(
-      { rawDamage: 620, mitigatedByDefense: 620, finalDamage: 620, wasBlocked: false, blockReductionRatio: 0, isCrit: false },
+      { rawDamage: halfBreakDmg, mitigatedByDefense: halfBreakDmg, finalDamage: halfBreakDmg, wasBlocked: false, blockReductionRatio: 0, isCrit: false },
       nearPlayer,
       0.8,
       true,
@@ -515,8 +514,9 @@ describe('PHASE 05-B — 深湖巨鳄 BOSS 系统完整验证（20项核心用�
     visited.add(boss.getAIState());
 
     // 归零 -> Dead
+    const killDmg = boss.maxHp + 200;
     boss.applyDamage(
-      { rawDamage: 900, mitigatedByDefense: 900, finalDamage: 900, wasBlocked: false, blockReductionRatio: 0, isCrit: false },
+      { rawDamage: killDmg, mitigatedByDefense: killDmg, finalDamage: killDmg, wasBlocked: false, blockReductionRatio: 0, isCrit: false },
       nearPlayer,
       0.8,
       true,
@@ -638,7 +638,7 @@ describe('PHASE 05-B — 深湖巨鳄 BOSS 系统完整验证（20项核心用�
       boss.stepAI({ dtSec: 0.05, elapsedSec: i * 0.05, playerPos, playerFacingYaw: Math.PI, collisionWorld: world, combatController: combat });
     }
 
-    combat.resetHeroHp();
+    combat.setHeroStats({ maxHp: 2000, attack: 18, defense: 6, critRate: 0.05 }, { healToFull: true });
     boss.beginAttackById('boss_bite', playerPos, combat);
     for (let i = 0; i < 42; i += 1) {
       boss.stepAI({ dtSec: 0.02, elapsedSec: 3 + i * 0.02, playerPos, playerFacingYaw: Math.PI, collisionWorld: world, combatController: combat });
@@ -651,7 +651,7 @@ describe('PHASE 05-B — 深湖巨鳄 BOSS 系统完整验证（20项核心用�
       isFrontBlocked: false,
     }).finalDamage;
 
-    expect(combat.getHeroHp()).toBe(120 - expectedDmg);
+    expect(combat.getHeroHp()).toBe(2000 - expectedDmg);
     combat.dispose();
   });
 
@@ -672,7 +672,7 @@ describe('PHASE 05-B — 深湖巨鳄 BOSS 系统完整验证（20项核心用�
       boss.stepAI({ dtSec: 0.05, elapsedSec: i * 0.05, playerPos, playerFacingYaw: facingBossYaw, collisionWorld: world, combatController: combat });
     }
 
-    combat.resetHeroHp();
+    combat.setHeroStats({ maxHp: 2000, attack: 18, defense: 6, critRate: 0.05 }, { healToFull: true });
     combat.combatInput.setDesktopBlockKey(true);
     combat.update({
       dtSec: 0.02,
@@ -692,12 +692,12 @@ describe('PHASE 05-B — 深湖巨鳄 BOSS 系统完整验证（20项核心用�
     const expectedBlocked = DamageCalculator.calculate({
       baseAttack: Math.round(DEEP_LAKE_CROC_CONFIG.attack * DEEP_LAKE_CROC_CONFIG.attacks.boss_bite.damageMultiplier),
       attackMultiplier: 1.0,
-      targetDefense: 12,
+      targetDefense: combat.getSnapshot().heroDefense,
       isFrontBlocked: true,
       blockDamageReduction: 0.65,
     }).finalDamage;
 
-    expect(combat.getHeroHp()).toBe(120 - expectedBlocked);
+    expect(combat.getHeroHp()).toBe(2000 - expectedBlocked);
     expect(combat.getSnapshot().totalBlocksSucceeded).toBe(1);
     expect(combat.getAnimationOverride()?.state).toBe('Block');
     expect(combat.feedback.getActiveVfxKinds()).toContain('shield_block');
@@ -721,7 +721,7 @@ describe('PHASE 05-B — 深湖巨鳄 BOSS 系统完整验证（20项核心用�
       boss.stepAI({ dtSec: 0.05, elapsedSec: i * 0.05, playerPos, playerFacingYaw: facingAwayYaw, collisionWorld: world, combatController: combat });
     }
 
-    combat.resetHeroHp();
+    combat.setHeroStats({ maxHp: 2000, attack: 18, defense: 6, critRate: 0.05 }, { healToFull: true });
     combat.combatInput.setDesktopBlockKey(true);
     combat.update({
       dtSec: 0.02,
@@ -744,7 +744,7 @@ describe('PHASE 05-B — 深湖巨鳄 BOSS 系统完整验证（20项核心用�
       isFrontBlocked: false,
     }).finalDamage;
 
-    expect(combat.getHeroHp()).toBe(120 - expectedFull);
+    expect(combat.getHeroHp()).toBe(2000 - expectedFull);
     expect(combat.getSnapshot().totalBlocksSucceeded).toBe(0);
     expect(combat.getAnimationOverride()?.state).toBe('HitReact');
     combat.dispose();
@@ -822,7 +822,7 @@ describe('PHASE 05-B — 深湖巨鳄 BOSS 系统完整验证（20项核心用�
     combat.dispose();
   });
 
-  it('12. 主角普攻三连与重击准确命中 BOSS 并扣血，重击可触发失衡且失衡免疫防止无限控死', async () => {
+  it('12. 主角普攻三连与重击准确命中 BOSS 并扣血，BOSS 不再因攻击出现失衡，仅受主角技能正常眩晕', async () => {
     const env = await setupLakeSecretWithBoss();
     defeatSprites(env.enemyManager, 12);
     const boss = env.bossManager.getBoss()!;
@@ -834,7 +834,7 @@ describe('PHASE 05-B — 深湖巨鳄 BOSS 系统完整验证（20项核心用�
     }
 
     const hpBefore = boss.getHp();
-    // 真实通过 CombatController 释放一次轻击与一次重击命中 BOSS
+    // 真实通过 CombatController 释放一次轻击命中 BOSS
     triggerLightTap(env.combatController);
     for (let i = 0; i < 12; i += 1) {
       env.combatController.update({
@@ -850,27 +850,31 @@ describe('PHASE 05-B — 深湖巨鳄 BOSS 系统完整验证（20项核心用�
     expect(hpAfterLight).toBeLessThan(hpBefore);
     expect(env.audio.events).toContain('boss_hit');
 
-    // 连续两次重击直接累积失衡破防
+    // 连续高额重击不再触发失衡（Stagger）
     boss.applyDamage(
-      { rawDamage: 65, mitigatedByDefense: 65, finalDamage: 65, wasBlocked: false, blockReductionRatio: 0, isCrit: false },
+      { rawDamage: 180, mitigatedByDefense: 180, finalDamage: 180, wasBlocked: false, blockReductionRatio: 0, isCrit: false },
       heroPos,
       0.96,
       true,
     );
-    expect(boss.getAIState()).toBe('Stagger');
-    expect(boss.getStaggerImmunityRemaining()).toBeGreaterThan(3.0);
+    boss.applyDamage(
+      { rawDamage: 180, mitigatedByDefense: 180, finalDamage: 180, wasBlocked: false, blockReductionRatio: 0, isCrit: false },
+      heroPos,
+      0.96,
+      true,
+    );
+    expect(boss.getAIState()).not.toBe('Stagger');
 
-    // 失衡恢复后立即再重击：处于失衡免疫保护期内，绝不能被无限连续硬直锁死
-    for (let i = 0; i < 38; i += 1) {
+    // 主角技能眩晕可正常持续指定秒数（例如 1.4s）
+    expect(boss.applyStun(1.4)).toBe(true);
+    expect(boss.getAIState()).toBe('Stagger');
+    for (let i = 0; i < 20; i += 1) {
       env.bossManager.update(0.05, 5 + i * 0.05, heroPos, Math.PI, env.collisionWorld, env.combatController);
     }
-    expect(boss.getAIState()).not.toBe('Stagger');
-    boss.applyDamage(
-      { rawDamage: 80, mitigatedByDefense: 80, finalDamage: 80, wasBlocked: false, blockReductionRatio: 0, isCrit: false },
-      heroPos,
-      0.96,
-      true,
-    );
+    expect(boss.getAIState()).toBe('Stagger');
+    for (let i = 0; i < 12; i += 1) {
+      env.bossManager.update(0.05, 6 + i * 0.05, heroPos, Math.PI, env.collisionWorld, env.combatController);
+    }
     expect(boss.getAIState()).not.toBe('Stagger');
 
     env.disposeAll();
@@ -888,15 +892,17 @@ describe('PHASE 05-B — 深湖巨鳄 BOSS 系统完整验证（20项核心用�
     env.combatController.resetHeroHp();
     env.audio.events.length = 0;
 
-    // 一次将血量打至 560 (< 600 即 50%)
+    // 一次将血量打至低于 50%
+    const phaseDmg = Math.ceil(boss.maxHp * 0.54);
+    const expectedPhaseHp = boss.maxHp - phaseDmg;
     boss.applyDamage(
-      { rawDamage: 640, mitigatedByDefense: 640, finalDamage: 640, wasBlocked: false, blockReductionRatio: 0, isCrit: false },
+      { rawDamage: phaseDmg, mitigatedByDefense: phaseDmg, finalDamage: phaseDmg, wasBlocked: false, blockReductionRatio: 0, isCrit: false },
       heroPos,
       0.8,
       true,
     );
 
-    expect(boss.getHp()).toBe(560);
+    expect(boss.getHp()).toBe(expectedPhaseHp);
     expect(boss.getPhase()).toBe(2);
     expect(boss.getAIState()).toBe('PhaseTransition');
     expect(env.bossManager.getSnapshot().displayTitle).toBe('深湖巨鳄 · 狂暴');
@@ -907,7 +913,7 @@ describe('PHASE 05-B — 深湖巨鳄 BOSS 系统完整验证（20项核心用�
     for (let i = 0; i < 34; i += 1) {
       env.bossManager.update(0.05, 4 + i * 0.05, heroPos, Math.PI, env.collisionWorld, env.combatController);
     }
-    expect(boss.getHp()).toBe(560);
+    expect(boss.getHp()).toBe(expectedPhaseHp);
     expect(env.combatController.getHeroHp()).toBe(120);
     expect(boss.getAIState()).toBe('Chase');
 
@@ -919,7 +925,7 @@ describe('PHASE 05-B — 深湖巨鳄 BOSS 系统完整验证（20项核心用�
       false,
     );
     expect(boss.getAIState()).not.toBe('PhaseTransition');
-    expect(boss.getHp()).toBe(460);
+    expect(boss.getHp()).toBe(expectedPhaseHp - 100);
 
     env.disposeAll();
   });
@@ -969,7 +975,7 @@ describe('PHASE 05-B — 深湖巨鳄 BOSS 系统完整验证（20项核心用�
     }
 
     boss.applyDamage(
-      { rawDamage: 5000, mitigatedByDefense: 5000, finalDamage: 5000, wasBlocked: false, blockReductionRatio: 0, isCrit: false },
+      { rawDamage: boss.maxHp + 500, mitigatedByDefense: boss.maxHp + 500, finalDamage: boss.maxHp + 500, wasBlocked: false, blockReductionRatio: 0, isCrit: false },
       heroPos,
       1.0,
       true,
@@ -1004,7 +1010,7 @@ describe('PHASE 05-B — 深湖巨鳄 BOSS 系统完整验证（20项核心用�
     }
 
     boss.applyDamage(
-      { rawDamage: 5000, mitigatedByDefense: 5000, finalDamage: 5000, wasBlocked: false, blockReductionRatio: 0, isCrit: false },
+      { rawDamage: boss.maxHp + 500, mitigatedByDefense: boss.maxHp + 500, finalDamage: boss.maxHp + 500, wasBlocked: false, blockReductionRatio: 0, isCrit: false },
       heroPos,
       1.0,
       true,
@@ -1030,7 +1036,7 @@ describe('PHASE 05-B — 深湖巨鳄 BOSS 系统完整验证（20项核心用�
       env1.bossManager.update(0.05, i * 0.05, heroPos, Math.PI, env1.collisionWorld, env1.combatController);
     }
     boss1.applyDamage(
-      { rawDamage: 5000, mitigatedByDefense: 5000, finalDamage: 5000, wasBlocked: false, blockReductionRatio: 0, isCrit: false },
+      { rawDamage: boss1.maxHp + 500, mitigatedByDefense: boss1.maxHp + 500, finalDamage: boss1.maxHp + 500, wasBlocked: false, blockReductionRatio: 0, isCrit: false },
       heroPos,
       1.0,
       true,
@@ -1209,7 +1215,7 @@ describe('PHASE 05-B — 深湖巨鳄 BOSS 系统完整验证（20项核心用�
       env1.bossManager.update(0.05, i * 0.05, heroPos, Math.PI, env1.collisionWorld, env1.combatController);
     }
     boss1.applyDamage(
-      { rawDamage: 5000, mitigatedByDefense: 5000, finalDamage: 5000, wasBlocked: false, blockReductionRatio: 0, isCrit: false },
+      { rawDamage: boss1.maxHp + 500, mitigatedByDefense: boss1.maxHp + 500, finalDamage: boss1.maxHp + 500, wasBlocked: false, blockReductionRatio: 0, isCrit: false },
       heroPos,
       1.0,
       true,

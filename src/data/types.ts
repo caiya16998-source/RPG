@@ -72,6 +72,8 @@ export interface RealmConfig {
   bossBgmAssetKey: string;
   normalEnemyId: string;
   bossEnemyId: string;
+  rosterVersion?: 'legacy_v1' | 's01_v2';
+  enemySpeciesIds?: readonly string[];
   theme: RealmVisualTheme;
 }
 
@@ -91,12 +93,18 @@ export interface SkillDefinition {
   id: string;
   name: string;
   description: string;
-  kind: 'sword_skill' | 'crit_finisher';
+  kind: 'sword_skill' | 'buff_skill' | 'crit_finisher';
   unlockLevel: number;
   maxRank: number;
   cooldownSec: number;
+  cooldownReductionPerRankSec?: number;
   baseDamageMultiplier: number;
   damageMultiplierPerRank: number;
+  baseStunSec?: number;
+  stunSecPerRank?: number;
+  buffKind?: 'damage_reduction' | 'double_damage';
+  buffValue?: number;
+  buffDurationSec?: number;
   range: number;
   arcDegrees: number;
   requiresFullCritGauge: boolean;
@@ -146,10 +154,19 @@ export interface TelegraphedAttackConfig {
   counterplay: ('reposition' | 'dodge' | 'block')[];
 }
 
+export type EnemyTier = 'normal' | 'elite' | 'boss';
+
+export type EnemyBehaviorType =
+  | 'melee_rush'
+  | 'melee_heavy'
+  | 'melee_agile'
+  | 'elite_slam'
+  | 'elite_ranged';
+
 export interface EnemyDefinition {
   id: string;
   name: string;
-  kind: 'normal' | 'boss';
+  kind: EnemyTier;
   species: string;
   realmId: RealmId;
   assetKey: string;
@@ -166,6 +183,22 @@ export interface EnemyDefinition {
   permanentDeath: boolean;
   resetOnPlayerDeath: boolean;
   rewardOnceOnly: boolean;
+  /** 可选物种编码（如 S01-MON-001） */
+  code?: string;
+  /** 可选显式阶位（未提供时与 kind 等价） */
+  tier?: EnemyTier;
+  /** 可选物理碰撞半径与受击体尺寸（米） */
+  bodyRadius?: number;
+  hitRadius?: number;
+  hitHeight?: number;
+  /** 可选正常待机离地悬浮偏移（米） */
+  hoverOffsetY?: number;
+  /** 可选行为模式标签 */
+  behaviorType?: EnemyBehaviorType;
+  /** 可选未来正式 GLB 目标路径（仅预留，不代表文件已存在或已加载） */
+  plannedGlbPath?: string;
+  /** 可选程序化占位模型标识 */
+  proceduralModelKey?: string;
   phaseThresholds?: number[]; // e.g. [0.55] triggers phase 2 at 55% HP
   attacks: TelegraphedAttackConfig[];
   drops: DropTableEntry[];

@@ -1,0 +1,97 @@
+import { getHeroLevelEntry } from '../../data/hero.data.ts';
+import { EQUIPMENT_BY_ID } from '../../data/items.data.ts';
+import { computeSkillMasteryTotals } from '../../data/rpgBalance.data.ts';
+import type { EquipmentSlot, HeroStats } from '../../data/types.ts';
+import type {
+  ActiveBuffState,
+  ComputedHeroStats,
+  EquipmentInstance,
+} from './HeroProfileTypes.ts';
+
+/**
+ * 统一角色属性计算器（HeroStatCalculator）：
+ * 聚合 Lv1–50 基础面板 + 6 槽穿戴装备 + 技能加点永久修为加成 + 当前药水增益 Buff
+ */
+export function computeHeroStats(params: {
+  level: number;
+  equippedInstances: Readonly<Partial<Record<EquipmentSlot, EquipmentInstance>>>;
+  skillRanks: Readonly<Record<string, number>>;
+  activeBuffs: readonly ActiveBuffState[];
+}): ComputedHeroStats {
+  const entry = getHeroLevelEntry(params.level);
+  const base = entry.baseStats;
+
+  let eqHp = 0;
+  let eqAtk = 0;
+  let eqDef = 0;
+  let eqCrit = 0;
+
+  for (const instance of Object.values(params.equippedInstances)) {
+    if (!instance) continue;
+    const def = EQUIPMENT_BY_ID[instance.itemId];
+    if (!def) continue;
+    eqHp += def.stats.maxHp ?? 0;
+    eqAtk += def.stats.attack ?? 0;
+    eqDef += def.stats.defense ?? 0;
+    eqCrit += def.stats.critRate ?? 0;
+  }
+
+  const skillMasteryBonus: HeroStats = computeSkillMasteryTotals(params.skillRanks);
+
+  let buffAttackMultiplier = 1;
+  let buffDefenseMultiplier = 1;
+  let outgoingDamageMultiplier = 1;
+  let incomingDamageReduction = 0;
+  for (const buff of params.activeBuffs) {
+    if (buff.remainingSec <= 0) continue;
+    if (buff.kind === 'attack_boost') {
+      buffAttackMultiplier += buff.multiplierBonus;
+    } else if (buff.kind === 'defense_boost') {
+      buffDefenseMultiplier += buff.multiplierBonus;
+    } else if (buff.kind === 'double_damage') {
+      outgoingDamageMultiplier *= 1 + buff.multiplierBonus;
+    } else if (buff.kind === 'damage_reduction') {
+      incomingDamageReduction = Math.min(0.95, Math.max(incomingDamageReduction, buff.multiplierBonus));
+    }
+  }
+
+  const totalMaxHp = Math.max(1, Math.round(base.maxHp + eqHp + skillMasteryBonus.maxHp));
+  const totalAttack = Math.max(
+    1,
+    Math.round((base.attack + eqAtk + skillMasteryBonus.attack) * buffAttackMultiplier),
+  );
+  const totalDefense = Math.max(
+    0,
+    Math.round((base.defense + eqDef + skillMasteryBonus.defense) * buffDefenseMultiplier),
+  );
+  const totalCritRate = Number(
+    Math.min(0.55, Math.max(0, base.critRate + eqCrit + skillMasteryBonus.critRate)).toFixed(4),
+  );
+
+  const combatPower = Math.round(
+    totalMaxHp * 0.45 + totalAttack * 4.2 + totalDefense * 3.1 + totalCritRate * 320,
+  );
+
+  return {
+    level: entry.level,
+    base: { ...base },
+    equipmentBonus: {
+      maxHp: eqHp,
+      attack: eqAtk,
+      defense: eqDef,
+      critRate: Number(eqCrit.toFixed(4)),
+    },
+    skillMasteryBonus,
+    buffAttackMultiplier: Number(buffAttackMultiplier.toFixed(2)),
+    buffDefenseMultiplier: Number(buffDefenseMultiplier.toFixed(2)),
+    outgoingDamageMultiplier: Number(outgoingDamageMultiplier.toFixed(2)),
+    incomingDamageReduction: Number(incomingDamageReduction.toFixed(2)),
+    total: {
+      maxHp: totalMaxHp,
+      attack: totalAttack,
+      defense: totalDefense,
+      critRate: totalCritRate,
+    },
+    combatPower,
+  };
+}

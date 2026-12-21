@@ -1,7 +1,10 @@
 import type { RealmId } from '../../data/types.ts';
+import type { HeroProfileSaveData } from '../rpg/HeroProfileTypes.ts';
 
 export const SAVE_STORAGE_KEY = 'dreamland_journey_save_v1';
-export const SAVE_SCHEMA_VERSION = 1;
+export const SAVE_V1_PRE_V2_BACKUP_KEY = 'dreamland_journey_save_v1_pre_v2_backup';
+export const SAVE_V2_PRE_V3_BACKUP_KEY = 'dreamland_journey_save_v1_pre_v3_backup';
+export const SAVE_SCHEMA_VERSION = 3;
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -12,12 +15,18 @@ export interface StorageLike {
 export interface DreamlandSaveData {
   schemaVersion: number;
   updatedAt: number;
-  /** 各区域已永久击败的正式普通怪实例唯一 ID 列表（如 lake_sprite_01..06） */
+  /** 各区域旧版普通怪实例唯一 ID 列表（原样保留兼容 legacy_v1，不折算为新版名册） */
   defeatedEnemiesByRealm: Record<string, string[]>;
-  /** 各区域已永久击败的正式 BOSS 唯一 ID 列表（如 deep_lake_croc） */
+  /** 各区域已永久击败的正式 BOSS 唯一 ID 列表（如 deep_lake_croc，跨版本永久继承） */
   defeatedBossesByRealm: Record<string, string[]>;
-  /** 各区域普通怪全清标志（供 PHASE 05-B BOSS 触发系统读取与续接） */
+  /** 各区域旧版普通怪全清标志（原样保留兼容 legacy_v1） */
   realmClearedNormalEnemies: Record<string, boolean>;
+  /** V2 独立命名空间：各权威名册已击败实例唯一 ID 列表（如 lake_secret:s01_v2） */
+  rosterDefeatedByRealm: Record<string, string[]>;
+  /** V2 独立命名空间：各权威名册全清标志 */
+  rosterClearedByRealm: Record<string, boolean>;
+  /** V3 跨场景角色成长、技能、金币、背包与 6 槽装备永久档案 */
+  rpgProfile?: HeroProfileSaveData;
   /** 保留既有或未来扩展字段，确保版本升级绝不抹除旧存档 */
   extra: Record<string, unknown>;
 }
@@ -28,6 +37,9 @@ const KNOWN_TOP_LEVEL_KEYS = new Set([
   'defeatedEnemiesByRealm',
   'defeatedBossesByRealm',
   'realmClearedNormalEnemies',
+  'rosterDefeatedByRealm',
+  'rosterClearedByRealm',
+  'rpgProfile',
   'extra',
 ]);
 
@@ -65,6 +77,8 @@ function createEmptySaveData(now = Date.now()): DreamlandSaveData {
     defeatedEnemiesByRealm: {},
     defeatedBossesByRealm: {},
     realmClearedNormalEnemies: {},
+    rosterDefeatedByRealm: {},
+    rosterClearedByRealm: {},
     extra: {},
   };
 }
@@ -128,6 +142,33 @@ function migrateAndNormalizeSave(raw: unknown): DreamlandSaveData {
     }
   }
 
+  // V2 独立权威名册击败记录：严格与旧版 defeatedEnemiesByRealm 隔离，绝不从旧字段自动折算
+  const rawRosterDefeated = obj.rosterDefeatedByRealm;
+  if (rawRosterDefeated && typeof rawRosterDefeated === 'object' && !Array.isArray(rawRosterDefeated)) {
+    for (const [rosterKey, ids] of Object.entries(rawRosterDefeated as Record<string, unknown>)) {
+      const clean = sanitizeStringArray(ids);
+      if (clean.length > 0) {
+        base.rosterDefeatedByRealm[rosterKey] = clean;
+      }
+    }
+  }
+
+  const rawRosterCleared = obj.rosterClearedByRealm;
+  if (rawRosterCleared && typeof rawRosterCleared === 'object' && !Array.isArray(rawRosterCleared)) {
+    for (const [rosterKey, flag] of Object.entries(rawRosterCleared as Record<string, unknown>)) {
+      if (typeof flag === 'boolean') {
+        base.rosterClearedByRealm[rosterKey] = flag;
+      }
+    }
+  }
+
+  if (obj.rpgProfile && typeof obj.rpgProfile === 'object' && !Array.isArray(obj.rpgProfile)) {
+    const rawProfile = obj.rpgProfile as Record<string, unknown>;
+    if (typeof rawProfile.level === 'number' && Number.isFinite(rawProfile.level)) {
+      base.rpgProfile = JSON.parse(JSON.stringify(rawProfile)) as HeroProfileSaveData;
+    }
+  }
+
   // 保留既有 extra 字段以及任何未知顶层字段，严格做到向后兼容、不清空用户原有存档
   const preservedExtra: Record<string, unknown> = {};
   if (obj.extra && typeof obj.extra === 'object' && !Array.isArray(obj.extra)) {
@@ -145,36 +186,94 @@ function migrateAndNormalizeSave(raw: unknown): DreamlandSaveData {
 
 /**
  * 浏览器本地安全存档管理器（LocalSaveManager）：
- * - 基于 localStorage 持久化区域普通怪永久击败状态与普通怪全清标志；
- * - 具备 schemaVersion、容错迁移、未知字段保留与安全写盘保护（绝不因旧存档或字段缺失清空数据）；
+ * - 基于 localStorage 持久化区域普通怪/BOSS 永久击败状态与跨场景 RPG 角色成长档案（Schema V3）；
+ * - 具备 schemaVersion、容错迁移、V1/V2 双重迁移前备份、未知字段保留与安全写盘保护；
  * - 支持测试注入独立 StorageLike，确保自动化测试完全隔离且绝不污染用户真实存档。
  */
 export class LocalSaveManager {
   private readonly storage: StorageLike;
   private readonly storageKey: string;
+  private readonly backupKey: string;
+  private readonly v1PreV2BackupKey: string;
+  private readonly v2PreV3BackupKey: string;
   private data: DreamlandSaveData;
 
   constructor(storage: StorageLike = resolveDefaultStorage(), storageKey = SAVE_STORAGE_KEY) {
     this.storage = storage;
     this.storageKey = storageKey;
+    this.backupKey = `${storageKey}_backup`;
+    this.v1PreV2BackupKey =
+      storageKey === SAVE_STORAGE_KEY
+        ? SAVE_V1_PRE_V2_BACKUP_KEY
+        : `${storageKey}_pre_v2_backup`;
+    this.v2PreV3BackupKey =
+      storageKey === SAVE_STORAGE_KEY
+        ? SAVE_V2_PRE_V3_BACKUP_KEY
+        : `${storageKey}_pre_v3_backup`;
     this.data = this.load();
+  }
+
+  private tryBackupRawLegacy(rawText: string, parsedRaw: Record<string, unknown>): void {
+    const rawVer =
+      typeof parsedRaw.schemaVersion === 'number' && Number.isFinite(parsedRaw.schemaVersion)
+        ? parsedRaw.schemaVersion
+        : 0;
+    if (rawVer >= SAVE_SCHEMA_VERSION) return;
+    try {
+      if (rawVer < 2 && !this.storage.getItem(this.v1PreV2BackupKey)) {
+        this.storage.setItem(this.v1PreV2BackupKey, rawText);
+      }
+      if (rawVer === 2 && !this.storage.getItem(this.v2PreV3BackupKey)) {
+        this.storage.setItem(this.v2PreV3BackupKey, rawText);
+      }
+    } catch {
+      // 存储只读或空间满时不阻断读档，也不破坏原始主存档
+    }
+  }
+
+  private tryParseRawSave(rawText: string | null): DreamlandSaveData | null {
+    if (!rawText) return null;
+    try {
+      const parsed: unknown = JSON.parse(rawText);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return null;
+      }
+      this.tryBackupRawLegacy(rawText, parsed as Record<string, unknown>);
+      return migrateAndNormalizeSave(parsed);
+    } catch {
+      return null;
+    }
   }
 
   load(): DreamlandSaveData {
     try {
-      const rawText = this.storage.getItem(this.storageKey);
-      if (!rawText) {
-        this.data = createEmptySaveData();
+      const primary = this.tryParseRawSave(this.storage.getItem(this.storageKey));
+      if (primary) {
+        this.data = primary;
         return this.getSnapshot();
       }
-      const parsed: unknown = JSON.parse(rawText);
-      this.data = migrateAndNormalizeSave(parsed);
-      return this.getSnapshot();
     } catch {
-      // 若存档 JSON 损坏，不抛出未捕获异常；回退干净结构并等待后续合法写盘
-      this.data = createEmptySaveData();
-      return this.getSnapshot();
+      // 主存档读取异常时继续尝试恢复最近一次有效备份
     }
+
+    try {
+      const backup = this.tryParseRawSave(this.storage.getItem(this.backupKey));
+      if (backup) {
+        this.data = backup;
+        // 尽力修复损坏的主存档，若写盘失败仍保留内存有效进度
+        try {
+          this.storage.setItem(this.storageKey, JSON.stringify(backup));
+        } catch {
+          // 忽略只读/满配额异常
+        }
+        return this.getSnapshot();
+      }
+    } catch {
+      // 备份同样不可用时优雅回退空结构
+    }
+
+    this.data = createEmptySaveData();
+    return this.getSnapshot();
   }
 
   save(): boolean {
@@ -183,6 +282,12 @@ export class LocalSaveManager {
       this.data.updatedAt = Date.now();
       const serialized = JSON.stringify(this.data);
       this.storage.setItem(this.storageKey, serialized);
+      // 仅在主存档成功落盘后同步刷新备份副本，最大限度保护异常退出前的最近有效存档
+      try {
+        this.storage.setItem(this.backupKey, serialized);
+      } catch {
+        // 空间受限时主存档已成功写入，不因备份写入失败回滚或报错
+      }
       return true;
     } catch {
       return false;
@@ -198,14 +303,40 @@ export class LocalSaveManager {
     for (const [realmId, ids] of Object.entries(this.data.defeatedBossesByRealm)) {
       defeatedBossCopy[realmId] = [...ids];
     }
+    const rosterDefeatedCopy: Record<string, string[]> = {};
+    for (const [rosterKey, ids] of Object.entries(this.data.rosterDefeatedByRealm)) {
+      rosterDefeatedCopy[rosterKey] = [...ids];
+    }
     return {
       schemaVersion: this.data.schemaVersion,
       updatedAt: this.data.updatedAt,
       defeatedEnemiesByRealm: defeatedCopy,
       defeatedBossesByRealm: defeatedBossCopy,
       realmClearedNormalEnemies: { ...this.data.realmClearedNormalEnemies },
+      rosterDefeatedByRealm: rosterDefeatedCopy,
+      rosterClearedByRealm: { ...this.data.rosterClearedByRealm },
+      ...(this.data.rpgProfile
+        ? { rpgProfile: JSON.parse(JSON.stringify(this.data.rpgProfile)) as HeroProfileSaveData }
+        : {}),
       extra: { ...this.data.extra },
     };
+  }
+
+  // ==================== V3 跨场景角色成长档案独立读写接口 ====================
+
+  getRpgProfile(): HeroProfileSaveData | null {
+    if (!this.data.rpgProfile) return null;
+    return JSON.parse(JSON.stringify(this.data.rpgProfile)) as HeroProfileSaveData;
+  }
+
+  saveRpgProfile(profile: HeroProfileSaveData): boolean {
+    this.data.rpgProfile = JSON.parse(JSON.stringify(profile)) as HeroProfileSaveData;
+    return this.save();
+  }
+
+  clearRpgProfile(): boolean {
+    delete this.data.rpgProfile;
+    return this.save();
   }
 
   getDefeatedEnemyIds(realmId: RealmId | string): string[] {
@@ -261,9 +392,51 @@ export class LocalSaveManager {
     return Boolean(this.data.realmClearedNormalEnemies[realmId]);
   }
 
+  // ==================== V2 权威名册独立读写接口（绝不读写旧版 defeatedEnemiesByRealm） ====================
+
+  getRosterDefeatedIds(rosterKey: string): string[] {
+    return [...(this.data.rosterDefeatedByRealm[rosterKey] ?? [])];
+  }
+
+  markRosterEnemyDefeated(rosterKey: string, enemyInstanceId: string): boolean {
+    if (!rosterKey || rosterKey.trim().length === 0) return false;
+    if (!enemyInstanceId || enemyInstanceId.trim().length === 0) return false;
+    const trimmedId = enemyInstanceId.trim();
+    const list = this.data.rosterDefeatedByRealm[rosterKey] ?? [];
+    if (!list.includes(trimmedId)) {
+      list.push(trimmedId);
+      this.data.rosterDefeatedByRealm[rosterKey] = list;
+      this.save();
+      return true;
+    }
+    return false;
+  }
+
+  isRosterCleared(rosterKey: string): boolean {
+    return Boolean(this.data.rosterClearedByRealm[rosterKey]);
+  }
+
+  setRosterCleared(rosterKey: string, cleared: boolean): void {
+    if (!rosterKey || rosterKey.trim().length === 0) return;
+    if (this.data.rosterClearedByRealm[rosterKey] !== cleared) {
+      this.data.rosterClearedByRealm[rosterKey] = cleared;
+      this.save();
+    }
+  }
+
   /**
-   * 仅由玩家主动点击「重置怪物与BOSS」测试按钮调用：
-   * 清空指定区域的普通怪与 BOSS 永久击败记录，保留其余区域与 extra 扩展字段。
+   * 仅清理指定新版权威名册的击败与全清状态；绝不影响旧版字段、BOSS 记录、其他场景与 extra。
+   */
+  clearRosterProgress(rosterKey: string): void {
+    if (!rosterKey || rosterKey.trim().length === 0) return;
+    delete this.data.rosterDefeatedByRealm[rosterKey];
+    delete this.data.rosterClearedByRealm[rosterKey];
+    this.save();
+  }
+
+  /**
+   * 仅由玩家主动点击「重置怪物与BOSS」测试按钮调用（保持旧版语义不变）：
+   * 清空指定区域的旧版普通怪与 BOSS 永久击败记录，保留其余区域、V2 名册与 extra 扩展字段。
    */
   clearRealmProgress(realmId: RealmId | string): void {
     delete this.data.defeatedEnemiesByRealm[realmId];
@@ -271,8 +444,130 @@ export class LocalSaveManager {
     delete this.data.realmClearedNormalEnemies[realmId];
     this.save();
   }
+
+  /**
+   * 按令牌执行一次性全局怪物与 BOSS 重置（保留玩家等级、装备、金币与技能进度，同时清空击杀领奖记录以便重新挑战发奖）。
+   */
+  resetAllMonstersAndBossesOnce(resetToken: string): boolean {
+    if (!resetToken || this.data.extra.monsterResetToken === resetToken) {
+      return false;
+    }
+    this.data.defeatedEnemiesByRealm = {};
+    this.data.defeatedBossesByRealm = {};
+    this.data.realmClearedNormalEnemies = {};
+    this.data.rosterDefeatedByRealm = {};
+    this.data.rosterClearedByRealm = {};
+    if (this.data.rpgProfile) {
+      this.data.rpgProfile = {
+        ...this.data.rpgProfile,
+        claimedRewardEntityIds: [],
+      };
+    }
+    this.data.extra = {
+      ...this.data.extra,
+      monsterResetToken: resetToken,
+    };
+    this.save();
+    return true;
+  }
+
+  /**
+   * 检测当前是否存在实质性的玩家冒险进度（用于开始画面启用「继续游戏」）。
+   */
+  hasSavedAdventure(): boolean {
+    const hasDefeated =
+      Object.values(this.data.defeatedEnemiesByRealm).some((arr) => arr.length > 0) ||
+      Object.values(this.data.defeatedBossesByRealm).some((arr) => arr.length > 0) ||
+      Object.values(this.data.rosterDefeatedByRealm).some((arr) => arr.length > 0);
+    if (hasDefeated) return true;
+    const p = this.data.rpgProfile;
+    if (!p) return false;
+    return (
+      p.level > 1 ||
+      p.xp > 0 ||
+      p.totalKills > 0 ||
+      p.totalBossKills > 0 ||
+      p.equipmentBag.length > 0 ||
+      p.gold !== 60 ||
+      typeof this.data.extra.lastVisitedRealmId === 'string'
+    );
+  }
+
+  getLastVisitedRealmId(): RealmId | null {
+    const raw = this.data.extra.lastVisitedRealmId;
+    return typeof raw === 'string' && raw.length > 0 ? (raw as RealmId) : null;
+  }
+
+  setLastVisitedRealmId(realmId: RealmId): void {
+    if (this.data.extra.lastVisitedRealmId === realmId) return;
+    this.data.extra = {
+      ...this.data.extra,
+      lastVisitedRealmId: realmId,
+    };
+    this.save();
+  }
+
+  /**
+   * 完整重置全部冒险进度（区域击杀、BOSS 进度、角色等级/技能/背包/金币），用于开始画面「重置存档」。
+   */
+  resetAllProgress(): void {
+    this.data = createEmptySaveData();
+    try {
+      this.storage.removeItem(this.storageKey);
+      this.storage.removeItem(this.backupKey);
+    } catch {
+      // 忽略只读存储异常
+    }
+    this.save();
+  }
+}
+
+export const GAME_SETTINGS_STORAGE_KEY = 'dreamland_journey_settings_v1';
+
+export interface GameUserSettings {
+  audioMuted: boolean;
+  qualityTier: 'auto' | 'low' | 'medium' | 'high' | 'ultra';
+}
+
+export const DEFAULT_GAME_SETTINGS: GameUserSettings = {
+  audioMuted: false,
+  qualityTier: 'auto',
+};
+
+export function loadGameUserSettings(): GameUserSettings {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const raw = window.localStorage.getItem(GAME_SETTINGS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<GameUserSettings>;
+        const tier = parsed.qualityTier;
+        const validTier =
+          tier === 'auto' || tier === 'low' || tier === 'medium' || tier === 'high' || tier === 'ultra'
+            ? tier
+            : 'auto';
+        return {
+          audioMuted: Boolean(parsed.audioMuted),
+          qualityTier: validTier,
+        };
+      }
+    }
+  } catch {
+    // 回退默认设置
+  }
+  return { ...DEFAULT_GAME_SETTINGS };
+}
+
+export function saveGameUserSettings(settings: GameUserSettings): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(GAME_SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+    }
+  } catch {
+    // 忽略只读或受限存储
+  }
 }
 
 export function createMemoryStorage(): StorageLike {
   return new MemoryStorageFallback();
 }
+

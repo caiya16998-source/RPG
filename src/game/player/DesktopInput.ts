@@ -6,6 +6,9 @@ export interface DesktopInputCallbacks {
   onResetToSpawn?: () => void;
   onResetDummies?: () => void;
   onTriggerDummyStrike?: () => void;
+  onCastSkill?: (slotIndex: 0 | 1 | 2 | 3 | 4) => void;
+  onQuickHeal?: () => void;
+  onToggleRpgTab?: (tab: 'hero' | 'skills' | 'bag' | 'shop') => void;
 }
 
 const DRAG_THRESHOLD_PX = 8;
@@ -57,6 +60,42 @@ export class DesktopInput {
     }
     if (code === 'KeyG' && !repeat) {
       this.callbacks.onTriggerDummyStrike?.();
+      return true;
+    }
+    if (code === 'Digit1' && !repeat) {
+      this.callbacks.onCastSkill?.(0);
+      return true;
+    }
+    if (code === 'Digit2' && !repeat) {
+      this.callbacks.onCastSkill?.(1);
+      return true;
+    }
+    if (code === 'Digit3' && !repeat) {
+      this.callbacks.onCastSkill?.(2);
+      return true;
+    }
+    if (code === 'Digit4' && !repeat) {
+      this.callbacks.onCastSkill?.(3);
+      return true;
+    }
+    if (code === 'Digit5' && !repeat) {
+      this.callbacks.onCastSkill?.(4);
+      return true;
+    }
+    if (code === 'KeyF' && !repeat) {
+      this.callbacks.onQuickHeal?.();
+      return true;
+    }
+    if (code === 'KeyC' && !repeat) {
+      this.callbacks.onToggleRpgTab?.('skills');
+      return true;
+    }
+    if (code === 'KeyB' && !repeat) {
+      this.callbacks.onToggleRpgTab?.('bag');
+      return true;
+    }
+    if (code === 'KeyP' && !repeat) {
+      this.callbacks.onToggleRpgTab?.('shop');
       return true;
     }
     if (code === 'KeyQ') {
@@ -176,8 +215,11 @@ export class DesktopInput {
     this.isDraggingCamera = false;
   }
 
-  handleWheel(deltaY: number): void {
-    this.playerInput.addCameraZoom(deltaY * 0.011);
+  handleWheel(deltaY: number, deltaMode = 0): void {
+    const modeScale = deltaMode === 1 ? 16 : deltaMode === 2 ? 120 : 1;
+    const normalizedPx = deltaY * modeScale;
+    const clampedZoom = Math.max(-2.8, Math.min(2.8, normalizedPx * 0.011));
+    this.playerInput.addCameraZoom(clampedZoom);
   }
 
   reset(): void {

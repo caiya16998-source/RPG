@@ -479,13 +479,18 @@ export class EnemyManager {
    * - 仅将仍存活的怪物归位满血；
    * - 严禁复活任何已经永久击败的怪物。
    */
-  handlePlayerDeathRespawn(collisionWorld: CollisionWorld): void {
+  handlePlayerDeathRespawn(
+    collisionWorld: CollisionWorld,
+    options?: { resetCombatState?: boolean },
+  ): void {
     if (this.disposed) return;
-    this.combatController?.resetHeroHp();
-    this.combatController?.resetStateOnly();
+    if (options?.resetCombatState !== false) {
+      this.combatController?.resetHeroHp();
+      this.combatController?.resetStateOnly();
+    }
     if (this.rosterMode === 's01_v2') {
       for (const entity of this.v2Entities) {
-        if (entity.isAlive()) {
+        if (entity.isAlive() && !this.permanentlyDefeatedIds.has(entity.id)) {
           entity.resetAliveToHome(collisionWorld);
         }
       }
@@ -493,7 +498,7 @@ export class EnemyManager {
       return;
     }
     for (const sprite of this.sprites) {
-      if (sprite.isAlive()) {
+      if (sprite.isAlive() && !this.permanentlyDefeatedIds.has(sprite.id)) {
         sprite.resetAliveToHome(collisionWorld);
       }
     }

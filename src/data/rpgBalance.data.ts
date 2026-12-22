@@ -86,23 +86,23 @@ export function computeSkillMasteryTotals(skillRanks: Readonly<Record<string, nu
 
 /**
  * 统一 RPG 战斗数值规则
- * - 暴击伤害倍率 1.55x（星辉暴击终结必触发暴击）
- * - 01–05 区域来袭攻击缩放：修正高防御下的中后期刮痧问题，使 02–05 战斗保持有张力的格挡与药水节奏
+ * - 暴击伤害倍率 1.45x（星辉暴击终结必触发暴击）
+ * - 01–10 区域来袭攻击缩放：随主角防御与有效生命指数增长平滑递增，与普通/精英及 BOSS 独立攻击曲线配合实现“后期清怪愈发爽快、BOSS 挑战逐步升级”
  */
 export const RPG_COMBAT_RULES = {
   critDamageMultiplier: 1.45,
-  potionCooldownSec: 2.5,
+  potionCooldownSec: 10,
   realmIncomingAttackScale: {
-    lake_secret: 1.15,
-    whisper_meadow: 1.95,
-    crystal_grove: 2.65,
-    amber_canyon: 3.35,
-    frost_mirror: 4.15,
-    moonlit_marsh: 4.45,
-    coral_coast: 4.75,
-    starlight_ruins: 5.05,
-    sky_realm: 5.4,
-    cloud_terrace: 5.8,
+    lake_secret: 1.2,
+    whisper_meadow: 1.85,
+    crystal_grove: 2.5,
+    amber_canyon: 3.2,
+    frost_mirror: 4.0,
+    moonlit_marsh: 4.85,
+    coral_coast: 5.75,
+    starlight_ruins: 6.75,
+    sky_realm: 7.85,
+    cloud_terrace: 8.8,
   } as Readonly<Record<RealmId, number>>,
 } as const;
 
@@ -111,46 +111,21 @@ export function getRealmIncomingAttackScale(realmId: RealmId): number {
 }
 
 /**
- * 01–05 权威 RPG 怪物/BOSS 经验、金币与掉落配置表（单一事实源）
- * - 全部怪物与 BOSS 经验值提升 100%（2×）
- * - 普通与精英怪物不再掉落装备，只掉落金币，且掉落金币量提升 150%（2.5×）
- * - 全部 5 只区域 BOSS 保持必掉专属传说武器 + 专属史诗/传说饰品（chance: 1.0），金币同样提升 150%
+ * 01–09 权威 RPG 怪物/BOSS 经验、金币与掉落配置表（单一事实源）
+ * - 已统一按最新平衡规则校准：全部怪物与 BOSS 金币掉落减少 50%，击杀经验增加 30%
+ * - 普通与精英怪物仅掉落金币；全部 9 只区域 BOSS 必掉专属传说武器 + 专属史诗/传说饰品
  */
 export const RPG_ENEMY_REWARD_TABLE: Readonly<Record<string, RpgEnemyRewardSpec>> = {
-  // ── SCENE 01 湖泊秘境（V1 旧版 + V2 五物种 + 深湖巨鳄）────────────────────
-  lake_bubble_sprite: {
-    xpReward: 48,
-    goldReward: 65,
-    drops: [],
-  },
-  'S01-MON-001': {
-    xpReward: 28,
-    goldReward: 40,
-    drops: [],
-  },
-  'S01-MON-002': {
-    xpReward: 34,
-    goldReward: 48,
-    drops: [],
-  },
-  'S01-MON-003': {
-    xpReward: 38,
-    goldReward: 53,
-    drops: [],
-  },
-  'S01-ELITE-001': {
-    xpReward: 78,
-    goldReward: 115,
-    drops: [],
-  },
-  'S01-ELITE-002': {
-    xpReward: 82,
-    goldReward: 120,
-    drops: [],
-  },
+  // ── SCENE 01 湖泊秘境（金币 -50%，经验 +30%）──────────────────────────────
+  lake_bubble_sprite: { xpReward: 62, goldReward: 33, drops: [] },
+  'S01-MON-001': { xpReward: 36, goldReward: 20, drops: [] },
+  'S01-MON-002': { xpReward: 44, goldReward: 24, drops: [] },
+  'S01-MON-003': { xpReward: 49, goldReward: 27, drops: [] },
+  'S01-ELITE-001': { xpReward: 101, goldReward: 58, drops: [] },
+  'S01-ELITE-002': { xpReward: 107, goldReward: 60, drops: [] },
   deep_lake_croc: {
-    xpReward: 260,
-    goldReward: 450,
+    xpReward: 338,
+    goldReward: 225,
     isBoss: true,
     drops: [
       { itemId: 'eq_lake_accessory_epic', chance: 1.0 },
@@ -158,35 +133,15 @@ export const RPG_ENEMY_REWARD_TABLE: Readonly<Record<string, RpgEnemyRewardSpec>
     ],
   },
 
-  // ── SCENE 02 天瀑山谷（26 只 + 瀑灵水蛟）──────────────────────────────────
-  'S02-MON-001': {
-    xpReward: 96,
-    goldReward: 80,
-    drops: [],
-  },
-  'S02-MON-002': {
-    xpReward: 110,
-    goldReward: 90,
-    drops: [],
-  },
-  'S02-MON-003': {
-    xpReward: 118,
-    goldReward: 95,
-    drops: [],
-  },
-  'S02-ELITE-001': {
-    xpReward: 240,
-    goldReward: 220,
-    drops: [],
-  },
-  'S02-ELITE-002': {
-    xpReward: 256,
-    goldReward: 235,
-    drops: [],
-  },
+  // ── SCENE 02 天瀑山谷（金币 -50%，经验 +30%）──────────────────────────────
+  'S02-MON-001': { xpReward: 125, goldReward: 40, drops: [] },
+  'S02-MON-002': { xpReward: 143, goldReward: 45, drops: [] },
+  'S02-MON-003': { xpReward: 153, goldReward: 48, drops: [] },
+  'S02-ELITE-001': { xpReward: 312, goldReward: 110, drops: [] },
+  'S02-ELITE-002': { xpReward: 333, goldReward: 118, drops: [] },
   waterfall_water_wyrm: {
-    xpReward: 820,
-    goldReward: 850,
+    xpReward: 1066,
+    goldReward: 425,
     isBoss: true,
     drops: [
       { itemId: 'eq_s02_accessory_epic', chance: 1.0 },
@@ -194,35 +149,15 @@ export const RPG_ENEMY_REWARD_TABLE: Readonly<Record<string, RpgEnemyRewardSpec>
     ],
   },
 
-  // ── SCENE 03 晶露森林（28 只 + 古松守卫）──────────────────────────────────
-  'S03-MON-001': {
-    xpReward: 200,
-    goldReward: 120,
-    drops: [],
-  },
-  'S03-MON-002': {
-    xpReward: 226,
-    goldReward: 135,
-    drops: [],
-  },
-  'S03-MON-003': {
-    xpReward: 236,
-    goldReward: 140,
-    drops: [],
-  },
-  'S03-ELITE-001': {
-    xpReward: 480,
-    goldReward: 338,
-    drops: [],
-  },
-  'S03-ELITE-002': {
-    xpReward: 500,
-    goldReward: 355,
-    drops: [],
-  },
+  // ── SCENE 03 晶露森林（金币 -50%，经验 +30%）──────────────────────────────
+  'S03-MON-001': { xpReward: 260, goldReward: 60, drops: [] },
+  'S03-MON-002': { xpReward: 294, goldReward: 68, drops: [] },
+  'S03-MON-003': { xpReward: 307, goldReward: 70, drops: [] },
+  'S03-ELITE-001': { xpReward: 624, goldReward: 169, drops: [] },
+  'S03-ELITE-002': { xpReward: 650, goldReward: 178, drops: [] },
   ancient_treant_guardian: {
-    xpReward: 1580,
-    goldReward: 1300,
+    xpReward: 2054,
+    goldReward: 650,
     isBoss: true,
     drops: [
       { itemId: 'eq_s03_accessory_epic', chance: 1.0 },
@@ -230,35 +165,15 @@ export const RPG_ENEMY_REWARD_TABLE: Readonly<Record<string, RpgEnemyRewardSpec>
     ],
   },
 
-  // ── SCENE 04 琥珀风谷（30 只 + 琥珀岩龙）──────────────────────────────────
-  'S04-MON-001': {
-    xpReward: 320,
-    goldReward: 165,
-    drops: [],
-  },
-  'S04-MON-002': {
-    xpReward: 346,
-    goldReward: 180,
-    drops: [],
-  },
-  'S04-MON-003': {
-    xpReward: 360,
-    goldReward: 190,
-    drops: [],
-  },
-  'S04-ELITE-001': {
-    xpReward: 740,
-    goldReward: 463,
-    drops: [],
-  },
-  'S04-ELITE-002': {
-    xpReward: 780,
-    goldReward: 490,
-    drops: [],
-  },
+  // ── SCENE 04 琥珀风谷（金币 -50%，经验 +30%）──────────────────────────────
+  'S04-MON-001': { xpReward: 416, goldReward: 83, drops: [] },
+  'S04-MON-002': { xpReward: 450, goldReward: 90, drops: [] },
+  'S04-MON-003': { xpReward: 468, goldReward: 95, drops: [] },
+  'S04-ELITE-001': { xpReward: 962, goldReward: 232, drops: [] },
+  'S04-ELITE-002': { xpReward: 1014, goldReward: 245, drops: [] },
   amber_rock_drake: {
-    xpReward: 2650,
-    goldReward: 1800,
+    xpReward: 3445,
+    goldReward: 900,
     isBoss: true,
     drops: [
       { itemId: 'eq_s04_accessory_epic', chance: 1.0 },
@@ -266,39 +181,91 @@ export const RPG_ENEMY_REWARD_TABLE: Readonly<Record<string, RpgEnemyRewardSpec>
     ],
   },
 
-  // ── SCENE 05 冰雪王国（34 只 + 冰川巨灵王）────────────────────────────────
-  'S05-MON-001': {
-    xpReward: 420,
-    goldReward: 210,
-    drops: [],
-  },
-  'S05-MON-002': {
-    xpReward: 446,
-    goldReward: 225,
-    drops: [],
-  },
-  'S05-MON-003': {
-    xpReward: 470,
-    goldReward: 240,
-    drops: [],
-  },
-  'S05-ELITE-001': {
-    xpReward: 1020,
-    goldReward: 613,
-    drops: [],
-  },
-  'S05-ELITE-002': {
-    xpReward: 1060,
-    goldReward: 645,
-    drops: [],
-  },
+  // ── SCENE 05 冰雪王国（金币 -50%，经验 +30%）──────────────────────────────
+  'S05-MON-001': { xpReward: 546, goldReward: 105, drops: [] },
+  'S05-MON-002': { xpReward: 580, goldReward: 113, drops: [] },
+  'S05-MON-003': { xpReward: 611, goldReward: 120, drops: [] },
+  'S05-ELITE-001': { xpReward: 1326, goldReward: 307, drops: [] },
+  'S05-ELITE-002': { xpReward: 1378, goldReward: 323, drops: [] },
   glacier_yeti_lord: {
-    xpReward: 3950,
-    goldReward: 2400,
+    xpReward: 5135,
+    goldReward: 1200,
     isBoss: true,
     drops: [
       { itemId: 'eq_s05_accessory_legendary', chance: 1.0 },
       { itemId: 'eq_s05_sword_legendary', chance: 1.0 },
+    ],
+  },
+
+  // ── SCENE 06 冰冠堡垒（已按金币 -50%、经验 +30% 口径校准）──────────────────
+  'S06-MON-001': { xpReward: 730, goldReward: 130, drops: [] },
+  'S06-MON-002': { xpReward: 765, goldReward: 138, drops: [] },
+  'S06-MON-003': { xpReward: 810, goldReward: 146, drops: [] },
+  'S06-ELITE-001': { xpReward: 1680, goldReward: 365, drops: [] },
+  'S06-ELITE-002': { xpReward: 1740, goldReward: 380, drops: [] },
+  'S06-ELITE-003': { xpReward: 1780, goldReward: 390, drops: [] },
+  'S06-ELITE-004': { xpReward: 1840, goldReward: 405, drops: [] },
+  everwinter_monarch: {
+    xpReward: 6850,
+    goldReward: 1520,
+    isBoss: true,
+    drops: [
+      { itemId: 'eq_s06_accessory_legendary', chance: 1.0 },
+      { itemId: 'eq_s06_sword_legendary', chance: 1.0 },
+    ],
+  },
+
+  // ── SCENE 07 碧海群岛（已按金币 -50%、经验 +30% 口径校准）──────────────────
+  'S07-MON-001': { xpReward: 940, goldReward: 158, drops: [] },
+  'S07-MON-002': { xpReward: 990, goldReward: 168, drops: [] },
+  'S07-MON-003': { xpReward: 1040, goldReward: 178, drops: [] },
+  'S07-ELITE-001': { xpReward: 2150, goldReward: 440, drops: [] },
+  'S07-ELITE-002': { xpReward: 2220, goldReward: 455, drops: [] },
+  'S07-ELITE-003': { xpReward: 2280, goldReward: 470, drops: [] },
+  'S07-ELITE-004': { xpReward: 2360, goldReward: 490, drops: [] },
+  ocean_emperor: {
+    xpReward: 8950,
+    goldReward: 1880,
+    isBoss: true,
+    drops: [
+      { itemId: 'eq_s07_accessory_legendary', chance: 1.0 },
+      { itemId: 'eq_s07_sword_legendary', chance: 1.0 },
+    ],
+  },
+
+  // ── SCENE 08 星沙圣域（已按金币 -50%、经验 +30% 口径校准）──────────────────
+  'S08-MON-001': { xpReward: 1190, goldReward: 190, drops: [] },
+  'S08-MON-002': { xpReward: 1250, goldReward: 202, drops: [] },
+  'S08-MON-003': { xpReward: 1320, goldReward: 214, drops: [] },
+  'S08-ELITE-001': { xpReward: 2680, goldReward: 530, drops: [] },
+  'S08-ELITE-002': { xpReward: 2760, goldReward: 550, drops: [] },
+  'S08-ELITE-003': { xpReward: 2850, goldReward: 570, drops: [] },
+  'S08-ELITE-004': { xpReward: 2940, goldReward: 590, drops: [] },
+  star_eclipse_blade: {
+    xpReward: 11400,
+    goldReward: 2320,
+    isBoss: true,
+    drops: [
+      { itemId: 'eq_s08_accessory_legendary', chance: 1.0 },
+      { itemId: 'eq_s08_sword_legendary', chance: 1.0 },
+    ],
+  },
+
+  // ── SCENE 09 天空之境（已按金币 -50%、经验 +30% 口径校准）──────────────────
+  'S09-MON-001': { xpReward: 1480, goldReward: 228, drops: [] },
+  'S09-MON-002': { xpReward: 1560, goldReward: 242, drops: [] },
+  'S09-MON-003': { xpReward: 1640, goldReward: 256, drops: [] },
+  'S09-ELITE-001': { xpReward: 3320, goldReward: 640, drops: [] },
+  'S09-ELITE-002': { xpReward: 3420, goldReward: 665, drops: [] },
+  'S09-ELITE-003': { xpReward: 3520, goldReward: 690, drops: [] },
+  'S09-ELITE-004': { xpReward: 3640, goldReward: 715, drops: [] },
+  thunder_mountain_king: {
+    xpReward: 14500,
+    goldReward: 2860,
+    isBoss: true,
+    drops: [
+      { itemId: 'eq_s09_accessory_legendary', chance: 1.0 },
+      { itemId: 'eq_s09_sword_legendary', chance: 1.0 },
     ],
   },
 };
@@ -310,16 +277,16 @@ export function resolveEnemyRewardSpec(speciesOrBossId: string): RpgEnemyRewardS
   const fallback = ENEMY_DEFINITIONS[speciesOrBossId];
   if (fallback) {
     return {
-      xpReward: fallback.xpReward,
-      goldReward: fallback.goldReward,
+      xpReward: Math.round(fallback.xpReward * 1.3),
+      goldReward: Math.round(fallback.goldReward * 0.5),
       drops: fallback.drops,
       isBoss: fallback.kind === 'boss',
     };
   }
 
   return {
-    xpReward: 30,
-    goldReward: 38,
+    xpReward: 39,
+    goldReward: 19,
     drops: [],
   };
 }

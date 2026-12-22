@@ -1,14 +1,18 @@
 import * as THREE from 'three';
 import {
   AMBER_CANYON_LAYOUT,
+  AZURE_SEA_ARCHIPELAGO_LAYOUT,
   CRYSTAL_DEW_FOREST_LAYOUT,
   HEAVENFALL_VALLEY_LAYOUT,
   ICE_KINGDOM_LAYOUT,
   LAKE_SECRET_LAYOUT,
   REALM_BY_ID,
+  SKY_REALM_LAYOUT,
+  STELLAR_DUNE_SANCTUARY_LAYOUT,
 } from '../../data/realms.data.ts';
 import type { RealmId } from '../../data/types.ts';
 import type { CollisionWorld } from '../../engine/collision/CollisionWorld.ts';
+import { FLOOR_HEIGHTS } from '../../realms/ice_crown_fortress/IceCrownLayout.ts';
 
 export interface RealmPortalConfig {
   readonly realmId: RealmId;
@@ -50,6 +54,22 @@ const COMBAT_REALM_PORTAL_MAP: Partial<
     nextRealmId: 'moonlit_marsh',
     rawPos: ICE_KINGDOM_LAYOUT.portalPosition,
   },
+  moonlit_marsh: {
+    nextRealmId: 'coral_coast',
+    rawPos: { x: 0, y: FLOOR_HEIGHTS.F5, z: -24.5 },
+  },
+  coral_coast: {
+    nextRealmId: 'starlight_ruins',
+    rawPos: AZURE_SEA_ARCHIPELAGO_LAYOUT.portalPosition,
+  },
+  starlight_ruins: {
+    nextRealmId: 'sky_realm',
+    rawPos: STELLAR_DUNE_SANCTUARY_LAYOUT.portalPosition,
+  },
+  sky_realm: {
+    nextRealmId: 'cloud_terrace',
+    rawPos: SKY_REALM_LAYOUT.portalPosition,
+  },
 };
 
 export function resolveRealmPortalConfig(
@@ -59,7 +79,7 @@ export function resolveRealmPortalConfig(
   const entry = COMBAT_REALM_PORTAL_MAP[realmId];
   if (!entry) return null;
   const nextRealm = REALM_BY_ID[entry.nextRealmId];
-  const ground = collisionWorld.sampleGround(entry.rawPos.x, entry.rawPos.z);
+  const ground = collisionWorld.sampleGround(entry.rawPos.x, entry.rawPos.z, entry.rawPos.y);
   const y = Number.isFinite(ground.height) ? ground.height : entry.rawPos.y;
   return {
     realmId,

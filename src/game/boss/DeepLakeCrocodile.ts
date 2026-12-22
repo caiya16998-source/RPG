@@ -641,7 +641,7 @@ export class DeepLakeCrocodile implements CombatTarget {
       telegraphRemainingSec,
       activeAttackRadius,
       isEnraged: this.phase === 2 && !isDefeated,
-      isStaggered: this.aiState === 'Stagger',
+      isStaggered: false,
       isAwakening: this.aiState === 'Awakening',
       isPhaseTransitioning: this.aiState === 'PhaseTransition',
       isDefeated,
@@ -649,6 +649,40 @@ export class DeepLakeCrocodile implements CombatTarget {
       position: { ...this.position },
       facingYaw: this.facingYaw,
     };
+  }
+
+  /**
+   * 主角被击败或逃离追击范围后：立即回满血量、重置阶段与冷却并回到初始战斗点待命。
+   */
+  resetFullHpAndPhase(collisionWorld?: CollisionWorld | null): void {
+    if (this.aiState === 'Dormant' || this.aiState === 'Dead') return;
+    this.hp = this.maxHp;
+    this.lastDamage = 0;
+    this.phase = 1;
+    this.phase2Triggered = false;
+    this.lastAttackId = null;
+    this.stunOverrideSec = 0;
+    this.forceReturnUntilHome = false;
+    this.globalAttackCooldownSec = 0.6;
+    this.attackCooldowns.boss_bite = 0;
+    this.attackCooldowns.boss_tail_sweep = 0;
+    this.attackCooldowns.boss_water_wave = 0;
+    this.cancelActiveAttack();
+    this.position.x = this.spawnPosition.x;
+    this.position.z = this.spawnPosition.z;
+    if (collisionWorld) {
+      const g = collisionWorld.sampleGround(
+        this.spawnPosition.x,
+        this.spawnPosition.z,
+        this.spawnPosition.y,
+      );
+      this.position.y = g.height;
+    } else {
+      this.position.y = this.spawnPosition.y;
+    }
+    this.idleWaitSec = 1.6;
+    this.transitionTo('Idle');
+    this.updateVisualPose(0);
   }
 
   dispose(): void {
@@ -1277,6 +1311,10 @@ export class DeepLakeCrocodile implements CombatTarget {
   }
 
   private beginReturn(forceUntilHome: boolean): void {
+    // 玩家脱离追击范围：立即回满血量并重置阶段
+    this.hp = this.maxHp;
+    this.phase = 1;
+    this.phase2Triggered = false;
     this.lastAttackId = null;
     this.cancelActiveAttack();
     this.forceReturnUntilHome = forceUntilHome;

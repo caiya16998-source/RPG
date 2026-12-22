@@ -171,7 +171,7 @@ function formatBuffLabel(buff: ActiveBuffState): string {
     return `${buff.name} (减伤 ${Math.round(buff.multiplierBonus * 100)}%, 剩余 ${sec}s)`;
   }
   if (buff.kind === 'double_damage') {
-    return `${buff.name} (伤害翻倍, 剩余 ${sec}s)`;
+    return `${buff.name} (伤害 +${Math.round(buff.multiplierBonus * 100)}%, 剩余 ${sec}s)`;
   }
   return `${buff.name} (${buff.kind === 'attack_boost' ? '攻击' : '防御'} +${Math.round(buff.multiplierBonus * 100)}%, 剩余 ${sec}s)`;
 }
@@ -695,11 +695,22 @@ export function RpgManagementDrawer({
                             {isBuffSkill ? (
                               <span className="text-emerald-300">
                                 {skill.id === 'skill_fortitude'
-                                  ? `效果：减伤 90%，持续 ${skill.buffDurationSec}s`
-                                  : `效果：伤害翻倍（200%），持续 ${skill.buffDurationSec}s`}
+                                  ? `减伤 ${Math.round(skill.buffValue * 100)}%`
+                                  : `伤害 +${Math.round(skill.buffValue * 100)}%`}
+                                {skill.nextRankBuffValue !== null && (
+                                  <span className="text-sky-200">
+                                    {' '}→ {Math.round(skill.nextRankBuffValue * 100)}%
+                                  </span>
+                                )}
+                                {' · '}持续 {skill.buffDurationSec}s
+                                {skill.nextRankBuffDurationSec !== null && (
+                                  <span className="text-sky-200">
+                                    {' '}→ {skill.nextRankBuffDurationSec}s
+                                  </span>
+                                )}
                                 {skill.nextRankCooldownSec !== null && (
                                   <span className="text-sky-200">
-                                    {' '}· 升级冷却 {skill.cooldownSec}s → {skill.nextRankCooldownSec}s
+                                    {' '}· 冷却 {skill.cooldownSec}s → {skill.nextRankCooldownSec}s
                                   </span>
                                 )}
                               </span>
@@ -973,7 +984,7 @@ export function RpgManagementDrawer({
               <div>
                 <h4 className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-300 mb-2">
                   <FlaskConical className="h-3.5 w-3.5 text-emerald-300" aria-hidden="true" />
-                  补给药水（生命恢复 / 临时攻防强化）
+                  补给药水（生命恢复 · 冷却 10 秒）
                 </h4>
                 <div className="divide-y divide-white/8">
                   {shopCatalog.potions.map((potion) => {

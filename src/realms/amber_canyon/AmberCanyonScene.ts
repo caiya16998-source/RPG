@@ -479,14 +479,23 @@ export async function createAmberCanyonScene(
   });
   const boulderPalette = ['#CE8A47', '#DC9F5B', '#BA733A', '#E6B773'];
   const rockList: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number; rot: number }> = [];
-  for (let attempt = 0; attempt < 900 && rockList.length < 68; attempt += 1) {
+  for (let attempt = 0; attempt < 2000 && rockList.length < 68; attempt += 1) {
     const x = (rng() - 0.5) * 215;
     const z = -108 + rng() * 224;
     if (isReservedClearArea(x, z, 2.2)) continue;
+    // 避开风车山顶平台（BOSS 前最后平台）全范围，严防散石穿模
+    if (
+      Math.hypot(x - AMBER_CANYON_WINDMILL_PLATEAU.center.x, z - AMBER_CANYON_WINDMILL_PLATEAU.center.z) <
+      AMBER_CANYON_WINDMILL_PLATEAU.radius + 2.0
+    ) {
+      continue;
+    }
     const road = queryAmberCanyonRoad(x, z);
-    if (road.dist < road.halfWidth + 2.4) continue;
+    if (road.dist < road.halfWidth + 2.8) continue;
     const s = sampleAmberCanyonTerrain(x, z);
     if (s.height < -14.5) continue;
+    if (s.surfaceType === 'platform' || s.surfaceType === 'island' || s.surfaceType === 'road') continue;
+    if (sampleAmberCanyonTerrainSlopeDeg(x, z) > 34) continue;
     const baseS = 0.8 + rng() * 1.65;
     rockList.push({
       x,
@@ -503,7 +512,7 @@ export async function createAmberCanyonScene(
   bouldersMesh.receiveShadow = true;
   bouldersMesh.userData.canCastShadow = true;
   rockList.forEach((r, i) => {
-    dummy.position.set(r.x, r.y + r.sy * 0.18, r.z);
+    dummy.position.set(r.x, r.y + r.sy * 0.08, r.z);
     dummy.rotation.set(0, r.rot, 0);
     dummy.scale.set(r.sx, r.sy, r.sz);
     dummy.updateMatrix();

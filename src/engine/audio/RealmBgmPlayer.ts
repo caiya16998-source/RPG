@@ -1,12 +1,17 @@
 import type { RealmId } from '../../data/types.ts';
 
 /**
- * 各场景常驻循环背景音乐映射（01–05 已接入音频路由，06–10 可平滑扩展）。
+ * 各场景常驻循环背景音乐映射（01–10 全部场景已接入音频路由）。
  * - 01 湖泊秘境：/assets/audio/bgm/s01_lake_secret.mp3
  * - 02 天瀑山谷：/assets/audio/bgm/s02_whisper_meadow.mp3
  * - 03 晶露森林：/assets/audio/bgm/s03_crystal_grove.mp3
  * - 04 琥珀风谷：/assets/audio/bgm/s04_amber_canyon.mp3
  * - 05 冰雪王国：/assets/audio/bgm/s05_frost_mirror.mp3
+ * - 06 冰冠堡垒：/assets/audio/bgm/s06_moonlit_marsh.mp3
+ * - 07 碧海群岛：/assets/audio/bgm/s07_coral_coast.mp3
+ * - 08 星沙圣域：/assets/audio/bgm/s08_starlight_ruins.mp3
+ * - 09 天空之境：/assets/audio/bgm/s09_sky_realm.mp3
+ * - 10 天空神殿：/assets/audio/bgm/s10_cloud_terrace.mp3
  */
 export const REALM_BGM_TRACKS: Partial<Record<RealmId, string>> = {
   lake_secret: '/assets/audio/bgm/s01_lake_secret.mp3',
@@ -14,6 +19,11 @@ export const REALM_BGM_TRACKS: Partial<Record<RealmId, string>> = {
   crystal_grove: '/assets/audio/bgm/s03_crystal_grove.mp3',
   amber_canyon: '/assets/audio/bgm/s04_amber_canyon.mp3',
   frost_mirror: '/assets/audio/bgm/s05_frost_mirror.mp3',
+  moonlit_marsh: '/assets/audio/bgm/s06_moonlit_marsh.mp3',
+  coral_coast: '/assets/audio/bgm/s07_coral_coast.mp3',
+  starlight_ruins: '/assets/audio/bgm/s08_starlight_ruins.mp3',
+  sky_realm: '/assets/audio/bgm/s09_sky_realm.mp3',
+  cloud_terrace: '/assets/audio/bgm/s10_cloud_terrace.mp3',
 };
 
 export interface RealmBgmPlayerOptions {

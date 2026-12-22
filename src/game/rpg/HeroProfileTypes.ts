@@ -57,7 +57,10 @@ export interface SkillRuntimeStatus {
   readonly nextRankMultiplier: number | null;
   readonly stunSec: number;
   readonly nextRankStunSec: number | null;
+  readonly buffValue: number;
+  readonly nextRankBuffValue: number | null;
   readonly buffDurationSec: number;
+  readonly nextRankBuffDurationSec: number | null;
   readonly range: number;
   readonly arcDegrees: number;
   readonly requiresFullCritGauge: boolean;

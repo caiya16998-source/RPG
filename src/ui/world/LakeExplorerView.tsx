@@ -117,7 +117,7 @@ const ENEMY_STATE_LABELS: Record<string, string> = {
   Alert: '警戒',
   Chase: '追击',
   Attack: '蓄力弹撞',
-  Stagger: '失衡',
+  Stagger: '眩晕',
   Return: '回归',
 };
 
@@ -415,25 +415,45 @@ export function LakeExplorerView({
     bossSnap?.bossId === 'waterfall_water_wyrm' ||
     bossSnap?.bossId === 'ancient_treant_guardian' ||
     bossSnap?.bossId === 'amber_rock_drake' ||
-    bossSnap?.bossId === 'glacier_yeti_lord';
-  const realmEnemyLabel = isIceKingdom
-    ? '冰原魔物'
-    : isAmberCanyon
-      ? '风谷魔物'
-      : isCrystalDew
-        ? '晶露魔物'
-        : isHeavenfall
-          ? '天瀑魔物'
-          : '湖泡精灵';
-  const realmBossLabel = isIceKingdom
-    ? '冰川巨灵王'
-    : isAmberCanyon
-      ? '琥珀岩龙'
-      : isCrystalDew
-        ? '古松守卫'
-        : isHeavenfall
-          ? '瀑灵水蛟'
-          : '深湖巨鳄';
+    bossSnap?.bossId === 'glacier_yeti_lord' ||
+    bossSnap?.bossId === 'everwinter_monarch' ||
+    bossSnap?.bossId === 'ocean_emperor' ||
+    bossSnap?.bossId === 'star_eclipse_blade' ||
+    bossSnap?.bossId === 'thunder_mountain_king';
+  const realmEnemyLabel = isSkyRealm
+    ? '苍穹守军'
+    : isStellarDune
+      ? '星沙守卫'
+      : isAzureSea
+        ? '群岛海怪'
+        : isIceCrown
+          ? '冰冠守军'
+          : isIceKingdom
+            ? '冰原魔物'
+            : isAmberCanyon
+              ? '风谷魔物'
+              : isCrystalDew
+                ? '晶露魔物'
+                : isHeavenfall
+                  ? '天瀑魔物'
+                  : '湖泡精灵';
+  const realmBossLabel = isSkyRealm
+    ? '雷霆山丘之王'
+    : isStellarDune
+      ? '蚀星魔刃君'
+      : isAzureSea
+        ? '沧海神皇'
+        : isIceCrown
+          ? '永冬巫王'
+          : isIceKingdom
+            ? '冰川巨灵王'
+            : isAmberCanyon
+              ? '琥珀岩龙'
+              : isCrystalDew
+                ? '古松守卫'
+                : isHeavenfall
+                  ? '瀑灵水蛟'
+                  : '深湖巨鳄';
   const bossStatusBadge = bossSnap
     ? bossSnap.isAwakening
       ? bossSnap.bossId === 'waterfall_water_wyrm'
@@ -444,7 +464,15 @@ export function LakeExplorerView({
             ? '风台现身'
             : bossSnap.bossId === 'glacier_yeti_lord'
               ? '王庭现身'
-              : '湖心岛现身'
+              : bossSnap.bossId === 'everwinter_monarch'
+                ? '冰冠现身'
+                : bossSnap.bossId === 'ocean_emperor'
+                  ? '沧海现身'
+                  : bossSnap.bossId === 'star_eclipse_blade'
+                    ? '星坛现身'
+                    : bossSnap.bossId === 'thunder_mountain_king'
+                      ? '天巅现身'
+                      : '湖心岛现身'
       : bossSnap.isPhaseTransitioning
         ? bossSnap.phase === 3
           ? bossSnap.bossId === 'ancient_treant_guardian'
@@ -453,7 +481,15 @@ export function LakeExplorerView({
               ? 'P3 岩火觉醒！'
               : bossSnap.bossId === 'glacier_yeti_lord'
                 ? 'P3 极寒觉醒！'
-                : 'P3 啸天觉醒！'
+                : bossSnap.bossId === 'everwinter_monarch'
+                  ? 'P3 冥霜觉醒！'
+                  : bossSnap.bossId === 'ocean_emperor'
+                    ? 'P3 海皇觉醒！'
+                    : bossSnap.bossId === 'star_eclipse_blade'
+                      ? 'P3 魔刃觉醒！'
+                      : bossSnap.bossId === 'thunder_mountain_king'
+                        ? 'P3 天罚觉醒！'
+                        : 'P3 啸天觉醒！'
           : '狂暴觉醒！'
         : bossSnap.isStaggered
           ? '眩晕控制！'
@@ -466,7 +502,15 @@ export function LakeExplorerView({
                   ? 'P3 岩火'
                   : bossSnap.bossId === 'glacier_yeti_lord'
                     ? 'P3 极寒'
-                    : 'P3 啸天'
+                    : bossSnap.bossId === 'everwinter_monarch'
+                      ? 'P3 冥霜'
+                      : bossSnap.bossId === 'ocean_emperor'
+                        ? 'P3 海皇'
+                        : bossSnap.bossId === 'star_eclipse_blade'
+                          ? 'P3 魔刃'
+                          : bossSnap.bossId === 'thunder_mountain_king'
+                            ? 'P3 天罚'
+                            : 'P3 啸天'
               : isThreePhaseBoss && bossSnap.phase === 2
                 ? bossSnap.bossId === 'ancient_treant_guardian'
                   ? 'P2 根怒'
@@ -474,7 +518,15 @@ export function LakeExplorerView({
                     ? 'P2 裂风'
                     : bossSnap.bossId === 'glacier_yeti_lord'
                       ? 'P2 霜怒'
-                      : 'P2 怒涛'
+                      : bossSnap.bossId === 'everwinter_monarch'
+                        ? 'P2 永冬'
+                        : bossSnap.bossId === 'ocean_emperor'
+                          ? 'P2 潮怒'
+                          : bossSnap.bossId === 'star_eclipse_blade'
+                            ? 'P2 蚀星'
+                            : bossSnap.bossId === 'thunder_mountain_king'
+                              ? 'P2 雷怒'
+                              : 'P2 怒涛'
                 : bossSnap.isEnraged
                   ? '狂暴阶段'
                   : null
@@ -884,22 +936,17 @@ export function LakeExplorerView({
                     className="mt-0.5 flex flex-wrap items-center gap-1 tabular-nums"
                   >
                     {rpgSnap.activeBuffs.map((b) => {
-                      const isAtkPotion = b.kind === 'attack_boost';
-                      const isDefPotion = b.kind === 'defense_boost';
-                      const shortName = isAtkPotion
-                        ? '攻+30%'
-                        : isDefPotion
-                          ? '防+30%'
-                          : b.kind === 'damage_reduction'
-                            ? '坚毅'
-                            : '狂暴';
-                      const borderTone = isAtkPotion
-                        ? 'border-amber-300/60 text-amber-100'
-                        : isDefPotion
-                          ? 'border-sky-300/60 text-sky-100'
-                          : b.kind === 'damage_reduction'
-                            ? 'border-emerald-300/60 text-emerald-100'
-                            : 'border-rose-300/60 text-rose-100';
+                      const pct = Math.round(b.multiplierBonus * 100);
+                      const shortName =
+                        b.kind === 'damage_reduction'
+                          ? `坚毅 -${pct}%`
+                          : b.kind === 'double_damage'
+                            ? `狂暴 +${pct}%`
+                            : b.name;
+                      const borderTone =
+                        b.kind === 'damage_reduction'
+                          ? 'border-sky-300/70 text-sky-100'
+                          : 'border-amber-300/75 text-amber-100';
                       return (
                         <span
                           key={`${b.kind}-${b.name}`}
@@ -1920,7 +1967,7 @@ export function LakeExplorerView({
             const tooltip = isFinisher
               ? `[${idx + 1}] ${skill.name}（暴击条 ${critHits}/${critHitsMax} · 倍率 ${Math.round(skill.damageMultiplier * 100)}% 必暴击）`
               : skill.kind === 'buff_skill'
-                ? `[${idx + 1}] ${skill.name}（Lv.${skill.rank} · 持续 ${skill.buffDurationSec}s · 冷却 ${skill.cooldownSec}s）`
+                ? `[${idx + 1}] ${skill.name}（Lv.${skill.rank} · ${skill.id === 'skill_fortitude' ? `减伤 ${Math.round(skill.buffValue * 100)}%` : `伤害 +${Math.round(skill.buffValue * 100)}%`} · 持续 ${skill.buffDurationSec}s · 冷却 ${skill.cooldownSec}s）`
                 : `[${idx + 1}] ${skill.name}（Lv.${skill.rank} · 倍率 ${Math.round(skill.damageMultiplier * 100)}%${skill.stunSec > 0 ? ` · 眩晕 ${skill.stunSec.toFixed(2).replace(/\.00$/, '')}s` : ''} · 冷却 ${skill.cooldownSec}s）`;
 
             return (
@@ -2066,12 +2113,47 @@ export function LakeExplorerView({
         </div>
       )}
 
+      {/* 主角被击败倒地后的复活提示框（点击后在最近检查点满血复活） */}
+      {!initError && telemetry?.heroDeath?.active && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="主角被击败复活提示"
+          onPointerDown={(e) => e.stopPropagation()}
+          onWheel={(e) => e.stopPropagation()}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
+        >
+          <div className="w-full max-w-sm rounded-2xl border border-rose-400/45 bg-slate-950/92 p-6 text-center text-white shadow-2xl">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full border border-rose-400/45 bg-rose-500/20 text-rose-300">
+              <ShieldAlert className="h-6 w-6" aria-hidden="true" />
+            </div>
+            <h2 className="mt-3 text-xl font-bold tracking-wide text-rose-200">
+              你已被击败
+            </h2>
+            <p className="mt-2 text-xs leading-relaxed text-slate-300">
+              最近检查点：<span className="font-semibold text-sky-200">{telemetry.heroDeath.checkpointName}</span>
+            </p>
+            <p className="mt-1 text-[11px] text-slate-400">
+              在场怪物已脱战，首领生命值与战斗阶段已重置。
+            </p>
+            <button
+              type="button"
+              onClick={() => lifecycleRef.current?.confirmHeroRespawn()}
+              className="mt-5 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-bold text-slate-950 transition-colors hover:bg-emerald-400 cursor-pointer"
+            >
+              <RotateCcw className="h-4 w-4" aria-hidden="true" />
+              在最近检查点复活
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* 统一角色面板 / 技能加点 / 装备背包 / 区域商店抽屉 */}
       {rpgDrawerTab && rpgSnap && lifecycleRef.current && (
         <Suspense fallback={null}>
           <RpgManagementDrawer
             openTab={rpgDrawerTab}
-            realmId={activeRealmConfig.id}
+            realmId={isIceCrown ? 'moonlit_marsh' : activeRealmConfig.id}
             realmName={activeRealmConfig.name}
             heroProfile={lifecycleRef.current.getHeroProfile()}
             snapshot={rpgSnap}

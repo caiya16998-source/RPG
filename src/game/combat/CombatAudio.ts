@@ -11,6 +11,10 @@ export type CombatSoundEvent =
   | 'shield_block'
   | 'player_hit'
   | 'dodge_whoosh'
+  | 'skill_shield_bash'
+  | 'skill_azure_thrust'
+  | 'skill_fortitude'
+  | 'skill_berserk'
   | 'boss_awakening'
   | 'boss_telegraph_warn'
   | 'boss_bite'
@@ -95,6 +99,38 @@ export const COMBAT_SOUND_REGISTRY: Readonly<
     label: '闪避动作音效（临时程序化占位）',
     replaceableByUrl: '/assets/audio/sfx/dodge_whoosh.ogg',
     minIntervalMs: 120,
+    isTemporaryProceduralAudio: true,
+  },
+  skill_shield_bash: {
+    event: 'skill_shield_bash',
+    manifestKey: 'sfx_skill_shield_bash',
+    label: '技能·盾击重撞音效（临时程序化占位）',
+    replaceableByUrl: '/assets/audio/sfx/skill_shield_bash.ogg',
+    minIntervalMs: 160,
+    isTemporaryProceduralAudio: true,
+  },
+  skill_azure_thrust: {
+    event: 'skill_azure_thrust',
+    manifestKey: 'sfx_skill_azure_thrust',
+    label: '技能·突刺疾冲穿刺音效（临时程序化占位）',
+    replaceableByUrl: '/assets/audio/sfx/skill_azure_thrust.ogg',
+    minIntervalMs: 160,
+    isTemporaryProceduralAudio: true,
+  },
+  skill_fortitude: {
+    event: 'skill_fortitude',
+    manifestKey: 'sfx_skill_fortitude',
+    label: '技能·坚毅护盾结界音效（临时程序化占位）',
+    replaceableByUrl: '/assets/audio/sfx/skill_fortitude.ogg',
+    minIntervalMs: 240,
+    isTemporaryProceduralAudio: true,
+  },
+  skill_berserk: {
+    event: 'skill_berserk',
+    manifestKey: 'sfx_skill_berserk',
+    label: '技能·狂暴金光斗气爆发音效（临时程序化占位）',
+    replaceableByUrl: '/assets/audio/sfx/skill_berserk.ogg',
+    minIntervalMs: 240,
     isTemporaryProceduralAudio: true,
   },
   boss_awakening: {
@@ -386,6 +422,39 @@ export class CombatAudioManager implements ICombatAudio {
       }
       case 'dodge_whoosh': {
         this.playFilteredNoise(ctx, t0, 0.15, 760, 1650, volume * 0.2);
+        break;
+      }
+      case 'skill_shield_bash': {
+        // 厚重盾面撞击低频 + 金属护盾清脆共鸣
+        this.playTone(ctx, t0, 0.22, 'sawtooth', 165, 58, volume * 0.34);
+        this.playFilteredNoise(ctx, t0, 0.16, 1250, 280, volume * 0.32);
+        this.playTone(ctx, t0 + 0.01, 0.28, 'triangle', 740, 480, volume * 0.24);
+        this.playTone(ctx, t0 + 0.02, 0.32, 'sine', 1180, 860, volume * 0.16);
+        break;
+      }
+      case 'skill_azure_thrust': {
+        // 疾风冲刺破空 + 锐利凝光剑锋穿刺鸣音
+        this.playFilteredNoise(ctx, t0, 0.22, 680, 2400, volume * 0.3);
+        this.playTone(ctx, t0, 0.18, 'triangle', 480, 1480, volume * 0.22);
+        this.playTone(ctx, t0 + 0.06, 0.22, 'sine', 1620, 720, volume * 0.2);
+        this.playTone(ctx, t0 + 0.05, 0.16, 'sawtooth', 320, 140, volume * 0.16);
+        break;
+      }
+      case 'skill_fortitude': {
+        // 圣盾气泡凝结：上行清亮圣洁和弦 + 护盾共鸣嗡鸣
+        this.playTone(ctx, t0, 0.42, 'sine', 523.25, 523.25, volume * 0.22);
+        this.playTone(ctx, t0 + 0.07, 0.42, 'sine', 659.25, 659.25, volume * 0.2);
+        this.playTone(ctx, t0 + 0.14, 0.48, 'triangle', 783.99, 1046.5, volume * 0.22);
+        this.playTone(ctx, t0 + 0.04, 0.55, 'sine', 261.63, 329.63, volume * 0.18);
+        this.playFilteredNoise(ctx, t0, 0.28, 1600, 3200, volume * 0.14);
+        break;
+      }
+      case 'skill_berserk': {
+        // 狂暴斗气点燃：低沉咆哮上扬号角 + 金焰炽烈爆发
+        this.playTone(ctx, t0, 0.48, 'sawtooth', 140, 420, volume * 0.28);
+        this.playTone(ctx, t0 + 0.06, 0.44, 'triangle', 220, 660, volume * 0.22);
+        this.playTone(ctx, t0 + 0.12, 0.38, 'sine', 440, 880, volume * 0.16);
+        this.playFilteredNoise(ctx, t0 + 0.04, 0.36, 520, 2100, volume * 0.28);
         break;
       }
       case 'boss_awakening': {

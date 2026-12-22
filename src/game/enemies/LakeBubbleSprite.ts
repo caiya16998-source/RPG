@@ -132,7 +132,6 @@ export class LakeBubbleSprite implements CombatTarget {
   private lostSightSec = 0;
   private forceReturnUntilHome = false;
 
-  private staggerAccumDamage = 0;
   private stunOverrideSec = 0;
   private lastDamage = 0;
   private hitFlashSec = 0;
@@ -256,7 +255,6 @@ export class LakeBubbleSprite implements CombatTarget {
     this.position.y = ground ? ground.height : this.homePosition.y;
     this.position.z = this.homePosition.z;
     this.hp = this.maxHp;
-    this.staggerAccumDamage = 0;
     this.attackCooldownSec = 0;
     this.attackSubPhase = 'idle';
     this.attackHitDelivered = false;
@@ -332,23 +330,16 @@ export class LakeBubbleSprite implements CombatTarget {
     }
 
     this.onSpawnBubblePopCb?.(this.position, false);
-    this.staggerAccumDamage += rawAmount;
     this.forceReturnUntilHome = false;
     this.lostSightSec = 0;
 
-    if (isHeavy || this.staggerAccumDamage >= LAKE_BUBBLE_SPRITE_AI_CONFIG.staggerDamageThreshold) {
-      this.staggerAccumDamage = 0;
-      this.cancelActiveAttack();
-      this.transitionTo('Stagger');
-    } else {
-      // 轻击打断待机/巡逻/警戒或未出手的攻击前摇，确保攻防节奏明确且无状态叠加
-      if (this.aiState !== 'Stagger') {
-        if (this.aiState === 'Attack' && this.attackSubPhase !== 'active') {
-          this.cancelActiveAttack();
-          this.transitionTo('HitReact');
-        } else if (this.aiState !== 'Attack') {
-          this.transitionTo('HitReact');
-        }
+    // 已取消怪物失衡状态：仅在非眩晕时播放短暂受击硬直
+    if (this.aiState !== 'Stagger') {
+      if (this.aiState === 'Attack' && this.attackSubPhase !== 'active') {
+        this.cancelActiveAttack();
+        this.transitionTo('HitReact');
+      } else if (this.aiState !== 'Attack') {
+        this.transitionTo('HitReact');
       }
     }
     this.updateVisualPose(0);
@@ -361,7 +352,6 @@ export class LakeBubbleSprite implements CombatTarget {
         ? Math.max(0, Math.max(LAKE_BUBBLE_SPRITE_AI_CONFIG.staggerSec, this.stunOverrideSec) - this.stateElapsedSec)
         : 0;
     this.stunOverrideSec = Math.max(remaining, durationSec);
-    this.staggerAccumDamage = 0;
     this.cancelActiveAttack();
     this.transitionTo('Stagger');
     this.updateVisualPose(0);
@@ -827,7 +817,6 @@ export class LakeBubbleSprite implements CombatTarget {
 
     if (distFromHome <= 0.65) {
       this.hp = this.maxHp;
-      this.staggerAccumDamage = 0;
       this.forceReturnUntilHome = false;
       this.idleWaitDurationSec = this.computeNextIdleDuration();
       this.transitionTo('Idle');

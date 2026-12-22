@@ -33,6 +33,7 @@ export interface SkillExecutionSpec {
   readonly kind: 'sword_skill' | 'buff_skill' | 'crit_finisher';
   readonly damageMultiplier: number;
   readonly stunSec?: number;
+  readonly buffValue?: number;
   readonly buffDurationSec?: number;
   readonly buffKind?: 'damage_reduction' | 'double_damage';
   readonly range: number;
@@ -665,27 +666,30 @@ export class CombatController {
   ): SkillExecutionOutcome {
     // 自身增益型技能（坚毅 / 狂暴）：无需命中敌方即可立即生效
     if (spec.kind === 'buff_skill') {
+      const dur = spec.buffDurationSec ?? 12;
       if (spec.buffKind === 'damage_reduction') {
+        const drPct = Math.round((spec.buffValue ?? 0.5) * 100);
         this.feedback.spawnShieldBlockFlash(heroPos, heroFacingYaw);
         this.feedback.spawnBossWaterRipple(heroPos, 2.6, 0.45);
-        this.audio.play('shield_block');
+        this.audio.play('skill_fortitude');
         this.feedback.addPopup(
-          `坚毅 · 减伤90% (${spec.buffDurationSec ?? 15}s)`,
+          `坚毅 · 减伤${drPct}% (${dur}s)`,
           'blocked',
           { x: heroPos.x, y: heroPos.y + 2.05, z: heroPos.z },
           1.35,
         );
-        this.setEventMessage(`开启「${spec.name}」：15 秒内承受伤害降低 90%！`);
+        this.setEventMessage(`开启「${spec.name}」：${dur} 秒内承受伤害降低 ${drPct}%！`);
       } else {
+        const bonusPct = Math.round((spec.buffValue ?? 0.5) * 100);
         this.feedback.spawnBossWaterRipple(heroPos, 3.0, 0.48);
-        this.audio.play('heavy_release', { isHeavy: true });
+        this.audio.play('skill_berserk');
         this.feedback.addPopup(
-          `狂暴 · 伤害翻倍 (${spec.buffDurationSec ?? 15}s)`,
+          `狂暴 · 伤害+${bonusPct}% (${dur}s)`,
           'crit',
           { x: heroPos.x, y: heroPos.y + 2.05, z: heroPos.z },
           1.35,
         );
-        this.setEventMessage(`开启「${spec.name}」：15 秒内造成的全部伤害翻倍！`);
+        this.setEventMessage(`开启「${spec.name}」：${dur} 秒内造成的全部伤害提升 ${bonusPct}%！`);
       }
       return {
         hitCount: 0,
@@ -721,12 +725,11 @@ export class CombatController {
       } else if (spec.skillId === 'skill_shield_bash') {
         this.feedback.spawnShieldBlockFlash(heroPos, heroFacingYaw);
         this.feedback.spawnBossWaterRipple(heroPos, spec.range * 0.72, 0.35);
-        this.audio.play('shield_block');
+        this.audio.play('skill_shield_bash');
       } else if (spec.skillId === 'skill_azure_thrust') {
         this.feedback.spawnDodgeWind(heroPos, heroFacingYaw);
         this.feedback.spawnSwordSlash('HeavyAttack', heroPos, heroFacingYaw);
-        this.audio.play('dodge_whoosh');
-        this.audio.play('sword_light', { comboStep: 3, isHeavy: true });
+        this.audio.play('skill_azure_thrust');
       } else if (isFullCircle) {
         this.feedback.spawnSwordSlash('Attack_3', heroPos, heroFacingYaw);
         this.feedback.spawnSwordSlash('Attack_2', heroPos, heroFacingYaw + Math.PI);

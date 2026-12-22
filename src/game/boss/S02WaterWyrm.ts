@@ -56,7 +56,7 @@ export const S02_WATER_WYRM_CONFIG = Object.freeze({
       telegraphSec: 0.75,
       activeSec: 0.24,
       recoverySec: 0.65,
-      damageMultiplier: 1.05,
+      damageMultiplier: 1.08,
       cooldownSec: 2.8,
       minPhase: 1 as WyrmPhase,
     },
@@ -70,7 +70,7 @@ export const S02_WATER_WYRM_CONFIG = Object.freeze({
       telegraphSec: 0.8,
       activeSec: 0.26,
       recoverySec: 0.72,
-      damageMultiplier: 1.1,
+      damageMultiplier: 1.15,
       cooldownSec: 3.2,
       minPhase: 1 as WyrmPhase,
     },
@@ -84,7 +84,7 @@ export const S02_WATER_WYRM_CONFIG = Object.freeze({
       telegraphSec: 0.95,
       activeSec: 0.3,
       recoverySec: 0.88,
-      damageMultiplier: 1.3,
+      damageMultiplier: 1.34,
       cooldownSec: 4.8,
       minPhase: 1 as WyrmPhase,
     },
@@ -98,7 +98,7 @@ export const S02_WATER_WYRM_CONFIG = Object.freeze({
       telegraphSec: 1.1,
       activeSec: 0.42,
       recoverySec: 1.05,
-      damageMultiplier: 1.45,
+      damageMultiplier: 1.56,
       cooldownSec: 6.2,
       minPhase: 1 as WyrmPhase,
     },
@@ -112,7 +112,7 @@ export const S02_WATER_WYRM_CONFIG = Object.freeze({
       telegraphSec: 1.2,
       activeSec: 0.36,
       recoverySec: 0.95,
-      damageMultiplier: 1.2,
+      damageMultiplier: 1.28,
       cooldownSec: 6.8,
       minPhase: 2 as WyrmPhase,
     },
@@ -126,7 +126,7 @@ export const S02_WATER_WYRM_CONFIG = Object.freeze({
       telegraphSec: 1.0,
       activeSec: 0.6,
       recoverySec: 0.92,
-      damageMultiplier: 1.25,
+      damageMultiplier: 1.38,
       cooldownSec: 7.5,
       minPhase: 2 as WyrmPhase,
     },
@@ -480,6 +480,14 @@ export class S02WaterWyrm implements CombatTarget {
 
       case 'Chase': {
         if (playerArenaDist > this.arenaRadius + 14) {
+          this.hp = this.maxHp;
+          this.phase = 1;
+          this.phase2Triggered = false;
+          this.phase3Triggered = false;
+          this.activeAttackId = null;
+          this.attackSubPhase = 'idle';
+          this.telegraphProgress = 0;
+          this.lastAttackId = null;
           this.transitionTo('Return');
           break;
         }
@@ -534,7 +542,10 @@ export class S02WaterWyrm implements CombatTarget {
           this.spawnPosition.z - this.position.z,
         );
         if (dCenter < 1.2) {
-          this.hp = Math.min(this.maxHp, this.hp + Math.round(this.maxHp * 0.1));
+          this.hp = this.maxHp;
+          this.phase = 1;
+          this.phase2Triggered = false;
+          this.phase3Triggered = false;
           this.transitionTo('Idle');
           break;
         }
@@ -852,7 +863,7 @@ export class S02WaterWyrm implements CombatTarget {
       telegraphRemainingSec,
       activeAttackRadius: spec?.radius ?? 0,
       isEnraged: this.phase >= 2,
-      isStaggered: this.aiState === 'Stagger',
+      isStaggered: false,
       isAwakening: this.aiState === 'Awakening',
       isPhaseTransitioning: this.aiState === 'PhaseTransition',
       isDefeated: this.aiState === 'Dead' || permanentlyDefeated,
@@ -860,6 +871,29 @@ export class S02WaterWyrm implements CombatTarget {
       position: { x: this.position.x, y: this.position.y, z: this.position.z },
       facingYaw: this.facingYaw,
     };
+  }
+
+  resetFullHpAndPhase(collisionWorld?: CollisionWorld | null): void {
+    if (this.aiState === 'Dormant' || this.aiState === 'Dead') return;
+    this.hp = this.maxHp;
+    this.lastDamage = 0;
+    this.phase = 1;
+    this.phase2Triggered = false;
+    this.phase3Triggered = false;
+    this.activeAttackId = null;
+    this.attackSubPhase = 'idle';
+    this.telegraphProgress = 0;
+    this.telegraphTotalSec = 0;
+    this.lastAttackId = null;
+    this.stunOverrideSec = 0;
+    this.globalGapSec = 0.8;
+    for (const id of ALL_WYRM_ATTACK_IDS) this.cooldowns[id] = 0;
+    this.position.x = this.spawnPosition.x;
+    this.position.z = this.spawnPosition.z;
+    this.position.y = collisionWorld
+      ? collisionWorld.sampleGround(this.spawnPosition.x, this.spawnPosition.z, this.spawnPosition.y).height
+      : this.spawnPosition.y;
+    this.transitionTo('Idle');
   }
 
   dispose(): void {

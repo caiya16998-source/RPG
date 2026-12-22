@@ -38,6 +38,7 @@ export interface SkillCastResult {
   readonly rank: number;
   readonly damageMultiplier: number;
   readonly stunSec: number;
+  readonly buffValue: number;
   readonly buffDurationSec: number;
   readonly buffKind?: 'damage_reduction' | 'double_damage';
   readonly range: number;
@@ -179,6 +180,30 @@ export class HeroProfileStore {
         baseStun > 0 && unlocked && rank < sk.maxRank && stunPerRank > 0
           ? Number((baseStun + rank * stunPerRank).toFixed(2))
           : null;
+      const baseBuffVal = sk.buffValue ?? 0;
+      const buffValPerRank = sk.buffValuePerRank ?? 0;
+      const buffValue =
+        baseBuffVal > 0
+          ? unlocked
+            ? Number((baseBuffVal + rankIdx * buffValPerRank).toFixed(4))
+            : baseBuffVal
+          : 0;
+      const nextRankBuffValue =
+        baseBuffVal > 0 && unlocked && rank < sk.maxRank && buffValPerRank > 0
+          ? Number((baseBuffVal + rank * buffValPerRank).toFixed(4))
+          : null;
+      const baseBuffDur = sk.buffDurationSec ?? 0;
+      const buffDurPerRank = sk.buffDurationPerRankSec ?? 0;
+      const buffDurationSec =
+        baseBuffDur > 0
+          ? unlocked
+            ? Number((baseBuffDur + rankIdx * buffDurPerRank).toFixed(2))
+            : baseBuffDur
+          : 0;
+      const nextRankBuffDurationSec =
+        baseBuffDur > 0 && unlocked && rank < sk.maxRank && buffDurPerRank > 0
+          ? Number((baseBuffDur + rank * buffDurPerRank).toFixed(2))
+          : null;
       const canUpgrade = unlocked && rank < sk.maxRank && this.skillPoints > 0;
       const critReady = !sk.requiresFullCritGauge || this.critGauge >= HERO_RULES.critGaugeMax;
       const canCastNow = unlocked && cdRem <= 0.001 && critReady;
@@ -201,7 +226,10 @@ export class HeroProfileStore {
         nextRankMultiplier,
         stunSec,
         nextRankStunSec,
-        buffDurationSec: sk.buffDurationSec ?? 0,
+        buffValue,
+        nextRankBuffValue,
+        buffDurationSec,
+        nextRankBuffDurationSec,
         range: sk.range,
         arcDegrees: sk.arcDegrees,
         requiresFullCritGauge: sk.requiresFullCritGauge,
@@ -442,6 +470,7 @@ export class HeroProfileStore {
         rank: 0,
         damageMultiplier: 1,
         stunSec: 0,
+        buffValue: 0,
         buffDurationSec: 0,
         range: 3,
         arcDegrees: 120,
@@ -464,7 +493,14 @@ export class HeroProfileStore {
       sk.baseStunSec && sk.baseStunSec > 0
         ? Number((sk.baseStunSec + rankIdx * (sk.stunSecPerRank ?? 0)).toFixed(2))
         : 0;
-    const buffDurationSec = sk.buffDurationSec ?? 0;
+    const buffValue =
+      sk.buffValue && sk.buffValue > 0
+        ? Number((sk.buffValue + rankIdx * (sk.buffValuePerRank ?? 0)).toFixed(4))
+        : 0;
+    const buffDurationSec =
+      sk.buffDurationSec && sk.buffDurationSec > 0
+        ? Number((sk.buffDurationSec + rankIdx * (sk.buffDurationPerRankSec ?? 0)).toFixed(2))
+        : 0;
 
     if (!unlocked) {
       return {
@@ -476,6 +512,7 @@ export class HeroProfileStore {
         rank: 0,
         damageMultiplier,
         stunSec,
+        buffValue,
         buffDurationSec,
         buffKind: sk.buffKind,
         range: sk.range,
@@ -495,6 +532,7 @@ export class HeroProfileStore {
         rank,
         damageMultiplier,
         stunSec,
+        buffValue,
         buffDurationSec,
         buffKind: sk.buffKind,
         range: sk.range,
@@ -517,6 +555,7 @@ export class HeroProfileStore {
         rank,
         damageMultiplier,
         stunSec,
+        buffValue,
         buffDurationSec,
         buffKind: sk.buffKind,
         range: sk.range,
@@ -534,7 +573,7 @@ export class HeroProfileStore {
       const buff: ActiveBuffState = {
         kind: sk.buffKind,
         name: sk.name,
-        multiplierBonus: sk.buffValue ?? 0,
+        multiplierBonus: buffValue,
         remainingSec: buffDurationSec,
         durationSec: buffDurationSec,
       };
@@ -546,8 +585,8 @@ export class HeroProfileStore {
         'skill',
         `开启「${sk.name}」！`,
         sk.buffKind === 'damage_reduction'
-          ? `减伤 ${Math.round((sk.buffValue ?? 0.9) * 100)}%，持续 ${buffDurationSec} 秒`
-          : `全伤害翻倍（200%），持续 ${buffDurationSec} 秒`,
+          ? `减伤 ${Math.round(buffValue * 100)}%，持续 ${buffDurationSec} 秒`
+          : `全伤害提升 ${Math.round(buffValue * 100)}%（${Math.round((1 + buffValue) * 100)}%），持续 ${buffDurationSec} 秒`,
       );
     }
 
@@ -562,6 +601,7 @@ export class HeroProfileStore {
       rank,
       damageMultiplier,
       stunSec,
+      buffValue,
       buffDurationSec,
       buffKind: sk.buffKind,
       range: sk.range,
@@ -828,7 +868,13 @@ export class HeroProfileStore {
 
   /** 一键使用背包里最合适的一瓶生命药水（快捷键 F / 手机快捷回血） */
   useBestHealPotion(): PotionUseResult {
-    const healOrder = ['potion_hp_grand', 'potion_hp_large', 'potion_hp_medium', 'potion_hp_small'];
+    const healOrder = [
+      'potion_hp_supreme',
+      'potion_hp_grand',
+      'potion_hp_large',
+      'potion_hp_medium',
+      'potion_hp_small',
+    ];
     const stats = this.getComputedStats();
     const missingHp = Math.max(0, stats.total.maxHp - this.currentHp);
     if (missingHp <= 0) {
@@ -865,11 +911,15 @@ export class HeroProfileStore {
     }
   }
 
-  respawnHeroFullHp(): number {
+  respawnHeroFullHp(checkpointName?: string): number {
     const maxHp = this.getComputedStats().total.maxHp;
     this.currentHp = maxHp;
     this.activeBuffs = [];
-    this.pushToast('info', '已在安全复活点重整旗鼓', '生命值已完全恢复（已永久击败的怪物不会复活）');
+    this.pushToast(
+      'info',
+      checkpointName ? `已在「${checkpointName}」复活` : '已在最近检查点重整旗鼓',
+      '生命值已完全恢复（已永久击败的怪物不会复活）',
+    );
     this.persist();
     this.emit();
     return maxHp;

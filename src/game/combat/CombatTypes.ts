@@ -7,7 +7,8 @@ export type CombatAnimationState =
   | 'Attack_3'
   | 'HeavyAttack'
   | 'Block'
-  | 'HitReact';
+  | 'HitReact'
+  | 'Death';
 
 export type UnifiedPlayerAnimationState = PlayerAnimationState | CombatAnimationState;
 
@@ -75,9 +76,17 @@ export const COMBAT_ANIMATION_RULES: Readonly<
     state: 'HitReact',
     priority: 60,
     blendSec: 0.05,
-    interruptibleBy: ['Dodge', 'Idle', 'Walk', 'Run', 'Block'],
+    interruptibleBy: ['Dodge', 'Idle', 'Walk', 'Run', 'Block', 'Death'],
     isTemporaryProceduralAnimation: true,
     description: '受击硬直反馈：短促后仰并迅速恢复控制权，绝不锁死状态机',
+  },
+  Death: {
+    state: 'Death',
+    priority: 100,
+    blendSec: 0.14,
+    interruptibleBy: [],
+    isTemporaryProceduralAnimation: true,
+    description: '主角重伤倒地：跪倒侧倾并静止于地面，等待玩家确认复活',
   },
 };
 

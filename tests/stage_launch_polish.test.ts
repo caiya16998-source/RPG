@@ -243,17 +243,17 @@ describe('Launch Polish 11项核心验收回归测试', () => {
     expect(profile.getSnapshot().equipmentBag).toHaveLength(0);
   });
 
-  it('8. 全部 5 只 BOSS 血量降至 20%、伤害降至 10%，无失衡且正常受主角技能眩晕时间影响', () => {
-    expect(ENEMY_DEFINITIONS.deep_lake_croc.maxHp).toBe(2400);
-    expect(ENEMY_DEFINITIONS.deep_lake_croc.attack).toBe(44);
-    expect(S02_BOSS_DEFINITION.maxHp).toBe(4400);
-    expect(S02_BOSS_DEFINITION.attack).toBe(50);
-    expect(S03_BOSS_DEFINITION.maxHp).toBe(5800);
-    expect(S03_BOSS_DEFINITION.attack).toBe(60);
+  it('8. 全部 5 只 BOSS 保持递进挑战数值，无失衡且正常受主角技能眩晕时间影响', () => {
+    expect(ENEMY_DEFINITIONS.deep_lake_croc.maxHp).toBe(2150);
+    expect(ENEMY_DEFINITIONS.deep_lake_croc.attack).toBe(82);
+    expect(S02_BOSS_DEFINITION.maxHp).toBe(3900);
+    expect(S02_BOSS_DEFINITION.attack).toBe(142);
+    expect(S03_BOSS_DEFINITION.maxHp).toBe(5500);
+    expect(S03_BOSS_DEFINITION.attack).toBe(215);
     expect(S04_BOSS_DEFINITION.maxHp).toBe(7200);
-    expect(S04_BOSS_DEFINITION.attack).toBe(74);
-    expect(S05_BOSS_DEFINITION.maxHp).toBe(8800);
-    expect(S05_BOSS_DEFINITION.attack).toBe(88);
+    expect(S04_BOSS_DEFINITION.attack).toBe(315);
+    expect(S05_BOSS_DEFINITION.maxHp).toBe(9000);
+    expect(S05_BOSS_DEFINITION.attack).toBe(450);
 
     const cw = createFlatCollisionWorld();
     const combat = new CombatController(new CombatInput());

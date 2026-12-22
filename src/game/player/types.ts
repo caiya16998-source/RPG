@@ -107,7 +107,7 @@ export interface PlayerRuntimeSnapshot {
   canDoubleJump: boolean;
   isDodging: boolean;
   dodgeCooldownRemaining: number;
-  animationState: PlayerAnimationState | 'Attack_1' | 'Attack_2' | 'Attack_3' | 'HeavyAttack' | 'Block' | 'HitReact';
+  animationState: PlayerAnimationState | 'Attack_1' | 'Attack_2' | 'Attack_3' | 'HeavyAttack' | 'Block' | 'HitReact' | 'Death';
   surfaceType: SurfaceType;
   blockedBy: MovementResolution['blockedBy'];
   blockedReason: string | null;

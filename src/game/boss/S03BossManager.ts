@@ -192,6 +192,12 @@ export class S03BossManager {
     return { x: resolved.x, y: Math.max(playerPos.y, resolved.y), z: resolved.z };
   }
 
+  handlePlayerDeathRespawn(collisionWorld?: CollisionWorld | null): void {
+    if (this.disposed || !this.boss || this.permanentlyDefeated) return;
+    this.boss.resetFullHpAndPhase(collisionWorld);
+    this.modelHandle?.applyPose(this.boss.getVisualPose(), 0);
+  }
+
   applyQuality(info: QualityRuntimeInfo): void {
     this.modelHandle?.applyQuality(info);
   }

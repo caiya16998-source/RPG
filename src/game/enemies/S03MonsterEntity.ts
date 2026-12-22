@@ -191,7 +191,6 @@ export class S03MonsterEntity implements CombatTarget {
   private attackHitDealt = false;
   private attackCooldownSec = 0.6;
   private telegraphProgress = 0;
-  private staggerAccum = 0;
   private stunOverrideSec = 0;
   private hitFlash = 0;
   private deathFadeSec = 0;
@@ -318,14 +317,8 @@ export class S03MonsterEntity implements CombatTarget {
       false,
     );
 
-    this.staggerAccum += appliedDamage * (isHeavy ? 1.35 : 0.85);
-    if (this.staggerAccum >= this.tuning.staggerDamageThreshold) {
-      this.staggerAccum = 0;
-      this.transitionTo('Stagger');
-      this.attackSubPhase = 'idle';
-      this.activeAttack = null;
-      this.telegraphProgress = 0;
-    } else if (
+    // 已取消怪物失衡状态
+    if (
       this.aiState !== 'Stagger' &&
       (this.aiState !== 'Attack' || this.tuning.lightHitInterruptsAttack || isHeavy)
     ) {
@@ -345,7 +338,6 @@ export class S03MonsterEntity implements CombatTarget {
         ? Math.max(0, Math.max(this.tuning.staggerSec, this.stunOverrideSec) - this.stateTimeSec)
         : 0;
     this.stunOverrideSec = Math.max(remaining, durationSec);
-    this.staggerAccum = 0;
     this.attackSubPhase = 'idle';
     this.activeAttack = null;
     this.telegraphProgress = 0;
@@ -355,6 +347,36 @@ export class S03MonsterEntity implements CombatTarget {
 
   reset(): void {
     // 永久死亡正式怪，不响应木桩重置
+  }
+
+  finishDeathAnimation(): void {
+    if (this.permanentlyDead || this.aiState === 'Dead' || this.hp <= 0) {
+      this.hp = 0;
+      this.aiState = 'Dead';
+      this.permanentlyDead = true;
+      this.deathFadeSec = this.tuning.deathAnimSec;
+      this.activeAttack = null;
+      this.attackSubPhase = 'idle';
+      this.attackHitDealt = false;
+      this.telegraphProgress = 0;
+    }
+  }
+
+  resetAliveToHome(): void {
+    if (!this.isAlive() || this.permanentlyDead) return;
+    this.hp = this.maxHp;
+    this.position.x = this.homePosition.x;
+    this.position.y = this.homePosition.y;
+    this.position.z = this.homePosition.z;
+    this.lastKnownGroundY = this.homePosition.y;
+    this.attackSubPhase = 'idle';
+    this.activeAttack = null;
+    this.attackHitDealt = false;
+    this.attackCooldownSec = 0.6;
+    this.telegraphProgress = 0;
+    this.stunOverrideSec = 0;
+    this.hitFlash = 0;
+    this.transitionTo('Idle');
   }
 
   stepAI(ctx: S03AIStepContext): void {
@@ -493,7 +515,6 @@ export class S03MonsterEntity implements CombatTarget {
         );
         if (dHome < 0.75) {
           this.hp = Math.min(this.maxHp, Math.round(this.hp + this.maxHp * 0.25));
-          this.staggerAccum = 0;
           this.transitionTo('Idle');
           break;
         }
@@ -652,6 +673,7 @@ export class S03MonsterEntity implements CombatTarget {
   }
 
   private transitionTo(next: EnemyAIState): void {
+    if (this.permanentlyDead || this.aiState === 'Dead') return;
     this.aiState = next;
     this.stateTimeSec = 0;
   }

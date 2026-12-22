@@ -221,10 +221,11 @@ export class S04EnemyManager {
   handlePlayerDeathRespawn(): void {
     if (this.disposed) return;
     for (const entity of this.entities) {
-      if (!entity.isAlive()) continue;
-      entity.position.x = entity.homePosition.x;
-      entity.position.y = entity.homePosition.y;
-      entity.position.z = entity.homePosition.z;
+      if (!entity.isAlive() || this.permanentlyDefeatedIds.has(entity.id)) {
+        entity.finishDeathAnimation();
+        continue;
+      }
+      entity.resetAliveToHome();
     }
     this.syncBatchPoses(0);
   }

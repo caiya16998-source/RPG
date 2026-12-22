@@ -66,6 +66,9 @@ const RpgManagementDrawer = lazy(() =>
 const DesignDocsCenter = lazy(() =>
   import('./ui/docs/DesignDocsCenter.tsx').then((m) => ({ default: m.DesignDocsCenter })),
 );
+const ConceptArtCenter = lazy(() =>
+  import('./ui/docs/ConceptArtCenter.tsx').then((m) => ({ default: m.ConceptArtCenter })),
+);
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -125,6 +128,27 @@ function isDesignDocsUrl(): boolean {
   return page === 'design-docs' || page === 'docs' || view === 'design-docs' || view === 'docs';
 }
 
+function isConceptArtUrl(): boolean {
+  if (typeof window === 'undefined') return false;
+  const path = window.location.pathname.toLowerCase();
+  if (/^\/(?:concept-art|concept-arts|concepts)(?:\/.*)?$/.test(path)) {
+    return true;
+  }
+  const hash = window.location.hash.toLowerCase();
+  if (/^#\/?(?:concept-art|concept-arts|concepts)(?:\/.*)?$/.test(hash)) {
+    return true;
+  }
+  const params = new URLSearchParams(window.location.search);
+  const page = params.get('page')?.toLowerCase();
+  const view = params.get('view')?.toLowerCase();
+  return (
+    page === 'concept-art' ||
+    page === 'concepts' ||
+    view === 'concept-art' ||
+    view === 'concepts'
+  );
+}
+
 function FoundationShell() {
   const assetManagerRef = useRef<AssetManager | null>(null);
   if (!assetManagerRef.current) {
@@ -147,6 +171,7 @@ function FoundationShell() {
     heroProfileRef.current!.getSnapshot(),
   );
   const [designDocsOpen, setDesignDocsOpen] = useState<boolean>(() => isDesignDocsUrl());
+  const [conceptArtOpen, setConceptArtOpen] = useState<boolean>(() => isConceptArtUrl());
   const [screenMode, setScreenMode] = useState<AppScreenMode>('start');
   const [userSettings, setUserSettings] = useState<GameUserSettings>(() => loadGameUserSettings());
   const [saveRevision, setSaveRevision] = useState(0);
@@ -175,6 +200,7 @@ function FoundationShell() {
     if (typeof window !== 'undefined' && !isDesignDocsUrl()) {
       window.history.pushState({ page: 'design-docs' }, '', '/design-docs');
     }
+    setConceptArtOpen(false);
     setDesignDocsOpen(true);
   };
 
@@ -185,9 +211,27 @@ function FoundationShell() {
     setDesignDocsOpen(false);
   };
 
+  const openConceptArt = () => {
+    if (typeof window !== 'undefined' && !isConceptArtUrl()) {
+      window.history.pushState({ page: 'concept-art' }, '', '/concept-art');
+    }
+    setDesignDocsOpen(false);
+    setConceptArtOpen(true);
+  };
+
+  const closeConceptArt = () => {
+    if (typeof window !== 'undefined' && isConceptArtUrl()) {
+      window.history.pushState({ page: 'game' }, '', '/');
+    }
+    setConceptArtOpen(false);
+  };
+
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const syncRoute = () => setDesignDocsOpen(isDesignDocsUrl());
+    const syncRoute = () => {
+      setDesignDocsOpen(isDesignDocsUrl());
+      setConceptArtOpen(isConceptArtUrl());
+    };
     window.addEventListener('popstate', syncRoute);
     window.addEventListener('hashchange', syncRoute);
     return () => {
@@ -265,6 +309,22 @@ function FoundationShell() {
     return saveManagerRef.current?.getLastVisitedRealmId() ?? null;
   }, [saveRevision]);
 
+  if (conceptArtOpen) {
+    return (
+      <Suspense
+        fallback={
+          <div className="min-h-screen flex items-center justify-center bg-slate-50 text-slate-700">
+            <div className="rounded-2xl border border-slate-200 bg-white px-6 py-4 text-sm font-medium shadow-sm">
+              正在加载《幻境之旅》怪物与 BOSS 概念图看板…
+            </div>
+          </div>
+        }
+      >
+        <ConceptArtCenter onBackToGame={closeConceptArt} onOpenDesignDocs={openDesignDocs} />
+      </Suspense>
+    );
+  }
+
   if (designDocsOpen) {
     return (
       <Suspense
@@ -276,7 +336,7 @@ function FoundationShell() {
           </div>
         }
       >
-        <DesignDocsCenter onBackToGame={closeDesignDocs} />
+        <DesignDocsCenter onBackToGame={closeDesignDocs} onOpenConceptArt={openConceptArt} />
       </Suspense>
     );
   }

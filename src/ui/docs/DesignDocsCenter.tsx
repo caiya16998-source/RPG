@@ -10,7 +10,9 @@ import {
   FileCode2,
   FileText,
   Globe,
+  Image as ImageIcon,
   Layers,
+  Maximize2,
   Search,
   Sparkles,
   Swords,
@@ -20,9 +22,16 @@ import {
   buildDesignDocBundle,
   type DesignDocChapter,
 } from '../../docs/designDocGenerator.ts';
+import {
+  CHARACTER_ART_ASSETS,
+  CHARACTER_ART_KIND_LABELS,
+  type CharacterArtAsset,
+  type CharacterArtKind,
+} from '../../docs/characterArtGallery.ts';
 
 interface DesignDocsCenterProps {
   onBackToGame: () => void;
+  onOpenConceptArt?: () => void;
 }
 
 type DocBlock =
@@ -402,7 +411,7 @@ function ChapterArticle({
   );
 }
 
-export function DesignDocsCenter({ onBackToGame }: DesignDocsCenterProps) {
+export function DesignDocsCenter({ onBackToGame, onOpenConceptArt }: DesignDocsCenterProps) {
   const bundle = useMemo(() => buildDesignDocBundle(), []);
   const [selectedChapterId, setSelectedChapterId] = useState<string>(
     bundle.chapters[0]?.id ?? '01-overview',
@@ -412,6 +421,24 @@ export function DesignDocsCenter({ onBackToGame }: DesignDocsCenterProps) {
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [copiedChapterId, setCopiedChapterId] = useState<string | null>(null);
   const [downloadBanner, setDownloadBanner] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<'docs' | 'art'>('docs');
+  const [artSceneFilter, setArtSceneFilter] = useState<'ALL' | 'S01' | 'S06' | 'S07'>('ALL');
+  const [artKindFilter, setArtKindFilter] = useState<'ALL' | CharacterArtKind>('ALL');
+  const [artSearch, setArtSearch] = useState('');
+  const [previewArt, setPreviewArt] = useState<CharacterArtAsset | null>(null);
+
+  const filteredArtAssets = useMemo(() => {
+    const q = artSearch.trim().toLowerCase();
+    return CHARACTER_ART_ASSETS.filter((item) => {
+      if (artSceneFilter !== 'ALL' && item.sceneCode !== artSceneFilter) return false;
+      if (artKindFilter !== 'ALL' && item.kind !== artKindFilter) return false;
+      if (q) {
+        const hay = `${item.characterId} ${item.characterName} ${item.realmName} ${item.filename} ${item.note ?? ''}`.toLowerCase();
+        return hay.includes(q);
+      }
+      return true;
+    });
+  }, [artSceneFilter, artKindFilter, artSearch]);
 
   const shareableUrl = useMemo(() => {
     if (typeof window === 'undefined') return '/design-docs';
@@ -527,6 +554,17 @@ export function DesignDocsCenter({ onBackToGame }: DesignDocsCenterProps) {
               </button>
             </div>
 
+            {onOpenConceptArt && (
+              <button
+                type="button"
+                onClick={onOpenConceptArt}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 cursor-pointer"
+              >
+                <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>概念图进度</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={onBackToGame}
@@ -580,6 +618,14 @@ export function DesignDocsCenter({ onBackToGame }: DesignDocsCenterProps) {
               >
                 <Code2 className="h-4 w-4 text-slate-600" aria-hidden="true" />
                 下载策划数据 (.json)
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('art')}
+                className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-amber-500 px-4 py-2.5 text-xs sm:text-sm font-bold text-white shadow-sm hover:bg-amber-600 cursor-pointer"
+              >
+                <ImageIcon className="h-4 w-4" aria-hidden="true" />
+                原画图库下载 ({CHARACTER_ART_ASSETS.length} 张)
               </button>
             </div>
           </div>
@@ -654,117 +700,351 @@ export function DesignDocsCenter({ onBackToGame }: DesignDocsCenterProps) {
           </dl>
         </section>
 
-        {/* 主阅读区：左侧章节目录 + 右侧文档内容 */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          <aside className="lg:col-span-4 xl:col-span-3 lg:sticky lg:top-20 space-y-3">
-            <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm space-y-3">
-              <label className="relative block">
-                <span className="sr-only">搜索设计文档内容</span>
+        {/* 视图切换栏：文档章节 / 原画图库下载 */}
+        <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
+          <button
+            type="button"
+            onClick={() => setActiveTab('docs')}
+            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition-colors cursor-pointer ${
+              activeTab === 'docs'
+                ? 'bg-slate-900 text-white'
+                : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
+            }`}
+          >
+            <BookOpen className="h-4 w-4" aria-hidden="true" />
+            <span>设计文档章节（{bundle.chapters.length} 章）</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('art')}
+            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition-colors cursor-pointer ${
+              activeTab === 'art'
+                ? 'bg-amber-500 text-white shadow-sm'
+                : 'bg-white text-slate-700 border border-slate-200 hover:bg-amber-50'
+            }`}
+          >
+            <ImageIcon className="h-4 w-4" aria-hidden="true" />
+            <span>怪物与 BOSS 原画图库下载（{CHARACTER_ART_ASSETS.length} 张）</span>
+          </button>
+        </div>
+
+        {activeTab === 'art' ? (
+          <section className="space-y-4">
+            <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+              <div className="flex flex-wrap items-center gap-2">
+                {(['ALL', 'S01', 'S06', 'S07'] as const).map((sc) => (
+                  <button
+                    key={sc}
+                    type="button"
+                    onClick={() => setArtSceneFilter(sc)}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                      artSceneFilter === sc
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    }`}
+                  >
+                    {sc === 'ALL'
+                      ? `全部场景 (${CHARACTER_ART_ASSETS.length})`
+                      : `${sc} (${CHARACTER_ART_ASSETS.filter((a) => a.sceneCode === sc).length})`}
+                  </button>
+                ))}
+                <span className="mx-1 text-slate-300">|</span>
+                {(['ALL', 'concept', 'turnaround', 'action', 'boss_phase', 'boss_skill'] as const).map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setArtKindFilter(k)}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                      artKindFilter === k
+                        ? 'bg-amber-500 text-white'
+                        : 'bg-amber-50 text-amber-800 hover:bg-amber-100'
+                    }`}
+                  >
+                    {k === 'ALL' ? '全部类型' : CHARACTER_ART_KIND_LABELS[k]}
+                  </button>
+                ))}
+              </div>
+              <div className="relative w-full md:w-64">
                 <Search
                   className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400"
                   aria-hidden="true"
                 />
                 <input
                   type="search"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="搜索：双环、深湖巨鳄、星沙、Render…"
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-500 focus:bg-white focus:outline-none"
+                  value={artSearch}
+                  onChange={(e) => setArtSearch(e.target.value)}
+                  placeholder="搜索角色 ID、名称或文件名…"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 py-1.5 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-amber-400 focus:bg-white focus:outline-none"
                 />
-              </label>
-
-              <div className="flex items-center justify-between text-xs text-slate-500 pt-1">
-                <span className="inline-flex items-center gap-1 font-semibold text-slate-700">
-                  <Layers className="h-3.5 w-3.5 text-sky-600" aria-hidden="true" />
-                  文档章节（共 {filteredChapters.length} 章）
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setViewAllChapters((v) => !v)}
-                  className="font-semibold text-sky-700 hover:text-sky-800 cursor-pointer"
-                >
-                  {viewAllChapters ? '分页阅读' : '全部展开'}
-                </button>
               </div>
+            </div>
 
-              <nav aria-label="设计文档章节导航" className="space-y-1.5">
-                {filteredChapters.map((chapter) => {
-                  const isActive = !viewAllChapters && activeChapter?.id === chapter.id;
+            {filteredArtAssets.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-sm text-slate-500">
+                没有匹配当前筛选条件的角色图片。
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+                {filteredArtAssets.map((item) => {
+                  const tierLabel =
+                    item.tier === 'boss' ? 'BOSS' : item.tier === 'elite' ? '精英' : '普通';
+                  const tierBadge =
+                    item.tier === 'boss'
+                      ? 'border-rose-200 bg-rose-50 text-rose-700'
+                      : item.tier === 'elite'
+                        ? 'border-indigo-200 bg-indigo-50 text-indigo-700'
+                        : 'border-slate-200 bg-slate-100 text-slate-700';
                   return (
-                    <button
-                      key={chapter.id}
-                      type="button"
-                      onClick={() => {
-                        setViewAllChapters(false);
-                        setSelectedChapterId(chapter.id);
-                      }}
-                      className={`w-full rounded-xl border px-3 py-2.5 text-left transition-colors cursor-pointer ${
-                        isActive
-                          ? 'border-sky-300 bg-sky-50 text-sky-950'
-                          : 'border-transparent hover:bg-slate-50 text-slate-700'
-                      }`}
+                    <article
+                      key={item.id}
+                      className="flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
                     >
-                      <div className="flex items-center justify-between gap-2 text-xs font-bold">
-                        <span>
-                          {String(chapter.order).padStart(2, '0')} · {chapter.title}
+                      <button
+                        type="button"
+                        onClick={() => setPreviewArt(item)}
+                        className="group relative aspect-video w-full overflow-hidden bg-slate-100 cursor-pointer"
+                        aria-label={`放大查看 ${item.characterName} ${CHARACTER_ART_KIND_LABELS[item.kind]}`}
+                      >
+                        <img
+                          src={item.url}
+                          alt={`${item.characterId} ${item.characterName} ${CHARACTER_ART_KIND_LABELS[item.kind]}`}
+                          loading="lazy"
+                          referrerPolicy="no-referrer"
+                          className="h-full w-full object-contain transition-transform duration-300 group-hover:scale-[1.03]"
+                        />
+                        <span className="absolute right-2.5 bottom-2.5 inline-flex items-center gap-1 rounded-md bg-slate-900/75 px-2 py-1 text-[11px] font-medium text-white opacity-90 group-hover:opacity-100">
+                          <Maximize2 className="h-3 w-3" aria-hidden="true" />
+                          放大预览
                         </span>
+                      </button>
+
+                      <div className="flex flex-1 flex-col p-4">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="flex items-center gap-1.5 text-[11px] font-mono text-slate-500">
+                              <span>{item.characterId}</span>
+                              <span>·</span>
+                              <span>{item.realmName}</span>
+                            </div>
+                            <h3 className="mt-0.5 text-base font-bold text-slate-900">
+                              {item.characterName}
+                            </h3>
+                          </div>
+                          <span
+                            className={`shrink-0 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${tierBadge}`}
+                          >
+                            {tierLabel}
+                          </span>
+                        </div>
+
+                        <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
+                          <span className="rounded-md bg-amber-50 border border-amber-200 px-2 py-0.5 font-semibold text-amber-800">
+                            {CHARACTER_ART_KIND_LABELS[item.kind]}
+                          </span>
+                          <span className="font-mono text-[11px] text-slate-500 truncate">
+                            {item.filename}
+                          </span>
+                        </div>
+
+                        {item.note && (
+                          <p className="mt-2 text-xs leading-relaxed text-slate-500">{item.note}</p>
+                        )}
+
+                        <div className="mt-auto pt-3 border-t border-slate-100 flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setPreviewArt(item)}
+                            className="inline-flex flex-1 min-h-9 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                          >
+                            <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>查看大图</span>
+                          </button>
+                          <a
+                            href={item.url}
+                            download={item.filename}
+                            onClick={() =>
+                              setDownloadBanner(`已开始下载图片：${item.filename}`)
+                            }
+                            className="inline-flex flex-1 min-h-9 items-center justify-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-700 cursor-pointer"
+                          >
+                            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>下载原图</span>
+                          </a>
+                        </div>
                       </div>
-                      <p className="mt-0.5 line-clamp-2 text-[11px] text-slate-500 leading-snug">
-                        {chapter.summary}
-                      </p>
-                    </button>
+                    </article>
                   );
                 })}
-                {filteredChapters.length === 0 && (
-                  <div className="rounded-xl border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
-                    未找到包含「{searchQuery}」的章节内容。
-                  </div>
-                )}
-              </nav>
-            </div>
-
-            <div className="rounded-2xl border border-slate-200/90 bg-white p-4 text-xs text-slate-600 shadow-sm space-y-2">
-              <div className="flex items-center gap-1.5 font-semibold text-slate-900">
-                <Swords className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
-                直达链接说明
               </div>
-              <p className="leading-relaxed">
-                可直接收藏或分享当前页面地址 <code className="font-mono text-[11px]">/design-docs</code>，无需进入 3D 场景即可随时查阅或导出最新版本。
-              </p>
-              <button
-                type="button"
-                onClick={handleCopyUrl}
-                className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 py-1.5 font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer md:hidden"
-              >
-                {copiedUrl ? '已复制链接' : '复制文档中心链接'}
-              </button>
-            </div>
-          </aside>
+            )}
+          </section>
+        ) : (
+          /* 主阅读区：左侧章节目录 + 右侧文档内容 */
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <aside className="lg:col-span-4 xl:col-span-3 lg:sticky lg:top-20 space-y-3">
+              <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm space-y-3">
+                <label className="relative block">
+                  <span className="sr-only">搜索设计文档内容</span>
+                  <Search
+                    className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="搜索：双环、深湖巨鳄、星沙、Render…"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-500 focus:bg-white focus:outline-none"
+                  />
+                </label>
 
-          <section className="lg:col-span-8 xl:col-span-9 space-y-6">
-            {viewAllChapters ? (
-              filteredChapters.map((chapter) => (
+                <div className="flex items-center justify-between text-xs text-slate-500 pt-1">
+                  <span className="inline-flex items-center gap-1 font-semibold text-slate-700">
+                    <Layers className="h-3.5 w-3.5 text-sky-600" aria-hidden="true" />
+                    文档章节（共 {filteredChapters.length} 章）
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setViewAllChapters((v) => !v)}
+                    className="font-semibold text-sky-700 hover:text-sky-800 cursor-pointer"
+                  >
+                    {viewAllChapters ? '分页阅读' : '全部展开'}
+                  </button>
+                </div>
+
+                <nav aria-label="设计文档章节导航" className="space-y-1.5">
+                  {filteredChapters.map((chapter) => {
+                    const isActive = !viewAllChapters && activeChapter?.id === chapter.id;
+                    return (
+                      <button
+                        key={chapter.id}
+                        type="button"
+                        onClick={() => {
+                          setViewAllChapters(false);
+                          setSelectedChapterId(chapter.id);
+                        }}
+                        className={`w-full rounded-xl border px-3 py-2.5 text-left transition-colors cursor-pointer ${
+                          isActive
+                            ? 'border-sky-300 bg-sky-50 text-sky-950'
+                            : 'border-transparent hover:bg-slate-50 text-slate-700'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 text-xs font-bold">
+                          <span>
+                            {String(chapter.order).padStart(2, '0')} · {chapter.title}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 line-clamp-2 text-[11px] text-slate-500 leading-snug">
+                          {chapter.summary}
+                        </p>
+                      </button>
+                    );
+                  })}
+                  {filteredChapters.length === 0 && (
+                    <div className="rounded-xl border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
+                      未找到包含「{searchQuery}」的章节内容。
+                    </div>
+                  )}
+                </nav>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200/90 bg-white p-4 text-xs text-slate-600 shadow-sm space-y-2">
+                <div className="flex items-center gap-1.5 font-semibold text-slate-900">
+                  <Swords className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
+                  直达链接说明
+                </div>
+                <p className="leading-relaxed">
+                  可直接收藏或分享当前页面地址 <code className="font-mono text-[11px]">/design-docs</code>，无需进入 3D 场景即可随时查阅或导出最新版本。
+                </p>
+                <button
+                  type="button"
+                  onClick={handleCopyUrl}
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 py-1.5 font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer md:hidden"
+                >
+                  {copiedUrl ? '已复制链接' : '复制文档中心链接'}
+                </button>
+              </div>
+            </aside>
+
+            <section className="lg:col-span-8 xl:col-span-9 space-y-6">
+              {viewAllChapters ? (
+                filteredChapters.map((chapter) => (
+                  <ChapterArticle
+                    key={chapter.id}
+                    chapter={chapter}
+                    searchQuery={searchQuery}
+                    onDownloadChapter={handleDownloadSingleChapter}
+                    onCopyChapter={handleCopyChapter}
+                    copiedChapterId={copiedChapterId}
+                  />
+                ))
+              ) : activeChapter ? (
                 <ChapterArticle
-                  key={chapter.id}
-                  chapter={chapter}
+                  chapter={activeChapter}
                   searchQuery={searchQuery}
                   onDownloadChapter={handleDownloadSingleChapter}
                   onCopyChapter={handleCopyChapter}
                   copiedChapterId={copiedChapterId}
                 />
-              ))
-            ) : activeChapter ? (
-              <ChapterArticle
-                chapter={activeChapter}
-                searchQuery={searchQuery}
-                onDownloadChapter={handleDownloadSingleChapter}
-                onCopyChapter={handleCopyChapter}
-                copiedChapterId={copiedChapterId}
-              />
-            ) : null}
-          </section>
-        </div>
+              ) : null}
+            </section>
+          </div>
+        )}
       </main>
+
+      {/* 原画大图预览弹窗 */}
+      {previewArt && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${previewArt.characterName} 原画预览`}
+          onClick={() => setPreviewArt(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-6xl overflow-hidden rounded-2xl bg-white shadow-2xl"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
+              <div>
+                <div className="text-xs font-mono text-slate-500">
+                  {previewArt.characterId} · {previewArt.realmName} ·{' '}
+                  {CHARACTER_ART_KIND_LABELS[previewArt.kind]} · {previewArt.filename}
+                </div>
+                <div className="text-base font-bold text-slate-900">
+                  {previewArt.characterName}
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <a
+                  href={previewArt.url}
+                  download={previewArt.filename}
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-700 cursor-pointer"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>下载原图</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setPreviewArt(null)}
+                  aria-label="关闭预览"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer"
+                >
+                  <X className="h-4.5 w-4.5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+            <div className="bg-slate-100 p-3">
+              <img
+                src={previewArt.url}
+                alt={`${previewArt.characterId} ${previewArt.characterName}`}
+                referrerPolicy="no-referrer"
+                className="mx-auto max-h-[78vh] w-auto rounded-lg object-contain"
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

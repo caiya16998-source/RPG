@@ -104,7 +104,9 @@ export interface SkillDefinition {
   stunSecPerRank?: number;
   buffKind?: 'damage_reduction' | 'double_damage';
   buffValue?: number;
+  buffValuePerRank?: number;
   buffDurationSec?: number;
+  buffDurationPerRankSec?: number;
   range: number;
   arcDegrees: number;
   requiresFullCritGauge: boolean;

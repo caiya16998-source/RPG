@@ -155,6 +155,7 @@ export class PlayerAnimationController {
         'HeavyAttack',
         'Block',
         'HitReact',
+        'Death',
       ];
       for (const state of stateNames) {
         const lower = state.toLowerCase();
@@ -278,6 +279,7 @@ export class PlayerAnimationController {
       case 'HeavyAttack':
       case 'Block':
       case 'HitReact':
+      case 'Death':
         return ctx.combatOverride?.state === this.currentState;
       case 'Idle':
       case 'Walk':
@@ -288,6 +290,11 @@ export class PlayerAnimationController {
   }
 
   private resolveNextState(ctx: PlayerAnimationContext): UnifiedPlayerAnimationState {
+    // -1. 主角倒地死亡（绝对最高优先级，保持倒地直至玩家确认复活）
+    if (ctx.combatOverride?.state === 'Death') {
+      return 'Death';
+    }
+
     // 0. 战斗受击硬直（最高优先级，短促结束绝不锁死）
     if (ctx.combatOverride?.state === 'HitReact') {
       return 'HitReact';
@@ -929,6 +936,37 @@ export class PlayerAnimationController {
         t.shoulderRX = -0.24 * recoil;
         t.shoulderRZ = -0.48 * recoil - 0.2;
         t.elbowRX = -0.46;
+        break;
+      }
+
+      case 'Death': {
+        // 0.65s 两段式重伤倒地：先屈膝下沉，再侧倾仰倒于地面保持静止
+        const p = Math.max(0, Math.min(1, combatProgress));
+        const kneelT = easeOutCubic(Math.min(1, p / 0.36));
+        const fallT = easeInOutQuad(Math.max(0, (p - 0.22) / 0.78));
+
+        t.hipsY = BASE_HIPS_Y - 0.18 * kneelT - 0.25 * fallT;
+        t.hipsRotX = -1.48 * fallT;
+        t.hipsRotZ = 0.28 * fallT;
+        t.spineRotX = 0.24 * kneelT - 0.32 * fallT;
+        t.chestRotX = -0.18 * fallT;
+        t.headRotX = 0.26 * kneelT - 0.36 * fallT;
+        t.headRotY = 0.34 * fallT;
+        t.capeRotX = 0.14 + 0.65 * fallT;
+        t.capeRotZ = -0.22 * fallT;
+
+        t.hipLX = -0.52 * kneelT + 0.36 * fallT;
+        t.kneeLX = 0.88 * kneelT - 0.56 * fallT;
+        t.hipRX = -0.44 * kneelT + 0.22 * fallT;
+        t.kneeRX = 0.78 * kneelT - 0.42 * fallT;
+
+        t.shoulderLX = 0.22 - 0.56 * fallT;
+        t.shoulderLZ = 0.24 + 0.88 * fallT;
+        t.elbowLX = -0.35 + 0.18 * fallT;
+
+        t.shoulderRX = 0.18 - 0.48 * fallT;
+        t.shoulderRZ = -0.24 - 0.94 * fallT;
+        t.elbowRX = -0.3 + 0.18 * fallT;
         break;
       }
     }

@@ -178,8 +178,8 @@ export const DREAMLAND_REALMS: readonly RealmConfig[] = [
     costumeId: 'costume_moonlit_marsh',
     bgmAssetKey: 'bgm_frost_mirror',
     bossBgmAssetKey: 'bgm_boss_frost_mirror',
-    normalEnemyId: 'marsh_lantern_toad',
-    bossEnemyId: 'moon_lotus_hydra',
+    normalEnemyId: 'S06-MON-001',
+    bossEnemyId: 'everwinter_monarch',
     theme: {
       skyTop: '#4A9EE2',
       skyBottom: '#EDF8FF',
@@ -207,8 +207,8 @@ export const DREAMLAND_REALMS: readonly RealmConfig[] = [
     costumeId: 'costume_coral_coast',
     bgmAssetKey: 'bgm_coral_coast',
     bossBgmAssetKey: 'bgm_boss_coral_coast',
-    normalEnemyId: 'coral_shell_crab',
-    bossEnemyId: 'pearl_reef_leviathan',
+    normalEnemyId: 'S07-MON-001',
+    bossEnemyId: 'ocean_emperor',
     theme: {
       skyTop: '#1D9BF0',
       skyBottom: '#DDF6FF',
@@ -236,8 +236,8 @@ export const DREAMLAND_REALMS: readonly RealmConfig[] = [
     costumeId: 'costume_starlight_ruins',
     bgmAssetKey: 'bgm_starlight_ruins',
     bossBgmAssetKey: 'bgm_boss_starlight_ruins',
-    normalEnemyId: 'star_prism_golem',
-    bossEnemyId: 'astral_sentinel',
+    normalEnemyId: 'S08-MON-001',
+    bossEnemyId: 'star_eclipse_blade',
     theme: {
       skyTop: '#5FAEEB',
       skyBottom: '#EEF6FF',
@@ -265,8 +265,8 @@ export const DREAMLAND_REALMS: readonly RealmConfig[] = [
     costumeId: 'costume_sky_realm',
     bgmAssetKey: 'bgm_sky_realm',
     bossBgmAssetKey: 'bgm_boss_sky_realm',
-    normalEnemyId: 'sky_seraph_wisp',
-    bossEnemyId: 'dream_crown_sovereign',
+    normalEnemyId: 'S09-MON-001',
+    bossEnemyId: 'thunder_mountain_king',
     theme: {
       skyTop: '#2D9AEF',
       skyBottom: '#E0F5FF',

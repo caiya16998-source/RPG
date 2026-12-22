@@ -58,7 +58,7 @@ export const S04_ROSTER: readonly S04RosterEntry[] = Object.freeze([
     zoneId: 'A',
     zoneName: '琥珀谷底营地与初阶坡道',
     position: Object.freeze({ x: 12, y: 0, z: 210 }),
-    patrolRadius: 3.4,
+    patrolRadius: 2.6,
     leashRadius: 19.0,
   }),
   Object.freeze({
@@ -67,8 +67,8 @@ export const S04_ROSTER: readonly S04RosterEntry[] = Object.freeze([
     tier: 'normal',
     zoneId: 'A',
     zoneName: '琥珀谷底营地与初阶坡道',
-    position: Object.freeze({ x: 26, y: 0, z: 196 }),
-    patrolRadius: 3.6,
+    position: Object.freeze({ x: 24, y: 0, z: 198 }),
+    patrolRadius: 2.6,
     leashRadius: 19.0,
   }),
   Object.freeze({
@@ -77,8 +77,8 @@ export const S04_ROSTER: readonly S04RosterEntry[] = Object.freeze([
     tier: 'normal',
     zoneId: 'A',
     zoneName: '琥珀谷底营地与初阶坡道',
-    position: Object.freeze({ x: 30, y: 0, z: 182 }),
-    patrolRadius: 4.5,
+    position: Object.freeze({ x: 32, y: 0, z: 178 }),
+    patrolRadius: 3.0,
     leashRadius: 21.0,
   }),
   Object.freeze({
@@ -87,8 +87,8 @@ export const S04_ROSTER: readonly S04RosterEntry[] = Object.freeze([
     tier: 'normal',
     zoneId: 'A',
     zoneName: '琥珀谷底营地与初阶坡道',
-    position: Object.freeze({ x: 32, y: 0, z: 142 }),
-    patrolRadius: 3.2,
+    position: Object.freeze({ x: 32, y: 0, z: 140 }),
+    patrolRadius: 3.0,
     leashRadius: 19.5,
   }),
   Object.freeze({
@@ -97,8 +97,8 @@ export const S04_ROSTER: readonly S04RosterEntry[] = Object.freeze([
     tier: 'normal',
     zoneId: 'A',
     zoneName: '琥珀谷底营地与初阶坡道',
-    position: Object.freeze({ x: -2, y: 0, z: 141 }),
-    patrolRadius: 3.2,
+    position: Object.freeze({ x: 0, y: 0, z: 124 }),
+    patrolRadius: 2.2,
     leashRadius: 19.0,
   }),
   Object.freeze({
@@ -107,8 +107,8 @@ export const S04_ROSTER: readonly S04RosterEntry[] = Object.freeze([
     tier: 'elite',
     zoneId: 'A',
     zoneName: '琥珀谷底营地与初阶坡道',
-    position: Object.freeze({ x: 31, y: 0, z: 162 }),
-    patrolRadius: 3.6,
+    position: Object.freeze({ x: 0, y: 0, z: 140 }),
+    patrolRadius: 3.2,
     leashRadius: 22.0,
   }),
 
@@ -119,8 +119,8 @@ export const S04_ROSTER: readonly S04RosterEntry[] = Object.freeze([
     tier: 'normal',
     zoneId: 'B',
     zoneName: '峡谷起点与暖金岩壁栈道',
-    position: Object.freeze({ x: 8, y: 0, z: 110 }),
-    patrolRadius: 3.8,
+    position: Object.freeze({ x: 5, y: 0, z: 104 }),
+    patrolRadius: 2.8,
     leashRadius: 19.0,
   }),
   Object.freeze({
@@ -129,8 +129,8 @@ export const S04_ROSTER: readonly S04RosterEntry[] = Object.freeze([
     tier: 'normal',
     zoneId: 'B',
     zoneName: '峡谷起点与暖金岩壁栈道',
-    position: Object.freeze({ x: 20, y: 0, z: 95 }),
-    patrolRadius: 3.6,
+    position: Object.freeze({ x: 18, y: 0, z: 96 }),
+    patrolRadius: 2.2,
     leashRadius: 19.5,
   }),
   Object.freeze({
@@ -139,8 +139,8 @@ export const S04_ROSTER: readonly S04RosterEntry[] = Object.freeze([
     tier: 'normal',
     zoneId: 'B',
     zoneName: '峡谷起点与暖金岩壁栈道',
-    position: Object.freeze({ x: 44, y: 0, z: 82 }),
-    patrolRadius: 4.5,
+    position: Object.freeze({ x: 46, y: 0, z: 82 }),
+    patrolRadius: 2.2,
     leashRadius: 21.0,
   }),
   Object.freeze({
@@ -149,8 +149,8 @@ export const S04_ROSTER: readonly S04RosterEntry[] = Object.freeze([
     tier: 'normal',
     zoneId: 'B',
     zoneName: '峡谷起点与暖金岩壁栈道',
-    position: Object.freeze({ x: 66, y: 0, z: 68 }),
-    patrolRadius: 3.6,
+    position: Object.freeze({ x: 66, y: 0, z: 70 }),
+    patrolRadius: 2.2,
     leashRadius: 19.0,
   }),
   Object.freeze({
@@ -160,7 +160,7 @@ export const S04_ROSTER: readonly S04RosterEntry[] = Object.freeze([
     zoneId: 'B',
     zoneName: '峡谷起点与暖金岩壁栈道',
     position: Object.freeze({ x: 84, y: 0, z: 52 }),
-    patrolRadius: 3.4,
+    patrolRadius: 2.2,
     leashRadius: 19.5,
   }),
   Object.freeze({
@@ -169,8 +169,8 @@ export const S04_ROSTER: readonly S04RosterEntry[] = Object.freeze([
     tier: 'normal',
     zoneId: 'B',
     zoneName: '峡谷起点与暖金岩壁栈道',
-    position: Object.freeze({ x: 91, y: 0, z: 34 }),
-    patrolRadius: 4.0,
+    position: Object.freeze({ x: 92, y: 0, z: 38 }),
+    patrolRadius: 2.2,
     leashRadius: 21.0,
   }),
   Object.freeze({
@@ -180,7 +180,7 @@ export const S04_ROSTER: readonly S04RosterEntry[] = Object.freeze([
     zoneId: 'B',
     zoneName: '峡谷起点与暖金岩壁栈道',
     position: Object.freeze({ x: 32, y: 0, z: 89 }),
-    patrolRadius: 3.4,
+    patrolRadius: 2.2,
     leashRadius: 21.5,
   }),
 
@@ -192,7 +192,7 @@ export const S04_ROSTER: readonly S04RosterEntry[] = Object.freeze([
     zoneId: 'C',
     zoneName: '东曜柱台与云端双柱',
     position: Object.freeze({ x: 74, y: 0, z: 12 }),
-    patrolRadius: 3.6,
+    patrolRadius: 3.0,
     leashRadius: 22.0,
   }),
   Object.freeze({
@@ -201,8 +201,8 @@ export const S04_ROSTER: readonly S04RosterEntry[] = Object.freeze([
     tier: 'normal',
     zoneId: 'C',
     zoneName: '东曜柱台与云端双柱',
-    position: Object.freeze({ x: 78, y: 0, z: 16 }),
-    patrolRadius: 3.0,
+    position: Object.freeze({ x: 78, y: 0, z: 17 }),
+    patrolRadius: 2.5,
     leashRadius: 19.0,
   }),
   Object.freeze({
@@ -212,7 +212,7 @@ export const S04_ROSTER: readonly S04RosterEntry[] = Object.freeze([
     zoneId: 'C',
     zoneName: '东曜柱台与云端双柱',
     position: Object.freeze({ x: 12, y: 0, z: 12 }),
-    patrolRadius: 3.4,
+    patrolRadius: 3.0,
     leashRadius: 21.5,
   }),
   Object.freeze({
@@ -221,8 +221,8 @@ export const S04_ROSTER: readonly S04RosterEntry[] = Object.freeze([
     tier: 'normal',
     zoneId: 'C',
     zoneName: '东曜柱台与云端双柱',
-    position: Object.freeze({ x: -34, y: 0, z: 14 }),
-    patrolRadius: 3.2,
+    position: Object.freeze({ x: -34, y: 0, z: 15 }),
+    patrolRadius: 2.8,
     leashRadius: 19.5,
   }),
   Object.freeze({
@@ -231,8 +231,8 @@ export const S04_ROSTER: readonly S04RosterEntry[] = Object.freeze([
     tier: 'normal',
     zoneId: 'C',
     zoneName: '东曜柱台与云端双柱',
-    position: Object.freeze({ x: -39, y: 0, z: 9 }),
-    patrolRadius: 3.8,
+    position: Object.freeze({ x: -40, y: 0, z: 8 }),
+    patrolRadius: 2.8,
     leashRadius: 21.0,
   }),
 
@@ -244,7 +244,7 @@ export const S04_ROSTER: readonly S04RosterEntry[] = Object.freeze([
     zoneId: 'D',
     zoneName: '石拱桥两端桥台与风车前坡',
     position: Object.freeze({ x: -36, y: 0, z: -34 }),
-    patrolRadius: 3.4,
+    patrolRadius: 3.2,
     leashRadius: 19.0,
   }),
   Object.freeze({
@@ -254,7 +254,7 @@ export const S04_ROSTER: readonly S04RosterEntry[] = Object.freeze([
     zoneId: 'D',
     zoneName: '石拱桥两端桥台与风车前坡',
     position: Object.freeze({ x: 36, y: 0, z: -34 }),
-    patrolRadius: 3.4,
+    patrolRadius: 3.2,
     leashRadius: 21.5,
   }),
   Object.freeze({
@@ -264,7 +264,7 @@ export const S04_ROSTER: readonly S04RosterEntry[] = Object.freeze([
     zoneId: 'D',
     zoneName: '石拱桥两端桥台与风车前坡',
     position: Object.freeze({ x: 44, y: 0, z: -44 }),
-    patrolRadius: 3.4,
+    patrolRadius: 2.4,
     leashRadius: 19.0,
   }),
   Object.freeze({
@@ -274,7 +274,7 @@ export const S04_ROSTER: readonly S04RosterEntry[] = Object.freeze([
     zoneId: 'D',
     zoneName: '石拱桥两端桥台与风车前坡',
     position: Object.freeze({ x: 50, y: 0, z: -54 }),
-    patrolRadius: 3.6,
+    patrolRadius: 2.6,
     leashRadius: 19.5,
   }),
   Object.freeze({
@@ -283,8 +283,8 @@ export const S04_ROSTER: readonly S04RosterEntry[] = Object.freeze([
     tier: 'normal',
     zoneId: 'D',
     zoneName: '石拱桥两端桥台与风车前坡',
-    position: Object.freeze({ x: 54, y: 0, z: -64 }),
-    patrolRadius: 4.5,
+    position: Object.freeze({ x: 56, y: 0, z: -64 }),
+    patrolRadius: 2.8,
     leashRadius: 21.0,
   }),
   Object.freeze({
@@ -294,7 +294,7 @@ export const S04_ROSTER: readonly S04RosterEntry[] = Object.freeze([
     zoneId: 'D',
     zoneName: '石拱桥两端桥台与风车前坡',
     position: Object.freeze({ x: 52, y: 0, z: -59 }),
-    patrolRadius: 3.6,
+    patrolRadius: 2.8,
     leashRadius: 22.0,
   }),
 
@@ -306,7 +306,7 @@ export const S04_ROSTER: readonly S04RosterEntry[] = Object.freeze([
     zoneId: 'E',
     zoneName: '风车营地与终点风道',
     position: Object.freeze({ x: 58, y: 0, z: -72 }),
-    patrolRadius: 4.2,
+    patrolRadius: 3.6,
     leashRadius: 22.0,
   }),
   Object.freeze({
@@ -315,8 +315,8 @@ export const S04_ROSTER: readonly S04RosterEntry[] = Object.freeze([
     tier: 'normal',
     zoneId: 'E',
     zoneName: '风车营地与终点风道',
-    position: Object.freeze({ x: 64, y: 0, z: -78 }),
-    patrolRadius: 4.8,
+    position: Object.freeze({ x: 64, y: 0, z: -79 }),
+    patrolRadius: 3.2,
     leashRadius: 21.0,
   }),
   Object.freeze({
@@ -326,7 +326,7 @@ export const S04_ROSTER: readonly S04RosterEntry[] = Object.freeze([
     zoneId: 'E',
     zoneName: '风车营地与终点风道',
     position: Object.freeze({ x: 44, y: 0, z: -90 }),
-    patrolRadius: 3.6,
+    patrolRadius: 2.4,
     leashRadius: 19.5,
   }),
   Object.freeze({
@@ -336,7 +336,7 @@ export const S04_ROSTER: readonly S04RosterEntry[] = Object.freeze([
     zoneId: 'E',
     zoneName: '风车营地与终点风道',
     position: Object.freeze({ x: 26, y: 0, z: -104 }),
-    patrolRadius: 3.4,
+    patrolRadius: 2.2,
     leashRadius: 19.0,
   }),
   Object.freeze({
@@ -346,7 +346,7 @@ export const S04_ROSTER: readonly S04RosterEntry[] = Object.freeze([
     zoneId: 'E',
     zoneName: '风车营地与终点风道',
     position: Object.freeze({ x: -32, y: 0, z: -128 }),
-    patrolRadius: 4.2,
+    patrolRadius: 2.6,
     leashRadius: 21.0,
   }),
   Object.freeze({
@@ -356,7 +356,7 @@ export const S04_ROSTER: readonly S04RosterEntry[] = Object.freeze([
     zoneId: 'E',
     zoneName: '风车营地与终点风道',
     position: Object.freeze({ x: 35, y: 0, z: -97 }),
-    patrolRadius: 3.4,
+    patrolRadius: 2.4,
     leashRadius: 21.5,
   }),
 ]);

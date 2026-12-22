@@ -221,11 +221,11 @@ export class S02EnemyManager {
   handlePlayerDeathRespawn(): void {
     if (this.disposed) return;
     for (const entity of this.entities) {
-      if (!entity.isAlive()) continue;
-      // 保留存活怪位置或回到出生点（永久死亡怪保持死亡）
-      entity.position.x = entity.homePosition.x;
-      entity.position.y = entity.homePosition.y;
-      entity.position.z = entity.homePosition.z;
+      if (!entity.isAlive() || this.permanentlyDefeatedIds.has(entity.id)) {
+        entity.finishDeathAnimation();
+        continue;
+      }
+      entity.resetAliveToHome();
     }
     this.syncBatchPoses(0);
   }

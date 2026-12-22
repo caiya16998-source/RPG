@@ -1,6 +1,10 @@
 import { S04_ENEMY_DEFINITIONS, type S04SpeciesId } from '../../data/s04Enemies.data.ts';
 import type { TelegraphedAttackConfig } from '../../data/types.ts';
-import type { CollisionWorld } from '../../engine/collision/CollisionWorld.ts';
+import {
+  DEFAULT_EXPLORER_COLLIDER,
+  type CollisionWorld,
+} from '../../engine/collision/CollisionWorld.ts';
+import type { EntityCollider } from '../../engine/collision/types.ts';
 import type { CombatController } from '../combat/CombatController.ts';
 import type { CombatTarget, CombatTargetTier } from '../combat/CombatTarget.ts';
 import type { DamageCalculationResult, TrainingDummySnapshot } from '../combat/CombatTypes.ts';
@@ -191,13 +195,13 @@ export class S04MonsterEntity implements CombatTarget {
   private attackHitDealt = false;
   private attackCooldownSec = 0.6;
   private telegraphProgress = 0;
-  private staggerAccum = 0;
   private stunOverrideSec = 0;
   private hitFlash = 0;
   private deathFadeSec = 0;
   private permanentlyDead = false;
   private seedPhase: number;
   private lastKnownGroundY: number;
+  private readonly collider: EntityCollider;
 
   constructor(options: S04MonsterEntityOptions) {
     const def = S04_ENEMY_DEFINITIONS[options.entry.speciesId];
@@ -215,6 +219,11 @@ export class S04MonsterEntity implements CombatTarget {
     this.hitRadius = def.hitRadius ?? 0.98;
     this.bodyRadius = def.bodyRadius ?? 0.65;
     this.hitHeight = def.hitHeight ?? 1.4;
+    this.collider = {
+      radius: Math.max(DEFAULT_EXPLORER_COLLIDER.radius, Math.min(1.15, this.bodyRadius)),
+      height: Math.max(DEFAULT_EXPLORER_COLLIDER.height, this.hitHeight),
+      stepUpHeight: DEFAULT_EXPLORER_COLLIDER.stepUpHeight,
+    };
     this.homePosition = { ...options.homePosition };
     this.position = { ...options.homePosition };
     this.lastKnownGroundY = options.homePosition.y;
@@ -318,14 +327,8 @@ export class S04MonsterEntity implements CombatTarget {
       false,
     );
 
-    this.staggerAccum += appliedDamage * (isHeavy ? 1.35 : 0.85);
-    if (this.staggerAccum >= this.tuning.staggerDamageThreshold) {
-      this.staggerAccum = 0;
-      this.transitionTo('Stagger');
-      this.attackSubPhase = 'idle';
-      this.activeAttack = null;
-      this.telegraphProgress = 0;
-    } else if (
+    // 已取消怪物失衡状态
+    if (
       this.aiState !== 'Stagger' &&
       (this.aiState !== 'Attack' || this.tuning.lightHitInterruptsAttack || isHeavy)
     ) {
@@ -345,7 +348,6 @@ export class S04MonsterEntity implements CombatTarget {
         ? Math.max(0, Math.max(this.tuning.staggerSec, this.stunOverrideSec) - this.stateTimeSec)
         : 0;
     this.stunOverrideSec = Math.max(remaining, durationSec);
-    this.staggerAccum = 0;
     this.attackSubPhase = 'idle';
     this.activeAttack = null;
     this.telegraphProgress = 0;
@@ -355,6 +357,36 @@ export class S04MonsterEntity implements CombatTarget {
 
   reset(): void {
     // 永久死亡正式怪，不响应木桩重置
+  }
+
+  finishDeathAnimation(): void {
+    if (this.permanentlyDead || this.aiState === 'Dead' || this.hp <= 0) {
+      this.hp = 0;
+      this.aiState = 'Dead';
+      this.permanentlyDead = true;
+      this.deathFadeSec = this.tuning.deathAnimSec;
+      this.activeAttack = null;
+      this.attackSubPhase = 'idle';
+      this.attackHitDealt = false;
+      this.telegraphProgress = 0;
+    }
+  }
+
+  resetAliveToHome(): void {
+    if (!this.isAlive() || this.permanentlyDead) return;
+    this.hp = this.maxHp;
+    this.position.x = this.homePosition.x;
+    this.position.y = this.homePosition.y;
+    this.position.z = this.homePosition.z;
+    this.lastKnownGroundY = this.homePosition.y;
+    this.attackSubPhase = 'idle';
+    this.activeAttack = null;
+    this.attackHitDealt = false;
+    this.attackCooldownSec = 0.6;
+    this.telegraphProgress = 0;
+    this.stunOverrideSec = 0;
+    this.hitFlash = 0;
+    this.transitionTo('Idle');
   }
 
   stepAI(ctx: S04AIStepContext): void {
@@ -493,7 +525,6 @@ export class S04MonsterEntity implements CombatTarget {
         );
         if (dHome < 0.75) {
           this.hp = Math.min(this.maxHp, Math.round(this.hp + this.maxHp * 0.25));
-          this.staggerAccum = 0;
           this.transitionTo('Idle');
           break;
         }
@@ -642,9 +673,12 @@ export class S04MonsterEntity implements CombatTarget {
     const resolved = collisionWorld.resolveHorizontalMovement(
       this.position,
       { x: nx, z: nz },
-      undefined,
+      this.collider,
       { ignoreActorId: this.id },
     );
+    // 禁止怪物踏上狭窄木栈道/悬空桥面或陡降落差边缘，避免浮空或跌落崖边
+    if (resolved.onDeckId !== null) return;
+    if (Math.abs(resolved.y - this.position.y) > 1.2) return;
     this.position.x = resolved.x;
     this.position.z = resolved.z;
     this.position.y = resolved.y;
@@ -652,6 +686,7 @@ export class S04MonsterEntity implements CombatTarget {
   }
 
   private transitionTo(next: EnemyAIState): void {
+    if (this.permanentlyDead || this.aiState === 'Dead') return;
     this.aiState = next;
     this.stateTimeSec = 0;
   }
@@ -673,8 +708,8 @@ export class S04MonsterEntity implements CombatTarget {
     let accentSpinRad = 0;
 
     if (this.speciesId === 'S04-MON-002') {
-      // 严格控制盘旋高度在 0.9–1.4m（模型高度叠加后 <= 1.8m，地面攻击稳定命中）
-      bobY = 1.15 + Math.sin(t * 3.0) * 0.25;
+      // 严格控制盘旋高度在 0.74–1.10m，视觉更贴近地面且近战挥砍稳定命中
+      bobY = 0.92 + Math.sin(t * 3.0) * 0.18;
       roll = Math.sin(t * 2.1) * 0.1;
     } else if (this.speciesId === 'S04-MON-003') {
       bobY = 0.08 + Math.sin(t * 2.6) * 0.08;

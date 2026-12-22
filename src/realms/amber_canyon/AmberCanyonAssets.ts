@@ -101,6 +101,21 @@ export function buildAmberCanyonPillarsMesh(textures: AmberCanyonTextureBundle):
       geo.rotateY(p.rotY);
     };
 
+    const clampWalkablePart = (geo: THREE.BufferGeometry, clearance = 0.32) => {
+      if (!p.walkable) return;
+      const pos = geo.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < pos.count; i += 1) {
+        const vx = pos.getX(i);
+        const vy = pos.getY(i);
+        const vz = pos.getZ(i);
+        const maxY = sampleAmberCanyonRenderedSurface(vx, vz) - clearance;
+        if (vy > maxY) {
+          pos.setY(i, maxY);
+        }
+      }
+      pos.needsUpdate = true;
+    };
+
     for (let t = 0; t < p.tiers; t += 1) {
       const f0 = t / p.tiers;
       const f1 = (t + 1) / p.tiers;
@@ -109,20 +124,22 @@ export function buildAmberCanyonPillarsMesh(textures: AmberCanyonTextureBundle):
       const recess = (t % 2 === 0 ? 1.04 : 0.93) + Math.sin(p.seed + t * 1.9) * 0.04;
       const rBot = 1.0 + (p.baseRadiusX / Math.max(1, p.topRadiusX) - 1.0) * (1.0 - f0);
       const rTop = 1.0 + (p.baseRadiusX / Math.max(1, p.topRadiusX) - 1.0) * (1.0 - f1);
-      const radialSegs = p.walkable ? 14 : 11;
+      const isWalkableTop = t === p.tiers - 1 && p.walkable;
+      const radialSegs = p.walkable ? (isWalkableTop ? 28 : 20) : 11;
 
-      // 最顶层留出安全净空（walkable 柱体顶部严格低于地形行走面 0.08m，绝不挡脚）
-      const segH = t === p.tiers - 1 && p.walkable ? Math.max(0.6, tierH - 0.1) : tierH * 1.05;
+      // 最顶层留出安全净空并取消多余顶盖（walkable 柱体外壳严格低于地形行走面，绝不穿模或挡脚）
+      const segH = isWalkableTop ? Math.max(0.6, tierH - 0.35) : tierH * 1.05;
       const cyl = new THREE.CylinderGeometry(
-        p.topRadiusX * rTop * recess * 0.96,
+        p.topRadiusX * rTop * recess * (isWalkableTop ? 0.92 : 0.96),
         p.topRadiusX * rBot * recess,
         segH,
         radialSegs,
-        1,
-        false,
+        isWalkableTop ? 2 : 1,
+        isWalkableTop,
       );
-      sculptEllipticRing(cyl, t * 1.3, 0.09);
+      sculptEllipticRing(cyl, t * 1.3, isWalkableTop ? 0.05 : 0.09);
       cyl.translate(p.x, yBottom + segH * 0.5, p.z);
+      clampWalkablePart(cyl, 0.35);
       cyl.computeVertexNormals();
 
       cTmp.set(palette[(t + Math.floor(p.seed * 3)) % palette.length]);
@@ -147,6 +164,7 @@ export function buildAmberCanyonPillarsMesh(textures: AmberCanyonTextureBundle):
         );
         sculptEllipticRing(ledge, t * 2.1 + 0.5, 0.075);
         ledge.translate(p.x, yBottom + tierH - ledgeH * 0.45, p.z);
+        clampWalkablePart(ledge, 0.35);
         ledge.computeVertexNormals();
 
         const ledgeCol = new THREE.Color('#EDBE7A').lerp(new THREE.Color('#C7793B'), 0.22);
@@ -155,10 +173,11 @@ export function buildAmberCanyonPillarsMesh(textures: AmberCanyonTextureBundle):
       }
     }
 
-    // 柱基锚定石裙与 3 组围绕柱腰的天然风蚀扶壁肋块（紧贴基座，不侵入顶盘通行区）
+    // 柱基锚定石裙与围绕柱腰的天然风蚀扶壁肋块（紧贴基座，不侵入顶盘通行区）
     const collar = new THREE.CylinderGeometry(p.baseRadiusX * 0.96, p.baseRadiusX * 1.12, 3.2, 12, 1, false);
     sculptEllipticRing(collar, 9.4, 0.11);
     collar.translate(p.x, baseBottom + 1.5, p.z);
+    clampWalkablePart(collar, 0.35);
     collar.computeVertexNormals();
     parts.push(normalizeForMerge(collar, new THREE.Color('#9D5C2E')));
     collar.dispose();
@@ -180,6 +199,7 @@ export function buildAmberCanyonPillarsMesh(textures: AmberCanyonTextureBundle):
       );
       rib.rotateY(ang);
       rib.translate(bx, baseBottom + bh * 0.5, bz);
+      clampWalkablePart(rib, 0.35);
       rib.computeVertexNormals();
       parts.push(normalizeForMerge(rib, new THREE.Color('#BD7037')));
       rib.dispose();

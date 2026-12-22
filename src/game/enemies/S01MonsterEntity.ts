@@ -256,7 +256,6 @@ export class S01MonsterEntity implements CombatTarget {
   private lostSightSec = 0;
   private forceReturnUntilHome = false;
 
-  private staggerAccumDamage = 0;
   private stunOverrideSec = 0;
   private lastDamage = 0;
   private hitFlashSec = 0;
@@ -391,7 +390,6 @@ export class S01MonsterEntity implements CombatTarget {
     this.position.y = ground ? ground.height : this.homePosition.y;
     this.position.z = this.homePosition.z;
     this.hp = this.maxHp;
-    this.staggerAccumDamage = 0;
     this.attackCooldownSec = 0;
     this.attackSubPhase = 'idle';
     this.attackHitDelivered = false;
@@ -457,17 +455,11 @@ export class S01MonsterEntity implements CombatTarget {
     }
 
     this.onSpawnBubblePopCb?.(this.position, false);
-    this.staggerAccumDamage += rawAmount;
     this.forceReturnUntilHome = false;
     this.lostSightSec = 0;
 
-    // 精英怪不会因单发重击无脑失衡，需累计足够韧性伤害
-    const canHeavyStagger = this.tier === 'normal' && isHeavy;
-    if (canHeavyStagger || this.staggerAccumDamage >= this.tuning.staggerDamageThreshold) {
-      this.staggerAccumDamage = 0;
-      this.cancelActiveAttack();
-      this.transitionTo('Stagger');
-    } else if (this.aiState !== 'Stagger') {
+    // 已取消怪物失衡状态
+    if (this.aiState !== 'Stagger') {
       if (this.aiState === 'Attack') {
         if (this.tuning.lightHitInterruptsAttack && this.attackSubPhase !== 'active') {
           this.cancelActiveAttack();
@@ -487,7 +479,6 @@ export class S01MonsterEntity implements CombatTarget {
         ? Math.max(0, Math.max(this.tuning.staggerSec, this.stunOverrideSec) - this.stateElapsedSec)
         : 0;
     this.stunOverrideSec = Math.max(remaining, durationSec);
-    this.staggerAccumDamage = 0;
     this.cancelActiveAttack();
     this.transitionTo('Stagger');
     this.updateVisualPose(0);
@@ -975,7 +966,6 @@ export class S01MonsterEntity implements CombatTarget {
 
     if (distFromHome <= 0.68) {
       this.hp = this.maxHp;
-      this.staggerAccumDamage = 0;
       this.forceReturnUntilHome = false;
       this.idleWaitDurationSec = this.computeNextIdleDuration();
       this.transitionTo('Idle');

@@ -56,7 +56,7 @@ export const S04_DRAKE_CONFIG = Object.freeze({
       telegraphSec: 0.72,
       activeSec: 0.24,
       recoverySec: 0.72,
-      damageMultiplier: 1.05,
+      damageMultiplier: 1.15,
       cooldownSec: 2.8,
       minPhase: 1 as DrakePhase,
     },
@@ -70,7 +70,7 @@ export const S04_DRAKE_CONFIG = Object.freeze({
       telegraphSec: 0.75,
       activeSec: 0.28,
       recoverySec: 0.85,
-      damageMultiplier: 1.15,
+      damageMultiplier: 1.24,
       cooldownSec: 3.3,
       minPhase: 1 as DrakePhase,
     },
@@ -84,7 +84,7 @@ export const S04_DRAKE_CONFIG = Object.freeze({
       telegraphSec: 0.9,
       activeSec: 0.3,
       recoverySec: 0.98,
-      damageMultiplier: 1.3,
+      damageMultiplier: 1.42,
       cooldownSec: 4.8,
       minPhase: 1 as DrakePhase,
     },
@@ -98,7 +98,7 @@ export const S04_DRAKE_CONFIG = Object.freeze({
       telegraphSec: 1.05,
       activeSec: 0.45,
       recoverySec: 1.12,
-      damageMultiplier: 1.4,
+      damageMultiplier: 1.54,
       cooldownSec: 6.0,
       minPhase: 1 as DrakePhase,
     },
@@ -112,7 +112,7 @@ export const S04_DRAKE_CONFIG = Object.freeze({
       telegraphSec: 1.25,
       activeSec: 0.6,
       recoverySec: 1.0,
-      damageMultiplier: 1.2,
+      damageMultiplier: 1.36,
       cooldownSec: 6.8,
       minPhase: 2 as DrakePhase,
     },
@@ -126,7 +126,7 @@ export const S04_DRAKE_CONFIG = Object.freeze({
       telegraphSec: 1.4,
       activeSec: 0.68,
       recoverySec: 1.15,
-      damageMultiplier: 1.48,
+      damageMultiplier: 1.74,
       cooldownSec: 8.2,
       minPhase: 2 as DrakePhase,
     },
@@ -420,6 +420,14 @@ export class S04Drake implements CombatTarget {
       }
       case 'Chase': {
         if (playerArenaDist > this.arenaRadius + 14) {
+          this.hp = this.maxHp;
+          this.phase = 1;
+          this.phase2Triggered = false;
+          this.phase3Triggered = false;
+          this.activeAttackId = null;
+          this.attackSubPhase = 'idle';
+          this.telegraphProgress = 0;
+          this.lastAttackId = null;
           this.transitionTo('Return');
           break;
         }
@@ -457,7 +465,10 @@ export class S04Drake implements CombatTarget {
       case 'Return': {
         const dCenter = Math.hypot(this.spawnPosition.x - this.position.x, this.spawnPosition.z - this.position.z);
         if (dCenter < 1.2) {
-          this.hp = Math.min(this.maxHp, this.hp + Math.round(this.maxHp * 0.1));
+          this.hp = this.maxHp;
+          this.phase = 1;
+          this.phase2Triggered = false;
+          this.phase3Triggered = false;
           this.transitionTo('Idle');
           break;
         }
@@ -737,7 +748,7 @@ export class S04Drake implements CombatTarget {
       telegraphRemainingSec,
       activeAttackRadius: spec?.radius ?? 0,
       isEnraged: this.phase >= 2,
-      isStaggered: this.aiState === 'Stagger',
+      isStaggered: false,
       isAwakening: this.aiState === 'Awakening',
       isPhaseTransitioning: this.aiState === 'PhaseTransition',
       isDefeated: this.aiState === 'Dead' || permanentlyDefeated,
@@ -745,6 +756,29 @@ export class S04Drake implements CombatTarget {
       position: { x: this.position.x, y: this.position.y, z: this.position.z },
       facingYaw: this.facingYaw,
     };
+  }
+
+  resetFullHpAndPhase(collisionWorld?: CollisionWorld | null): void {
+    if (this.aiState === 'Dormant' || this.aiState === 'Dead') return;
+    this.hp = this.maxHp;
+    this.lastDamage = 0;
+    this.phase = 1;
+    this.phase2Triggered = false;
+    this.phase3Triggered = false;
+    this.activeAttackId = null;
+    this.attackSubPhase = 'idle';
+    this.telegraphProgress = 0;
+    this.telegraphTotalSec = 0;
+    this.lastAttackId = null;
+    this.stunOverrideSec = 0;
+    this.globalGapSec = 0.85;
+    for (const id of ALL_DRAKE_ATTACK_IDS) this.cooldowns[id] = 0;
+    this.position.x = this.spawnPosition.x;
+    this.position.z = this.spawnPosition.z;
+    this.position.y = collisionWorld
+      ? collisionWorld.sampleGround(this.spawnPosition.x, this.spawnPosition.z, this.spawnPosition.y).height
+      : this.spawnPosition.y;
+    this.transitionTo('Idle');
   }
 
   dispose(): void {

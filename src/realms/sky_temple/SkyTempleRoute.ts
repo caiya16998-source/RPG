@@ -303,9 +303,9 @@ export const SKY_TEMPLE_CHECKPOINTS = [
   { id: 'cp_st_p1_ruins', name: '古神殿柱廊遗迹', position: { x: 0, y: 0.0, z: 102 } },
   { id: 'cp_st_stair_12', name: '远古升阶中台', position: { x: 0, y: 6.5, z: 55 } },
   { id: 'cp_st_p2_glyphs', name: '未知文明石刻圣域', position: { x: 0, y: 13.0, z: 3 } },
+  { id: 'cp_st_p2_north_terrace', name: '石刻圣域北台', position: { x: 0, y: 13.0, z: -24 } },
   { id: 'cp_st_stair_23', name: '最高圣域阶梯中台', position: { x: 0, y: 20.5, z: -51 } },
-  { id: 'cp_st_p3_gate', name: '白色空气屏障入口', position: { x: 0, y: 28.0, z: -82 } },
-  { id: 'cp_st_p3_sanctuary', name: '最终神殿中央圣域', position: { x: 0, y: 28.0, z: -120 } },
+  { id: 'cp_st_p3_gate', name: '白色空气屏障入口', position: { x: 0, y: 28.0, z: -80 } },
 ] as const;
 
 /**

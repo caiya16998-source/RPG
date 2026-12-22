@@ -6,8 +6,10 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  Download,
   Globe,
   Image as ImageIcon,
+  Layers,
   Maximize2,
   Search,
   Sparkles,
@@ -20,13 +22,17 @@ import {
   type ConceptArtEntry,
   type ConceptArtSceneCode,
 } from '../../docs/conceptArtCatalog.ts';
+import {
+  CHARACTER_ART_KIND_LABELS,
+  type CharacterArtAsset,
+} from '../../docs/characterArtGallery.ts';
 
 interface ConceptArtCenterProps {
   onBackToGame: () => void;
   onOpenDesignDocs?: () => void;
 }
 
-type StatusFilter = 'all' | 'pending' | 'completed' | 'boss';
+type StatusFilter = 'all' | 'completed' | 'pending' | 'boss' | 'late';
 
 async function copyTextSafe(text: string): Promise<boolean> {
   try {
@@ -53,14 +59,17 @@ async function copyTextSafe(text: string): Promise<boolean> {
   }
 }
 
+const LATE_SCENE_CODES = new Set<ConceptArtSceneCode>(['S06', 'S07', 'S08', 'S09', 'S10']);
+
 export function ConceptArtCenter({ onBackToGame, onOpenDesignDocs }: ConceptArtCenterProps) {
   const catalog = useMemo(() => buildConceptArtCatalog(), []);
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('pending');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [sceneFilter, setSceneFilter] = useState<'ALL' | ConceptArtSceneCode>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [copiedChecklist, setCopiedChecklist] = useState(false);
   const [previewItem, setPreviewItem] = useState<ConceptArtEntry | null>(null);
+  const [previewAssetIdx, setPreviewAssetIdx] = useState(0);
 
   const shareableUrl = useMemo(() => {
     if (typeof window === 'undefined') return '/concept-art';
@@ -72,11 +81,22 @@ export function ConceptArtCenter({ onBackToGame, onOpenDesignDocs }: ConceptArtC
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setPreviewItem(null);
+      } else if (e.key === 'ArrowRight' && previewItem.galleryAssets.length > 1) {
+        setPreviewAssetIdx((prev) => (prev + 1) % previewItem.galleryAssets.length);
+      } else if (e.key === 'ArrowLeft' && previewItem.galleryAssets.length > 1) {
+        setPreviewAssetIdx(
+          (prev) => (prev - 1 + previewItem.galleryAssets.length) % previewItem.galleryAssets.length,
+        );
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [previewItem]);
+
+  const lateEntriesCount = useMemo(
+    () => catalog.entries.filter((e) => LATE_SCENE_CODES.has(e.sceneCode)).length,
+    [catalog.entries],
+  );
 
   const filteredEntries = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -84,16 +104,29 @@ export function ConceptArtCenter({ onBackToGame, onOpenDesignDocs }: ConceptArtC
       if (statusFilter === 'completed' && entry.status !== 'completed') return false;
       if (statusFilter === 'pending' && entry.status !== 'pending') return false;
       if (statusFilter === 'boss' && entry.tier !== 'boss') return false;
+      if (statusFilter === 'late' && !LATE_SCENE_CODES.has(entry.sceneCode)) return false;
       if (sceneFilter !== 'ALL' && entry.sceneCode !== sceneFilter) return false;
       if (q) {
-        const hay = `${entry.code} ${entry.name} ${entry.species} ${entry.realmName} ${entry.visualBrief}`.toLowerCase();
+        const hay = `${entry.code} ${entry.name} ${entry.species} ${entry.realmName} ${entry.visualBrief} ${entry.attackNames.join(' ')}`.toLowerCase();
         return hay.includes(q);
       }
       return true;
     });
   }, [catalog.entries, statusFilter, sceneFilter, searchQuery]);
 
-  const progressPct = Math.round((catalog.totals.completed / Math.max(1, catalog.totals.total)) * 100);
+  const progressPct = Math.round(
+    (catalog.totals.completed / Math.max(1, catalog.totals.total)) * 100,
+  );
+
+  const openPreview = (entry: ConceptArtEntry, idx = 0) => {
+    setPreviewItem(entry);
+    setPreviewAssetIdx(idx);
+  };
+
+  const activePreviewAsset: CharacterArtAsset | null = useMemo(() => {
+    if (!previewItem || previewItem.galleryAssets.length === 0) return null;
+    return previewItem.galleryAssets[previewAssetIdx] ?? previewItem.galleryAssets[0] ?? null;
+  }, [previewItem, previewAssetIdx]);
 
   const handleCopyUrl = () => {
     void copyTextSafe(shareableUrl).then((ok) => {
@@ -126,14 +159,14 @@ export function ConceptArtCenter({ onBackToGame, onOpenDesignDocs }: ConceptArtC
             <div>
               <div className="flex items-center gap-2">
                 <h1 className="text-base sm:text-lg font-bold tracking-tight text-slate-900">
-                  《幻境之旅》怪物与 BOSS 概念图看板
+                  《幻境之旅》S01–S10 怪物与 BOSS 图鉴看板
                 </h1>
                 <span className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 tabular-nums">
-                  {catalog.totals.completed} / {catalog.totals.total} 已完成
+                  {catalog.totals.completed} / {catalog.totals.total} 已配图
                 </span>
               </div>
               <p className="hidden sm:block text-xs text-slate-500">
-                实时汇总 S01–S05 已实装怪物与首领三视图完成进度及待制作清单
+                全十境正式图鉴 · 实时关联 S01–S09 已实装怪物/首领数值与 S10 神殿守护神像（已归档 {catalog.totals.totalArtSheets} 张视觉资产）
               </p>
             </div>
           </div>
@@ -191,13 +224,13 @@ export function ConceptArtCenter({ onBackToGame, onOpenDesignDocs }: ConceptArtC
             <div className="space-y-2 max-w-2xl">
               <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700">
                 <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                基于当前工程 S01–S05 正式怪物/BOSS 名册统计
+                实时同步 S01–S09 全部 {catalog.totals.implementedEntries} 个实装怪物/首领 + S10 天空神殿图鉴档案
               </div>
               <h2 className="text-xl sm:text-2xl font-bold text-slate-900">
-                已完成 {catalog.totals.completed} 张，剩余 {catalog.totals.pending} 张待制作
+                全十境共收录 {catalog.totals.total} 个角色，已配图 {catalog.totals.completed} 个（{catalog.totals.totalArtSheets} 张原画资产）
               </h2>
               <p className="text-sm leading-relaxed text-slate-600">
-                当前工作区已归档 <strong>S01 湖泊秘境</strong> 全部 5 只普通/精英怪物的正侧背三视图；尚缺 <strong>S01 首领「深湖巨鳄」</strong> 与 <strong>S02–S05</strong> 全部 20 只怪物 + 4 只首领（共计 25 张）。
+                <strong>S06–S10</strong> 全部 37 个后期角色达成 <strong>100% 概念图覆盖</strong>；已实装后期四境 <strong>S06 冰冠堡垒</strong>、<strong>S07 碧海群岛</strong>、<strong>S08 星沙圣域</strong>与 <strong>S09 天空之境</strong>（32/32 角色 · 100 张资产）已全部达成全套满配，<strong>S10 天空神殿</strong>已完成 5/5 概念图及终局首领四件套。
               </p>
             </div>
 
@@ -212,7 +245,20 @@ export function ConceptArtCenter({ onBackToGame, onOpenDesignDocs }: ConceptArtC
                 ) : (
                   <Copy className="h-4 w-4" aria-hidden="true" />
                 )}
-                {copiedChecklist ? '已复制未制作清单' : '复制 25 张未制作清单'}
+                {copiedChecklist
+                  ? '已复制待补清单'
+                  : `复制 ${catalog.totals.pending} 个待补清单`}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setStatusFilter('late');
+                  setSceneFilter('ALL');
+                }}
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2 text-xs sm:text-sm font-semibold text-sky-800 hover:bg-sky-100 cursor-pointer"
+              >
+                <Layers className="h-4 w-4" aria-hidden="true" />
+                直达 S06–S10（{lateEntriesCount}）
               </button>
               <button
                 type="button"
@@ -223,7 +269,7 @@ export function ConceptArtCenter({ onBackToGame, onOpenDesignDocs }: ConceptArtC
                 className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs sm:text-sm font-semibold text-emerald-800 hover:bg-emerald-100 cursor-pointer"
               >
                 <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-                查看已完成 5 张
+                查看已配图 {catalog.totals.completed} 个
               </button>
             </div>
           </div>
@@ -231,9 +277,9 @@ export function ConceptArtCenter({ onBackToGame, onOpenDesignDocs }: ConceptArtC
           {/* 进度条 */}
           <div className="mt-5">
             <div className="mb-1.5 flex items-center justify-between text-xs font-medium text-slate-600 tabular-nums">
-              <span>概念图完成率</span>
+              <span>全十境图鉴配图覆盖率</span>
               <span>
-                {progressPct}%（{catalog.totals.completed} / {catalog.totals.total}）
+                {progressPct}%（{catalog.totals.completed} / {catalog.totals.total} 个角色 · {catalog.totals.totalArtSheets} 张图片）
               </span>
             </div>
             <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
@@ -247,41 +293,50 @@ export function ConceptArtCenter({ onBackToGame, onOpenDesignDocs }: ConceptArtC
           {/* 关键指标卡片 */}
           <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="rounded-xl border border-emerald-100 bg-emerald-50/70 p-3.5">
-              <div className="text-xs text-emerald-700 font-medium">已完成三视图</div>
+              <div className="text-xs text-emerald-700 font-medium">已归档配图角色</div>
               <div className="mt-1 text-2xl font-bold text-emerald-900 tabular-nums">
                 {catalog.totals.completed}
               </div>
-              <div className="mt-0.5 text-[11px] text-emerald-700/80">S01 普通 3 + 精英 2</div>
+              <div className="mt-0.5 text-[11px] text-emerald-700/80">
+                S01(5) + S06(8) + S07(8) + S08(8) + S09(8) + S10(5)
+              </div>
+            </div>
+            <div className="rounded-xl border border-sky-100 bg-sky-50/70 p-3.5">
+              <div className="text-xs text-sky-700 font-medium">已实装游戏战斗</div>
+              <div className="mt-1 text-2xl font-bold text-sky-900 tabular-nums">
+                {catalog.totals.implementedEntries}
+              </div>
+              <div className="mt-0.5 text-[11px] text-sky-700/80">
+                S01–S09 全部怪物与 9 只首领
+              </div>
             </div>
             <div className="rounded-xl border border-amber-100 bg-amber-50/70 p-3.5">
-              <div className="text-xs text-amber-700 font-medium">待制作普通怪</div>
+              <div className="text-xs text-amber-700 font-medium">待补原画角色</div>
               <div className="mt-1 text-2xl font-bold text-amber-900 tabular-nums">
-                {catalog.totals.pendingNormal}
+                {catalog.totals.pending}
               </div>
-              <div className="mt-0.5 text-[11px] text-amber-700/80">S02–S05 各 3 种</div>
-            </div>
-            <div className="rounded-xl border border-indigo-100 bg-indigo-50/70 p-3.5">
-              <div className="text-xs text-indigo-700 font-medium">待制作精英怪</div>
-              <div className="mt-1 text-2xl font-bold text-indigo-900 tabular-nums">
-                {catalog.totals.pendingElite}
+              <div className="mt-0.5 text-[11px] text-amber-700/80">
+                普通 {catalog.totals.pendingNormal} · 精英 {catalog.totals.pendingElite}
               </div>
-              <div className="mt-0.5 text-[11px] text-indigo-700/80">S02–S05 各 2 种</div>
             </div>
             <div className="rounded-xl border border-rose-100 bg-rose-50/70 p-3.5">
-              <div className="text-xs text-rose-700 font-medium">待制作 BOSS</div>
+              <div className="text-xs text-rose-700 font-medium">十境首领 BOSS</div>
               <div className="mt-1 text-2xl font-bold text-rose-900 tabular-nums">
-                {catalog.totals.pendingBoss}
+                {catalog.totals.totalBosses}
               </div>
-              <div className="mt-0.5 text-[11px] text-rose-700/80">S01–S05 全部 5 只</div>
+              <div className="mt-0.5 text-[11px] text-rose-700/80">
+                已配图 {catalog.totals.totalBosses - catalog.totals.pendingBoss} · 待补 {catalog.totals.pendingBoss}
+              </div>
             </div>
           </div>
         </section>
 
-        {/* 分场景进度条 */}
-        <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+        {/* 分场景进度矩阵（S01–S10 全部十个场景） */}
+        <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
           {catalog.scenes.map((scene) => {
             const active = sceneFilter === scene.sceneCode;
             const pct = Math.round((scene.completed / Math.max(1, scene.total)) * 100);
+            const allDone = scene.completed === scene.total;
             return (
               <button
                 key={scene.sceneCode}
@@ -301,20 +356,28 @@ export function ConceptArtCenter({ onBackToGame, onOpenDesignDocs }: ConceptArtC
                   </span>
                   <span
                     className={`text-[11px] font-semibold tabular-nums ${
-                      scene.completed > 0 ? 'text-emerald-700' : 'text-amber-700'
+                      allDone
+                        ? 'text-emerald-700'
+                        : scene.completed > 0
+                          ? 'text-sky-700'
+                          : 'text-amber-700'
                     }`}
                   >
                     {scene.completed}/{scene.total}
                   </span>
                 </div>
-                <div className="mt-1 text-[11px] text-slate-500 tabular-nums">
-                  Lv.{scene.recommendedLevel[0]}–{scene.recommendedLevel[1]} · 待补 {scene.pending} 张
+                <div className="mt-1 text-[11px] text-slate-500 tabular-nums truncate">
+                  Lv.{scene.recommendedLevel[0]}–{scene.recommendedLevel[1]} · {scene.implementationLabel}
                 </div>
                 <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
                   <div
                     style={{ width: `${pct}%` }}
                     className={`h-full rounded-full ${
-                      scene.completed > 0 ? 'bg-emerald-500' : 'bg-slate-200'
+                      allDone
+                        ? 'bg-emerald-500'
+                        : scene.completed > 0
+                          ? 'bg-sky-500'
+                          : 'bg-slate-200'
                     }`}
                   />
                 </div>
@@ -328,10 +391,11 @@ export function ConceptArtCenter({ onBackToGame, onOpenDesignDocs }: ConceptArtC
           <div className="flex flex-wrap items-center gap-1.5">
             {(
               [
-                { id: 'pending', label: `未制作 (${catalog.totals.pending})` },
-                { id: 'completed', label: `已完成 (${catalog.totals.completed})` },
-                { id: 'boss', label: `仅 BOSS (${catalog.totals.pendingBoss})` },
                 { id: 'all', label: `全部 (${catalog.totals.total})` },
+                { id: 'late', label: `S06–S10 图鉴 (${lateEntriesCount})` },
+                { id: 'completed', label: `已配图 (${catalog.totals.completed})` },
+                { id: 'pending', label: `待补原画 (${catalog.totals.pending})` },
+                { id: 'boss', label: `仅 BOSS (${catalog.totals.totalBosses})` },
               ] as const
             ).map((tab) => {
               const active = statusFilter === tab.id;
@@ -356,7 +420,7 @@ export function ConceptArtCenter({ onBackToGame, onOpenDesignDocs }: ConceptArtC
                 onClick={() => setSceneFilter('ALL')}
                 className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-medium text-sky-800 hover:bg-sky-100 cursor-pointer"
               >
-                筛选：{sceneFilter}
+                场景：{sceneFilter}
                 <X className="h-3 w-3" aria-hidden="true" />
               </button>
             )}
@@ -371,13 +435,13 @@ export function ConceptArtCenter({ onBackToGame, onOpenDesignDocs }: ConceptArtC
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="搜索编号、怪物名、物种或场景…"
+              placeholder="搜索编号、怪物名、技能或场景…"
               className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-400 focus:bg-white focus:outline-none"
             />
           </div>
         </section>
 
-        {/* 概念图卡片列表 */}
+        {/* 图鉴卡片列表 */}
         {filteredEntries.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-sm text-slate-500">
             没有匹配当前筛选条件的怪物或首领记录。
@@ -393,6 +457,12 @@ export function ConceptArtCenter({ onBackToGame, onOpenDesignDocs }: ConceptArtC
                   : entry.tier === 'elite'
                     ? 'border-indigo-200 bg-indigo-50 text-indigo-700'
                     : 'border-slate-200 bg-slate-100 text-slate-700';
+              const implBadge =
+                entry.implementationStatus === 'implemented'
+                  ? { label: '已实装', cls: 'border-emerald-200 bg-emerald-50 text-emerald-700' }
+                  : entry.implementationStatus === 'scene_entity'
+                    ? { label: '3D 实体已建', cls: 'border-sky-200 bg-sky-50 text-sky-700' }
+                    : { label: '终局规划', cls: 'border-amber-200 bg-amber-50 text-amber-700' };
 
               return (
                 <article
@@ -403,23 +473,24 @@ export function ConceptArtCenter({ onBackToGame, onOpenDesignDocs }: ConceptArtC
                   {entry.status === 'completed' && entry.imageUrl ? (
                     <button
                       type="button"
-                      onClick={() => setPreviewItem(entry)}
+                      onClick={() => openPreview(entry, 0)}
                       className="group relative aspect-video w-full overflow-hidden bg-slate-100 cursor-pointer text-left"
-                      aria-label={`放大查看 ${entry.name} 三视图`}
+                      aria-label={`放大查看 ${entry.name} 视觉设定图`}
                     >
                       <img
                         src={entry.imageUrl}
-                        alt={`${entry.code} ${entry.name} 三视图概念图`}
+                        alt={`${entry.code} ${entry.name} 视觉设定图`}
                         loading="lazy"
+                        referrerPolicy="no-referrer"
                         className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                       />
                       <span className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 rounded-md bg-emerald-600/90 px-2 py-0.5 text-[11px] font-semibold text-white shadow-sm">
                         <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                        已完成
+                        已归档 {entry.galleryAssets.length} 张
                       </span>
                       <span className="absolute right-2.5 bottom-2.5 inline-flex items-center gap-1 rounded-md bg-slate-900/75 px-2 py-1 text-[11px] font-medium text-white opacity-90 group-hover:opacity-100">
                         <Maximize2 className="h-3 w-3" aria-hidden="true" />
-                        点击放大
+                        {entry.galleryAssets.length > 1 ? '查看全套视图' : '点击放大'}
                       </span>
                     </button>
                   ) : (
@@ -430,11 +501,11 @@ export function ConceptArtCenter({ onBackToGame, onOpenDesignDocs }: ConceptArtC
                           : 'border-amber-200 bg-amber-50/45 text-amber-800'
                       }`}
                     >
-                      <div className="inline-flex items-center gap-1.5 rounded-full border border-current/20 bg-white/80 px-3 py-1 text-xs font-semibold">
+                      <div className="inline-flex items-center gap-1.5 rounded-lg border border-current/20 bg-white/85 px-3 py-1 text-xs font-semibold">
                         <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-                        待制作三视图概念图
+                        待补充概念图 / 三视图
                       </div>
-                      <p className="mt-2.5 text-[11px] leading-relaxed text-slate-600 line-clamp-2 max-w-[92%]">
+                      <p className="mt-2.5 text-[11px] leading-relaxed text-slate-600 line-clamp-3 max-w-[92%]">
                         {entry.visualBrief}
                       </p>
                     </div>
@@ -451,14 +522,21 @@ export function ConceptArtCenter({ onBackToGame, onOpenDesignDocs }: ConceptArtC
                         </div>
                         <h3 className="mt-0.5 text-base font-bold text-slate-900">{entry.name}</h3>
                       </div>
-                      <span
-                        className={`shrink-0 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${tierBadgeClass}`}
-                      >
-                        {tierLabel}
-                      </span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <span
+                          className={`rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${implBadge.cls}`}
+                        >
+                          {implBadge.label}
+                        </span>
+                        <span
+                          className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${tierBadgeClass}`}
+                        >
+                          {tierLabel}
+                        </span>
+                      </div>
                     </div>
 
-                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600 tabular-nums">
+                    <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-600 tabular-nums">
                       <span>{entry.species}</span>
                       <span className="text-slate-300">·</span>
                       <span>Lv.{entry.level}</span>
@@ -466,11 +544,34 @@ export function ConceptArtCenter({ onBackToGame, onOpenDesignDocs }: ConceptArtC
                       <span>配置 {entry.spawnCount} 只</span>
                     </div>
 
-                    <p className="mt-2 text-xs leading-relaxed text-slate-500">
-                      {entry.aspectNote}
-                    </p>
+                    {/* 多视图快捷切换标签 */}
+                    {entry.galleryAssets.length > 0 ? (
+                      <div className="mt-2.5 flex flex-wrap gap-1">
+                        {entry.galleryAssets.map((asset, idx) => (
+                          <button
+                            key={asset.id}
+                            type="button"
+                            onClick={() => openPreview(entry, idx)}
+                            className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-700 hover:border-sky-300 hover:bg-sky-50 hover:text-sky-800 cursor-pointer"
+                          >
+                            {CHARACTER_ART_KIND_LABELS[asset.kind]}
+                          </button>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="mt-2 text-xs leading-relaxed text-slate-500">
+                        {entry.aspectNote}
+                      </p>
+                    )}
 
-                    <div className="mt-auto border-t border-slate-100 pt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 tabular-nums">
+                    {/* 招式列表 */}
+                    {entry.attackNames.length > 0 && (
+                      <p className="mt-2 text-[11px] text-slate-500 truncate">
+                        招式：{entry.attackNames.join(' / ')}
+                      </p>
+                    )}
+
+                    <div className="mt-auto border-t border-slate-100 pt-3 mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 tabular-nums">
                       <span className="inline-flex items-center gap-1">
                         <Swords className="h-3 w-3 text-slate-400" aria-hidden="true" />
                         HP {entry.maxHp} / 攻 {entry.attack} / 防 {entry.defense}
@@ -486,37 +587,69 @@ export function ConceptArtCenter({ onBackToGame, onOpenDesignDocs }: ConceptArtC
           </section>
         )}
 
-        {/* S06-S10 后期预留场景说明 */}
+        {/* S06-S10 实装与图鉴接入总览 */}
         <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm">
-          <h2 className="text-base font-bold text-slate-900">
-            后续预留区域（S06–S10，暂未实装怪物与首领）
-          </h2>
-          <p className="mt-1 text-xs text-slate-500">
-            以下 5 个场景当前已完成 3D 地形探索与 BOSS 战场预留，怪物与首领将在后续阶段设计并纳入概念图清单。
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                S06–S10 后期区域实装与图鉴关联总览
+              </h2>
+              <p className="mt-1 text-xs text-slate-500">
+                S06–S09 已全部实装普通怪、递增精英怪与三阶段区域首领并直接绑定图鉴；S10 天空神殿已录入 4 尊守护神像与最终首领档案。点击任意卡片可筛选查看该场景图鉴。
+              </p>
+            </div>
+          </div>
           <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
             {catalog.reservedRealms.map((r) => (
-              <div
+              <button
                 key={r.realmId}
-                className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-3.5"
+                type="button"
+                onClick={() => {
+                  setStatusFilter('all');
+                  setSceneFilter(r.sceneCode);
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className={`rounded-xl border p-3.5 text-left transition-colors cursor-pointer ${
+                  r.implementedInGame
+                    ? 'border-emerald-200 bg-emerald-50/40 hover:border-emerald-400'
+                    : 'border-dashed border-slate-300 bg-slate-50/80 hover:border-sky-300'
+                }`}
               >
-                <div className="text-xs font-mono text-slate-500">{r.sceneCode}</div>
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-xs font-mono font-semibold text-slate-500">
+                    {r.sceneCode}
+                  </span>
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
+                      r.completedArtEntries === r.totalArtEntries
+                        ? 'bg-emerald-600 text-white'
+                        : r.completedArtEntries > 0
+                          ? 'bg-sky-100 text-sky-800'
+                          : 'bg-slate-200 text-slate-700'
+                    }`}
+                  >
+                    图鉴 {r.completedArtEntries}/{r.totalArtEntries}
+                  </span>
+                </div>
                 <div className="mt-0.5 text-sm font-bold text-slate-900">{r.realmName}</div>
+                <div className="mt-1 text-[11px] font-medium text-slate-700">
+                  首领：{r.bossName}
+                </div>
                 <div className="mt-1 text-[11px] leading-relaxed text-slate-500">
                   {r.statusLabel}
                 </div>
-              </div>
+              </button>
             ))}
           </div>
         </section>
       </main>
 
-      {/* 大图预览弹窗 */}
-      {previewItem && previewItem.imageUrl && (
+      {/* 大图预览弹窗（支持同角色多视图切换与下载） */}
+      {previewItem && activePreviewAsset && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label={`${previewItem.name} 三视图预览`}
+          aria-label={`${previewItem.name} 设定图预览`}
           onClick={() => setPreviewItem(null)}
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-xs"
         >
@@ -524,28 +657,67 @@ export function ConceptArtCenter({ onBackToGame, onOpenDesignDocs }: ConceptArtC
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-5xl overflow-hidden rounded-2xl bg-white shadow-2xl"
           >
-            <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3">
               <div>
                 <div className="text-xs font-mono text-slate-500">
-                  {previewItem.code} · {previewItem.realmName} · {previewItem.species}
+                  {previewItem.code} · {previewItem.realmName} · {previewItem.species} · HP{' '}
+                  {previewItem.maxHp} / 攻 {previewItem.attack} / 防 {previewItem.defense}
                 </div>
-                <div className="text-base font-bold text-slate-900">{previewItem.name}</div>
+                <div className="text-base font-bold text-slate-900">
+                  {previewItem.name} — {CHARACTER_ART_KIND_LABELS[activePreviewAsset.kind]}
+                </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setPreviewItem(null)}
-                aria-label="关闭大图预览"
-                className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer"
-              >
-                <X className="h-4.5 w-4.5" aria-hidden="true" />
-              </button>
+              <div className="flex items-center gap-2">
+                <a
+                  href={activePreviewAsset.url}
+                  download={activePreviewAsset.filename}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-700 hover:bg-sky-50 hover:text-sky-800"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  下载原图
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setPreviewItem(null)}
+                  aria-label="关闭大图预览"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer"
+                >
+                  <X className="h-4.5 w-4.5" aria-hidden="true" />
+                </button>
+              </div>
             </div>
+
+            {previewItem.galleryAssets.length > 1 && (
+              <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-100 bg-slate-50 px-4 py-2">
+                {previewItem.galleryAssets.map((asset, idx) => (
+                  <button
+                    key={asset.id}
+                    type="button"
+                    onClick={() => setPreviewAssetIdx(idx)}
+                    className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                      idx === previewAssetIdx
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {CHARACTER_ART_KIND_LABELS[asset.kind]}
+                  </button>
+                ))}
+              </div>
+            )}
+
             <div className="bg-slate-100 p-3">
               <img
-                src={previewItem.imageUrl}
-                alt={`${previewItem.code} ${previewItem.name} 三视图概念图`}
-                className="mx-auto max-h-[76vh] w-auto rounded-lg object-contain"
+                src={activePreviewAsset.url}
+                alt={`${previewItem.code} ${previewItem.name} ${CHARACTER_ART_KIND_LABELS[activePreviewAsset.kind]}`}
+                referrerPolicy="no-referrer"
+                className="mx-auto max-h-[70vh] w-auto rounded-lg object-contain"
               />
+              {activePreviewAsset.note && (
+                <p className="mt-2 text-center text-xs text-slate-600">
+                  {activePreviewAsset.note}
+                </p>
+              )}
             </div>
           </div>
         </div>

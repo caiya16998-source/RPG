@@ -4,16 +4,44 @@ import { S02_BOSS_DEFINITION, S02_ENEMY_DEFINITIONS } from '../data/s02Enemies.d
 import { S03_BOSS_DEFINITION, S03_ENEMY_DEFINITIONS } from '../data/s03Enemies.data.ts';
 import { S04_BOSS_DEFINITION, S04_ENEMY_DEFINITIONS } from '../data/s04Enemies.data.ts';
 import { S05_BOSS_DEFINITION, S05_ENEMY_DEFINITIONS } from '../data/s05Enemies.data.ts';
+import {
+  LATE_MONSTER_SPECIES,
+  LATE_REALM_BOSS_CONFIGS,
+  LATE_REALM_ROSTERS,
+  LATE_REALM_SPECIES_BY_REALM,
+  type LateBossConfig,
+  type LateMonsterSilhouette,
+  type LateMonsterSpeciesDef,
+  type LateRealmId,
+} from '../data/s06_09Enemies.data.ts';
 import type { EnemyDefinition, RealmId } from '../data/types.ts';
 import { S01_V2_EXPECTED_COUNTS } from '../game/enemies/s01RosterV2.ts';
 import { S02_EXPECTED_COUNTS } from '../game/enemies/s02Roster.ts';
 import { S03_EXPECTED_COUNTS } from '../game/enemies/s03Roster.ts';
 import { S04_EXPECTED_COUNTS } from '../game/enemies/s04Roster.ts';
 import { S05_EXPECTED_COUNTS } from '../game/enemies/s05Roster.ts';
+import { SKY_TEMPLE_GUARDIAN_SPECS } from '../realms/sky_temple/SkyTempleRoute.ts';
+import {
+  CHARACTER_ART_ASSETS,
+  CHARACTER_ART_KIND_LABELS,
+  type CharacterArtAsset,
+  type CharacterArtKind,
+} from './characterArtGallery.ts';
 
 export type ConceptArtStatus = 'completed' | 'pending';
-export type ConceptArtSceneCode = 'S01' | 'S02' | 'S03' | 'S04' | 'S05';
+export type ConceptArtSceneCode =
+  | 'S01'
+  | 'S02'
+  | 'S03'
+  | 'S04'
+  | 'S05'
+  | 'S06'
+  | 'S07'
+  | 'S08'
+  | 'S09'
+  | 'S10';
 export type ConceptArtTier = 'normal' | 'elite' | 'boss';
+export type ImplementationStatus = 'implemented' | 'scene_entity' | 'planned';
 
 export interface ConceptArtEntry {
   code: string;
@@ -24,6 +52,7 @@ export interface ConceptArtEntry {
   realmId: RealmId;
   realmName: string;
   tier: ConceptArtTier;
+  implementationStatus: ImplementationStatus;
   level: number;
   maxHp: number;
   attack: number;
@@ -32,6 +61,7 @@ export interface ConceptArtEntry {
   attackNames: string[];
   status: ConceptArtStatus;
   imageUrl?: string;
+  galleryAssets: readonly CharacterArtAsset[];
   aspectNote: string;
   plannedGlbPath: string;
   visualBrief: string;
@@ -42,20 +72,33 @@ export interface ConceptArtSceneSummary {
   realmId: RealmId;
   realmName: string;
   recommendedLevel: readonly [number, number];
+  implementationLabel: string;
+  implementedInGame: boolean;
   total: number;
   completed: number;
   pending: number;
   pendingMonsters: number;
   pendingBosses: number;
+  totalSpawnInstances: number;
+  eliteSpawnInstances: number;
+  bossName: string;
+  artAssetCount: number;
 }
 
 export interface ReservedRealmConceptNote {
   order: number;
-  sceneCode: string;
+  sceneCode: ConceptArtSceneCode;
   realmId: RealmId;
   realmName: string;
   subtitle: string;
   statusLabel: string;
+  implementedInGame: boolean;
+  monsterSpeciesCount: number;
+  totalSpawnCount: number;
+  eliteSpawnCount: number;
+  bossName: string;
+  completedArtEntries: number;
+  totalArtEntries: number;
 }
 
 export interface ConceptArtCatalog {
@@ -69,34 +112,53 @@ export interface ConceptArtCatalog {
     pendingNormal: number;
     pendingElite: number;
     pendingBoss: number;
+    totalBosses: number;
+    implementedEntries: number;
+    totalArtSheets: number;
   };
 }
 
-/** 当前工作区已归档完成的 5 张三视图概念图（均为 S01 湖泊秘境普通与精英怪物） */
-const COMPLETED_CONCEPT_ART: Readonly<Record<string, { imageUrl: string; aspectNote: string }>> = {
-  'S01-MON-001': {
-    imageUrl: '/assets/concept-art/s01_mon_001.jpg',
-    aspectNote: '正/侧/背三视图（高 1.1m，悬浮 0.45m）',
-  },
-  'S01-MON-002': {
-    imageUrl: '/assets/concept-art/s01_mon_002.jpg',
-    aspectNote: '正/侧/背三视图（苔甲水陆龟）',
-  },
-  'S01-MON-003': {
-    imageUrl: '/assets/concept-art/s01_mon_003.jpg',
-    aspectNote: '正/侧/背三视图（松林灵狐）',
-  },
-  'S01-ELITE-001': {
-    imageUrl: '/assets/concept-art/s01_elite_001.jpg',
-    aspectNote: '正/侧/背三视图（晶背岩龟守卫）',
-  },
-  'S01-ELITE-002': {
-    imageUrl: '/assets/concept-art/s01_elite_002.jpg',
-    aspectNote: '正/侧/背三视图（霜羽水鹭使者）',
-  },
+const ART_KIND_PRIORITY: readonly CharacterArtKind[] = [
+  'turnaround',
+  'concept',
+  'action',
+  'boss_phase',
+  'boss_skill',
+];
+
+const ASSETS_BY_CHARACTER_ID: ReadonlyMap<string, readonly CharacterArtAsset[]> = (() => {
+  const map = new Map<string, CharacterArtAsset[]>();
+  for (const asset of CHARACTER_ART_ASSETS) {
+    const bucket = map.get(asset.characterId) ?? [];
+    bucket.push(asset);
+    map.set(asset.characterId, bucket);
+  }
+  for (const list of map.values()) {
+    list.sort(
+      (a, b) => ART_KIND_PRIORITY.indexOf(a.kind) - ART_KIND_PRIORITY.indexOf(b.kind),
+    );
+  }
+  return map;
+})();
+
+const SILHOUETTE_SPECIES_LABEL: Readonly<Record<LateMonsterSilhouette, string>> = {
+  halberdier: '重甲长戟近卫',
+  wisp: '浮空元素灵体',
+  drake: '古骸双足魔龙',
+  knight: '重装禁卫骑士',
+  brute: '巨型强袭狂兽',
+  caster: '秘法奥术祭司',
+  duelist: '高速双刃剑士',
+  crab: '巨钳珊瑚甲壳兽',
+  tentacle: '深渊触须海魔',
 };
 
 const VISUAL_BRIEFS: Readonly<Record<string, string>> = {
+  'S01-MON-001': '湖泡精灵：半透明湖蓝水泡灵体，高 1.1m 悬浮 0.45m，缀有荷叶光翼与水滴核心。',
+  'S01-MON-002': '翠苔小壳龟：水陆两栖苔藓背甲幼龟，圆润青苔石壳与湖蓝蹼足。',
+  'S01-MON-003': '苍松风栗狐：敏捷松林灵狐，松绿背毛、蓬松栗色长尾与风纹耳羽。',
+  'S01-ELITE-001': '碧澜灵壳龟卫：晶背岩龟精英守卫，厚重海晶棱刺甲壳与翠蓝护盾光纹。',
+  'S01-ELITE-002': '雪映灵鹭使：高挑冰蓝水鹭精英使者，霜羽披翼与水月灵杖。',
   'S01-BOSS-001': '深湖巨鳄：湖心岛霸主，巨颚鳞甲、深水蓝青配色，体长庞大含三阶段预警辨识特征。',
   'S02-MON-001': '溪铃石蛙：青瓷圆润雨蛙，背部半透明水滴共鸣囊与鹅卵石纹肚皮。',
   'S02-MON-002': '虹沫锦鲤灵：悬浮水雾锦鲤精怪，流光水缎尾鳍与虹泡环绕。',
@@ -122,6 +184,48 @@ const VISUAL_BRIEFS: Readonly<Record<string, string>> = {
   'S05-ELITE-001': '冰骸骨龙卫：远古冰封巨骸兽，寒晶肋骨与冰戟长尾。',
   'S05-ELITE-002': '霜角冰狼王：极地精英兽王，巨型分叉冰角、厚实雪鬃与霜环气场。',
   'S05-BOSS-001': '冰川巨灵王：冰冠王庭巨兽霸主，厚重冰甲重拳与冰晶王冠轮廓。',
+  // S06 冰冠堡垒
+  'S06-MON-001': '冰冠戟卫兵：身披钴蓝寒铁板甲的堡垒长戟卫兵，持晶刃霜戟与冰冠面甲。',
+  'S06-MON-002': '冰晶侍魔灵：悬浮于堡垒回廊的棱晶寒魔，冰锥核心环绕半透明寒雾光环。',
+  'S06-MON-003': '霜烬骨龙：寒火驱动的远古冰骸幼龙，幽蓝胸腔炉火与霜晶翼骨。',
+  'S06-ELITE-001': '冰霜禁卫重骑：顶层禁卫重装骑士，持寒铁骑枪与重霜塔盾。',
+  'S06-ELITE-002': '寒狱缝合憎恶：冰狱巨型重甲构造体，双持霜裂战斧与冰链肩铠。',
+  'S06-ELITE-003': '冰冠秘法大祭司：宫廷寒霜秘法施法者，冰晶长袍、星冰冠冕与极寒法杖。',
+  'S06-ELITE-004': '霜刃宫廷剑圣：疾速双刃寒霜剑圣，霜蓝披风与对称弧形霜刃。',
+  'S06-BOSS-001': '永冬巫王：冰冠角斗场至高主宰，高耸冰晶王冠、永冬霜镰与三阶段绝对零度冰翼形态。',
+  // S07 碧海群岛
+  'S07-MON-001': '珊瑚甲壳蟹：背负赤橙与碧蓝珊瑚簇的巨钳海蟹，左钳托持珍珠水珠。',
+  'S07-MON-002': '珊岛巨魔：青碧皮肤与编发海藻冠的岛屿巨魔战士，手持珊瑚矛与贝边木盾。',
+  'S07-MON-003': '深潮触魔：靛蓝橙斑珊瑚冠多触须海魔，挥舞珊瑚法枝并环绕水流旋弧。',
+  'S07-ELITE-001': '赤礁重螯蟹王：猩红与鎏金涂装的巨型珊瑚蟹王，双巨螯覆盖厚重赤礁甲刺。',
+  'S07-ELITE-002': '沧澜潮灵卫：天蓝与碧青色重甲长戟潮灵卫，手持锋锐三叉戟护卫群岛。',
+  'S07-ELITE-003': '珍珠海妖祭司：青蓝、珍珠白与粉珊瑚配色的海妖施法祭司，吟唱潮汐圣咏。',
+  'S07-ELITE-004': '沉船礁锚巨灵：铁灰暗青重躯的沉船巨灵，挥舞附着荧光青蓝符文的巨型船锚。',
+  'S07-BOSS-001': '沧海神皇：碧海圣环台海洋霸主，鎏金珊瑚王冠、海皇三叉戟与三阶段怒涛神罚浪翼形态。',
+  // S08 星沙圣域
+  'S08-MON-001': '星金圣甲虫：琥珀鎏金甲壳与天蓝星核的沙漠圣甲虫，擅于星甲冲撞与耀金闪爆。',
+  'S08-MON-002': '沙丘澜蜥：沙金土黄双足砂蜥，脊背闪烁青蓝星纹，能喷吐灼热砂流。',
+  'S08-MON-003': '星墓木乃伊：米白绷带与青铜古甲木乃伊守卫，持曲刃与星砂咒环阻击来者。',
+  'S08-ELITE-001': '金字塔狮身守卫：鎏金奶白重躯的狮身守卫巨兽，眼瞳与胸口嵌天蓝星盘光束核心。',
+  'S08-ELITE-002': '幻砂妖姬：琥珀与深紫金边纱袍的沙漠法系妖姬，操控幻砂星梭与流沙星璇。',
+  'S08-ELITE-003': '青铜星盘执律官：古铜与亮青涂装的重装执律骑士，掌御旋转星盘战戟。',
+  'S08-ELITE-004': '炽沙胡狼战将：玄黑金甲橙焰配色的敏捷胡狼双刃战将，手持炽沙双弯刀。',
+  'S08-BOSS-001': '蚀星魔刃君：星碑圣殿广场星蚀君主，深靛青铜星图重甲、琥珀日蚀光轮与双持蚀星弯刃。',
+  // S09 天空之境
+  'S09-MON-001': '苍穹羽灵：天蓝与纯白金边浮空光羽灵体，释放光羽飞矢与苍穹风环。',
+  'S09-MON-002': '浮岩风鳐：蔚蓝冰白翠绿点缀的翼龙形浮空风鳐，擅长高空俯冲掠斩。',
+  'S09-MON-003': '圣云卫士：白金圣云轻甲长枪卫士，肩铠嵌天蓝羽翼纹饰与云雷长枪。',
+  'S09-ELITE-001': '风岚天羽鹫：白羽天蓝鎏金配色的猛禽巨鹫，挥动风暴裂爪与天羽飓风刃。',
+  'S09-ELITE-002': '云岭山岳巨人：灰岩白雪金纹的巨型山岳构装巨人，双拳凝聚云岩重击。',
+  'S09-ELITE-003': '天瀑圣琴织风者：靛蓝金白长袍的圣琴风律祭司，奏响音刃与天瀑和弦爆。',
+  'S09-ELITE-004': '穹顶雷戟天骑：宝蓝鎏金重甲雷戟天骑，挥舞落雷重戟与天骑雷环。',
+  'S09-BOSS-001': '雷霆山丘之王：天空神殿圣环广场霸主，风暴岩钢鎏金板甲、狮纹云肩甲与符文雷霆巨锤。',
+  // S10 天空神殿
+  'S10-ELITE-001': '北极星穹守护神像：矗立第三平台正北方的 17.5m 远古星穹巨像，当前已建 3D 静默实体。',
+  'S10-ELITE-002': '南曜圣门守护神像：镇守第三平台南侧白光门洞的 17.5m 远古巨像，当前已建 3D 静默实体。',
+  'S10-ELITE-003': '东辉创世守护神像：镇守圣环东翼的 17.5m 远古辉光巨像，当前已建 3D 静默实体。',
+  'S10-ELITE-004': '西冥时序守护神像：镇守圣环西翼的 17.5m 远古时序巨像，当前已建 3D 静默实体。',
+  'S10-BOSS-001': '创世穹顶圣主（规划中）：天空神殿中央创世圣环最终首领，与四尊守护神像共鸣的多阶段终局 BOSS。',
 };
 
 const GLB_FALLBACK_PATHS: Readonly<Record<string, string>> = {
@@ -133,6 +237,66 @@ const GLB_FALLBACK_PATHS: Readonly<Record<string, string>> = {
   'S01-BOSS-001': '/assets/models/lake_secret/deep_lake_crocodile.glb',
 };
 
+const LATE_REALM_META: Readonly<
+  Record<
+    LateRealmId,
+    {
+      sceneCode: ConceptArtSceneCode;
+      realmName: string;
+      bossCode: string;
+      normalLevel: number;
+      eliteLevel: number;
+      bossLevel: number;
+      folder: string;
+    }
+  >
+> = {
+  moonlit_marsh: {
+    sceneCode: 'S06',
+    realmName: '冰冠堡垒',
+    bossCode: 'S06-BOSS-001',
+    normalLevel: 17,
+    eliteLevel: 19,
+    bossLevel: 20,
+    folder: 'ice_crown_fortress',
+  },
+  coral_coast: {
+    sceneCode: 'S07',
+    realmName: '碧海群岛',
+    bossCode: 'S07-BOSS-001',
+    normalLevel: 20,
+    eliteLevel: 22,
+    bossLevel: 23,
+    folder: 'azure_sea_archipelago',
+  },
+  starlight_ruins: {
+    sceneCode: 'S08',
+    realmName: '星沙圣域',
+    bossCode: 'S08-BOSS-001',
+    normalLevel: 23,
+    eliteLevel: 25,
+    bossLevel: 26,
+    folder: 'stellar_dune_sanctuary',
+  },
+  sky_realm: {
+    sceneCode: 'S09',
+    realmName: '天空之境',
+    bossCode: 'S09-BOSS-001',
+    normalLevel: 26,
+    eliteLevel: 28,
+    bossLevel: 29,
+    folder: 'sky_realm',
+  },
+};
+
+function buildAspectNote(assets: readonly CharacterArtAsset[]): string {
+  if (assets.length === 0) {
+    return '待制作概念图 / 三视图 / 动作图（统一 3A 卡通 3D 设定标准）';
+  }
+  const labels = assets.map((a) => CHARACTER_ART_KIND_LABELS[a.kind]);
+  return `已归档 ${assets.length} 张：${labels.join(' · ')}`;
+}
+
 function toEntry(
   def: EnemyDefinition,
   sceneCode: ConceptArtSceneCode,
@@ -140,7 +304,8 @@ function toEntry(
   realmName: string,
   spawnCount: number,
 ): ConceptArtEntry {
-  const done = COMPLETED_CONCEPT_ART[code];
+  const galleryAssets = ASSETS_BY_CHARACTER_ID.get(code) ?? [];
+  const primaryAsset = galleryAssets[0];
   const tier: ConceptArtTier =
     def.kind === 'boss' || def.tier === 'boss'
       ? 'boss'
@@ -157,18 +322,155 @@ function toEntry(
     realmId: def.realmId,
     realmName,
     tier,
+    implementationStatus: 'implemented',
     level: def.level,
     maxHp: def.maxHp,
     attack: def.attack,
     defense: def.defense,
     spawnCount,
     attackNames: def.attacks.map((a) => a.name),
-    status: done ? 'completed' : 'pending',
-    imageUrl: done?.imageUrl,
-    aspectNote: done?.aspectNote ?? '待制作正/侧/背三视图（统一净白/浅灰背景）',
+    status: primaryAsset ? 'completed' : 'pending',
+    imageUrl: primaryAsset?.url,
+    galleryAssets,
+    aspectNote: buildAspectNote(galleryAssets),
     plannedGlbPath: def.plannedGlbPath ?? GLB_FALLBACK_PATHS[code] ?? '',
     visualBrief: VISUAL_BRIEFS[code] ?? `${def.name}（${def.species}）`,
   };
+}
+
+function toLateSpeciesEntry(
+  spec: LateMonsterSpeciesDef,
+  realmId: LateRealmId,
+  spawnCount: number,
+): ConceptArtEntry {
+  const meta = LATE_REALM_META[realmId];
+  const galleryAssets = ASSETS_BY_CHARACTER_ID.get(spec.speciesId) ?? [];
+  const primaryAsset = galleryAssets[0];
+  return {
+    code: spec.speciesId,
+    id: spec.speciesId.toLowerCase().replace(/-/g, '_'),
+    name: spec.name,
+    species: SILHOUETTE_SPECIES_LABEL[spec.silhouette],
+    sceneCode: meta.sceneCode,
+    realmId,
+    realmName: meta.realmName,
+    tier: spec.tier,
+    implementationStatus: 'implemented',
+    level: spec.tier === 'elite' ? meta.eliteLevel : meta.normalLevel,
+    maxHp: spec.maxHp,
+    attack: spec.attack,
+    defense: spec.defense,
+    spawnCount,
+    attackNames: spec.attacks.map((a) => a.name),
+    status: primaryAsset ? 'completed' : 'pending',
+    imageUrl: primaryAsset?.url,
+    galleryAssets,
+    aspectNote: buildAspectNote(galleryAssets),
+    plannedGlbPath: `/assets/models/${meta.folder}/${spec.speciesId.toLowerCase().replace(/-/g, '_')}.glb`,
+    visualBrief: VISUAL_BRIEFS[spec.speciesId] ?? `${spec.name}（${meta.realmName}实装怪物）`,
+  };
+}
+
+function toLateBossEntry(cfg: LateBossConfig): ConceptArtEntry {
+  const meta = LATE_REALM_META[cfg.realmId];
+  const galleryAssets = ASSETS_BY_CHARACTER_ID.get(meta.bossCode) ?? [];
+  const primaryAsset = galleryAssets[0];
+  return {
+    code: meta.bossCode,
+    id: cfg.id,
+    name: cfg.name,
+    species: `三阶段区域首领（${cfg.phase3Title.split('·')[1]?.trim() ?? '终阶觉醒'}）`,
+    sceneCode: meta.sceneCode,
+    realmId: cfg.realmId,
+    realmName: meta.realmName,
+    tier: 'boss',
+    implementationStatus: 'implemented',
+    level: meta.bossLevel,
+    maxHp: cfg.maxHp,
+    attack: cfg.attack,
+    defense: cfg.defense,
+    spawnCount: 1,
+    attackNames: cfg.attacks.map((a) => a.name),
+    status: primaryAsset ? 'completed' : 'pending',
+    imageUrl: primaryAsset?.url,
+    galleryAssets,
+    aspectNote: buildAspectNote(galleryAssets),
+    plannedGlbPath: `/assets/models/${meta.folder}/${cfg.id}.glb`,
+    visualBrief: VISUAL_BRIEFS[meta.bossCode] ?? `${cfg.name}（${meta.realmName}区域首领）`,
+  };
+}
+
+function buildLateRealmEntries(realmId: LateRealmId): ConceptArtEntry[] {
+  const roster = LATE_REALM_ROSTERS[realmId];
+  const countsBySpecies = new Map<string, number>();
+  for (const item of roster) {
+    countsBySpecies.set(item.speciesId, (countsBySpecies.get(item.speciesId) ?? 0) + 1);
+  }
+  const speciesIds = LATE_REALM_SPECIES_BY_REALM[realmId];
+  const monsterEntries = speciesIds.map((spId) =>
+    toLateSpeciesEntry(LATE_MONSTER_SPECIES[spId], realmId, countsBySpecies.get(spId) ?? 0),
+  );
+  const bossEntry = toLateBossEntry(LATE_REALM_BOSS_CONFIGS[realmId]);
+  return [...monsterEntries, bossEntry];
+}
+
+function buildS10Entries(): ConceptArtEntry[] {
+  const guardianEntries: ConceptArtEntry[] = SKY_TEMPLE_GUARDIAN_SPECS.map((g, idx) => {
+    const code = `S10-ELITE-00${idx + 1}`;
+    const galleryAssets = ASSETS_BY_CHARACTER_ID.get(code) ?? [];
+    const primaryAsset = galleryAssets[0];
+    return {
+      code,
+      id: g.id,
+      name: g.name,
+      species: `远古神殿守护巨像（高 ${g.height}m · 静默实体）`,
+      sceneCode: 'S10',
+      realmId: 'cloud_terrace',
+      realmName: '天空神殿',
+      tier: 'elite',
+      implementationStatus: 'scene_entity',
+      level: idx < 2 ? 28 : 29,
+      maxHp: 3200,
+      attack: 480,
+      defense: 140,
+      spawnCount: 1,
+      attackNames: ['星穹圣光柱', '远古巨像重压'],
+      status: primaryAsset ? 'completed' : 'pending',
+      imageUrl: primaryAsset?.url,
+      galleryAssets,
+      aspectNote: buildAspectNote(galleryAssets),
+      plannedGlbPath: g.glbPath,
+      visualBrief: VISUAL_BRIEFS[code] ?? `${g.name}（天空神殿守护巨像）`,
+    };
+  });
+
+  const bossCode = 'S10-BOSS-001';
+  const bossAssets = ASSETS_BY_CHARACTER_ID.get(bossCode) ?? [];
+  const finalBossEntry: ConceptArtEntry = {
+    code: bossCode,
+    id: 'sky_temple_final_boss',
+    name: '创世穹顶圣主',
+    species: '天空神殿终局首领（待实装战斗）',
+    sceneCode: 'S10',
+    realmId: 'cloud_terrace',
+    realmName: '天空神殿',
+    tier: 'boss',
+    implementationStatus: 'planned',
+    level: 30,
+    maxHp: 24000,
+    attack: 1450,
+    defense: 225,
+    spawnCount: 1,
+    attackNames: ['创世圣环裁决', '四像星穹共鸣', '宇宙穹顶崩落'],
+    status: bossAssets[0] ? 'completed' : 'pending',
+    imageUrl: bossAssets[0]?.url,
+    galleryAssets: bossAssets,
+    aspectNote: buildAspectNote(bossAssets),
+    plannedGlbPath: '/assets/models/sky_temple/sky_temple_final_boss.glb',
+    visualBrief: VISUAL_BRIEFS[bossCode],
+  };
+
+  return [...guardianEntries, finalBossEntry];
 }
 
 export function buildConceptArtCatalog(): ConceptArtCatalog {
@@ -209,50 +511,102 @@ export function buildConceptArtCatalog(): ConceptArtCatalog {
     toEntry(S05_BOSS_DEFINITION, 'S05', 'S05-BOSS-001', '冰雪王国', 1),
   ];
 
-  const entries = [...s01Entries, ...s02Entries, ...s03Entries, ...s04Entries, ...s05Entries];
+  const s06Entries = buildLateRealmEntries('moonlit_marsh');
+  const s07Entries = buildLateRealmEntries('coral_coast');
+  const s08Entries = buildLateRealmEntries('starlight_ruins');
+  const s09Entries = buildLateRealmEntries('sky_realm');
+  const s10Entries = buildS10Entries();
+
+  const entries = [
+    ...s01Entries,
+    ...s02Entries,
+    ...s03Entries,
+    ...s04Entries,
+    ...s05Entries,
+    ...s06Entries,
+    ...s07Entries,
+    ...s08Entries,
+    ...s09Entries,
+    ...s10Entries,
+  ];
 
   const sceneGroups: Array<{
     sceneCode: ConceptArtSceneCode;
     realmId: RealmId;
     realmName: string;
+    implementedInGame: boolean;
+    implementationLabel: string;
     list: ConceptArtEntry[];
   }> = [
-    { sceneCode: 'S01', realmId: 'lake_secret', realmName: '湖泊秘境', list: s01Entries },
-    { sceneCode: 'S02', realmId: 'whisper_meadow', realmName: '天瀑山谷', list: s02Entries },
-    { sceneCode: 'S03', realmId: 'crystal_grove', realmName: '晶露森林', list: s03Entries },
-    { sceneCode: 'S04', realmId: 'amber_canyon', realmName: '琥珀风谷', list: s04Entries },
-    { sceneCode: 'S05', realmId: 'frost_mirror', realmName: '冰雪王国', list: s05Entries },
+    { sceneCode: 'S01', realmId: 'lake_secret', realmName: '湖泊秘境', implementedInGame: true, implementationLabel: '已实装战斗与首领', list: s01Entries },
+    { sceneCode: 'S02', realmId: 'whisper_meadow', realmName: '天瀑山谷', implementedInGame: true, implementationLabel: '已实装战斗与首领', list: s02Entries },
+    { sceneCode: 'S03', realmId: 'crystal_grove', realmName: '晶露森林', implementedInGame: true, implementationLabel: '已实装战斗与首领', list: s03Entries },
+    { sceneCode: 'S04', realmId: 'amber_canyon', realmName: '琥珀风谷', implementedInGame: true, implementationLabel: '已实装战斗与首领', list: s04Entries },
+    { sceneCode: 'S05', realmId: 'frost_mirror', realmName: '冰雪王国', implementedInGame: true, implementationLabel: '已实装战斗与首领', list: s05Entries },
+    { sceneCode: 'S06', realmId: 'moonlit_marsh', realmName: '冰冠堡垒', implementedInGame: true, implementationLabel: '已实装 36 怪 + 永冬巫王', list: s06Entries },
+    { sceneCode: 'S07', realmId: 'coral_coast', realmName: '碧海群岛', implementedInGame: true, implementationLabel: '已实装 38 怪 + 沧海神皇', list: s07Entries },
+    { sceneCode: 'S08', realmId: 'starlight_ruins', realmName: '星沙圣域', implementedInGame: true, implementationLabel: '已实装 40 怪 + 蚀星魔刃君', list: s08Entries },
+    { sceneCode: 'S09', realmId: 'sky_realm', realmName: '天空之境', implementedInGame: true, implementationLabel: '已实装 42 怪 + 雷霆山丘之王', list: s09Entries },
+    { sceneCode: 'S10', realmId: 'cloud_terrace', realmName: '天空神殿', implementedInGame: false, implementationLabel: '已建 4 尊神像 · 最终首领规划中', list: s10Entries },
   ];
 
-  const scenes: ConceptArtSceneSummary[] = sceneGroups.map(({ sceneCode, realmId, realmName, list }) => {
-    const realm = DREAMLAND_REALMS.find((r) => r.id === realmId);
-    const completed = list.filter((e) => e.status === 'completed').length;
-    const pendingItems = list.filter((e) => e.status === 'pending');
-    return {
-      sceneCode,
-      realmId,
-      realmName,
-      recommendedLevel: realm?.recommendedLevel ?? [1, 5],
-      total: list.length,
-      completed,
-      pending: pendingItems.length,
-      pendingMonsters: pendingItems.filter((e) => e.tier !== 'boss').length,
-      pendingBosses: pendingItems.filter((e) => e.tier === 'boss').length,
-    };
-  });
+  const scenes: ConceptArtSceneSummary[] = sceneGroups.map(
+    ({ sceneCode, realmId, realmName, implementedInGame, implementationLabel, list }) => {
+      const realm = DREAMLAND_REALMS.find((r) => r.id === realmId);
+      const completed = list.filter((e) => e.status === 'completed').length;
+      const pendingItems = list.filter((e) => e.status === 'pending');
+      const totalSpawnInstances = list
+        .filter((e) => e.tier !== 'boss')
+        .reduce((sum, e) => sum + e.spawnCount, 0);
+      const eliteSpawnInstances = list
+        .filter((e) => e.tier === 'elite')
+        .reduce((sum, e) => sum + e.spawnCount, 0);
+      const bossEntry = list.find((e) => e.tier === 'boss');
+      const artAssetCount = list.reduce((sum, e) => sum + e.galleryAssets.length, 0);
+
+      return {
+        sceneCode,
+        realmId,
+        realmName,
+        recommendedLevel: realm?.recommendedLevel ?? [1, 5],
+        implementationLabel,
+        implementedInGame,
+        total: list.length,
+        completed,
+        pending: pendingItems.length,
+        pendingMonsters: pendingItems.filter((e) => e.tier !== 'boss').length,
+        pendingBosses: pendingItems.filter((e) => e.tier === 'boss').length,
+        totalSpawnInstances,
+        eliteSpawnInstances,
+        bossName: bossEntry?.name ?? '',
+        artAssetCount,
+      };
+    },
+  );
 
   const reservedRealms: ReservedRealmConceptNote[] = DREAMLAND_REALMS.filter((r) => r.order >= 6).map(
-    (realm) => ({
-      order: realm.order,
-      sceneCode: `S${String(realm.order).padStart(2, '0')}`,
-      realmId: realm.id,
-      realmName: realm.name,
-      subtitle: realm.subtitle,
-      statusLabel:
-        realm.order === 10
-          ? '已建天空神殿 3D 场景与四尊静默守护神像，最终 BOSS 待后续接入'
-          : '已建 3D 探索场景与 BOSS 战场预留，怪物与首领待后续设计接入',
-    }),
+    (realm) => {
+      const sc = `S${String(realm.order).padStart(2, '0')}` as ConceptArtSceneCode;
+      const summary = scenes.find((s) => s.sceneCode === sc)!;
+      return {
+        order: realm.order,
+        sceneCode: sc,
+        realmId: realm.id,
+        realmName: realm.name,
+        subtitle: realm.subtitle,
+        statusLabel:
+          realm.order === 10
+            ? '已建 3D 天空神殿与 4 尊静默守护神像，最终首领「创世穹顶圣主」已纳入图鉴规划'
+            : `已实装 ${summary.totalSpawnInstances} 只怪物（含 ${summary.eliteSpawnInstances} 只精英）+ 首领「${summary.bossName}」，并已关联图鉴`,
+        implementedInGame: summary.implementedInGame,
+        monsterSpeciesCount: summary.total - 1,
+        totalSpawnCount: summary.totalSpawnInstances,
+        eliteSpawnCount: summary.eliteSpawnInstances,
+        bossName: summary.bossName,
+        completedArtEntries: summary.completed,
+        totalArtEntries: summary.total,
+      };
+    },
   );
 
   const completed = entries.filter((e) => e.status === 'completed').length;
@@ -269,13 +623,16 @@ export function buildConceptArtCatalog(): ConceptArtCatalog {
       pendingNormal: pendingItems.filter((e) => e.tier === 'normal').length,
       pendingElite: pendingItems.filter((e) => e.tier === 'elite').length,
       pendingBoss: pendingItems.filter((e) => e.tier === 'boss').length,
+      totalBosses: entries.filter((e) => e.tier === 'boss').length,
+      implementedEntries: entries.filter((e) => e.implementationStatus === 'implemented').length,
+      totalArtSheets: CHARACTER_ART_ASSETS.length,
     },
   };
 }
 
 export function formatPendingChecklistText(catalog: ConceptArtCatalog): string {
   const lines: string[] = [
-    `《幻境之旅》未制作概念图清单（已完成 ${catalog.totals.completed}/${catalog.totals.total}，剩余 ${catalog.totals.pending} 张）`,
+    `《幻境之旅》S01–S10 未制作概念图清单（已完成 ${catalog.totals.completed}/${catalog.totals.total} 个角色，剩余 ${catalog.totals.pending} 个待补原画）`,
     '',
   ];
   for (const scene of catalog.scenes) {
@@ -283,7 +640,7 @@ export function formatPendingChecklistText(catalog: ConceptArtCatalog): string {
       (e) => e.sceneCode === scene.sceneCode && e.status === 'pending',
     );
     if (pendingInScene.length === 0) continue;
-    lines.push(`【${scene.sceneCode} ${scene.realmName}】待制作 ${pendingInScene.length} 张：`);
+    lines.push(`【${scene.sceneCode} ${scene.realmName}】待制作 ${pendingInScene.length} 个角色：`);
     for (const item of pendingInScene) {
       const tierLabel = item.tier === 'boss' ? 'BOSS' : item.tier === 'elite' ? '精英' : '普通';
       lines.push(`- ${item.code} ${item.name}（${tierLabel} · Lv.${item.level} · ${item.species}）`);

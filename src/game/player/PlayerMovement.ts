@@ -33,17 +33,17 @@ export interface PlayerMovementConfig {
 
 /**
  * 集中式主角闪避与突刺冲锋机动配置：
- * - 初版纯闪避位移约 2.94m，二版提升至 ~4.76m（1.62×），现进一步提升 +50% 至 ~7.14m（约 2.43× 基线）；
+ * - 初版纯闪避位移约 2.94m，二版提升至 ~4.76m，三版提升至 ~7.14m，现按要求将闪避与突刺距离翻倍至 ~14.3m（2.0×）；
  * - 技能 2「突刺」冲锋位移严格复用同一套速度曲线与位移距离，保证闪避与突刺位移 1:1 等距；
  * - 三段速度曲线：起手快速加速冲出 → 中段高速滑步 → 尾段平滑减速收势，无漂移卡顿；
  * - 严格保持：无无敌帧、无精力条、不穿透地形/障碍/深水/怪物/BOSS、PC Shift 与手机闪避完全一致。
  */
 export const DODGE_MOBILITY_CONFIG = {
   baselineDistanceMeters: 2.94,
-  previousDistanceMeters: 4.76,
-  distanceMultiplier: 2.43,
-  dodgeSpeed: 21.85,
-  dodgeDurationSec: 0.34,
+  previousDistanceMeters: 7.14,
+  distanceMultiplier: 4.86,
+  dodgeSpeed: 33.77,
+  dodgeDurationSec: 0.44,
   dodgeCooldownSec: 0.42,
   launchEndProgress: 0.14,
   cruiseEndProgress: 0.68,
@@ -546,17 +546,57 @@ export class PlayerMovement {
       }
     }
 
-    // 5. 水平碰撞解析（始终经由 CollisionWorld，闪避与跳跃也绝不穿透障碍/护栏/深水）
+    // 5. 水平碰撞解析（始终经由 CollisionWorld，高速闪避/突刺采用子步进防穿墙/穿怪/穿深水）
     const prevX = this.pos.x;
     const prevZ = this.pos.z;
-    const desiredX = prevX + this.vel.x * dt;
-    const desiredZ = prevZ + this.vel.z * dt;
+    const totalDx = this.vel.x * dt;
+    const totalDz = this.vel.z * dt;
+    const totalDist = Math.hypot(totalDx, totalDz);
+    const maxMicroStep = 0.35;
+    const subSteps =
+      totalDist > maxMicroStep ? Math.min(8, Math.ceil(totalDist / maxMicroStep)) : 1;
+    const stepDx = totalDx / subSteps;
+    const stepDz = totalDz / subSteps;
 
-    const resolved = collisionWorld.resolveHorizontalMovement(
-      { x: this.pos.x, y: this.pos.y, z: this.pos.z },
-      { x: desiredX, z: desiredZ },
+    let curX = prevX;
+    let curY = this.pos.y;
+    let curZ = prevZ;
+    let resolved = collisionWorld.resolveHorizontalMovement(
+      { x: curX, y: curY, z: curZ },
+      { x: curX + stepDx, z: curZ + stepDz },
       cfg.collider,
     );
+    curX = resolved.x;
+    curZ = resolved.z;
+    if (this.grounded) {
+      const hDiff = curY - resolved.y;
+      if (hDiff <= cfg.stepDownHeight && hDiff >= -cfg.collider.stepUpHeight - 0.15) {
+        curY = resolved.y;
+      }
+    }
+    for (let s = 1; s < subSteps; s += 1) {
+      const stepBeforeX = curX;
+      const stepBeforeZ = curZ;
+      resolved = collisionWorld.resolveHorizontalMovement(
+        { x: curX, y: curY, z: curZ },
+        { x: curX + stepDx, z: curZ + stepDz },
+        cfg.collider,
+      );
+      curX = resolved.x;
+      curZ = resolved.z;
+      if (this.grounded) {
+        const hDiff = curY - resolved.y;
+        if (hDiff <= cfg.stepDownHeight && hDiff >= -cfg.collider.stepUpHeight - 0.15) {
+          curY = resolved.y;
+        }
+      }
+      if (
+        resolved.blockedBy !== 'none' &&
+        Math.hypot(curX - stepBeforeX, curZ - stepBeforeZ) < 0.01
+      ) {
+        break;
+      }
+    }
 
     this.pos.x = resolved.x;
     this.pos.z = resolved.z;

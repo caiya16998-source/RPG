@@ -25,7 +25,7 @@ const ICE_CROWN_FORTRESS_CHECKPOINTS: readonly RealmCheckpointEntry[] = [
   { id: 'cp_ic_f2_gallery', name: '2F 王室长廊', position: { x: 0, y: FLOOR_HEIGHTS.F2, z: 30 } },
   { id: 'cp_ic_f3_hall', name: '3F 中央十字大厅', position: { x: 0, y: FLOOR_HEIGHTS.F3, z: 0 } },
   { id: 'cp_ic_f4_observatory', name: '4F 天空观星台', position: { x: 0, y: FLOOR_HEIGHTS.F4, z: 8 } },
-  { id: 'cp_ic_f5_arena_gate', name: '5F 冰冠角斗场入口', position: { x: 24, y: FLOOR_HEIGHTS.F5, z: 1.5 } },
+  { id: 'cp_ic_f4_crown_stair', name: '4F 冰冠旋梯前厅', position: { x: 32, y: FLOOR_HEIGHTS.F4, z: -2 } },
 ];
 
 export const REALM_CHECKPOINTS: Readonly<Record<RealmId, readonly RealmCheckpointEntry[]>> = {

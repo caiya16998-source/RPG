@@ -1,17 +1,9 @@
 import * as THREE from 'three';
 
-interface SparkMote {
-  mesh: THREE.Mesh;
-  angleOffset: number;
-  radius: number;
-  phase: number;
-  speed: number;
-}
-
 /**
  * 主角持续性主动增益 3D 视觉特效（零每帧对象分配，随主角位置实时跟随）：
  * 1. 坚毅（damage_reduction）：半透明白色护体能量气泡 + 3 面环绕旋转的发光蓝色圣盾；
- * 2. 狂暴（double_damage）：周身散发的金黄色斗气光芒（内层金辉光晕、金焰流光柱、地面金纹光环与上升金芒粒子）。
+ * 2. 狂暴（double_damage）：半透明浅红护体能量气泡 + 1 把环绕旋转的深红锻钢长剑。
  */
 export class HeroBuffVfx {
   public readonly root = new THREE.Group();
@@ -24,13 +16,11 @@ export class HeroBuffVfx {
   private readonly fortitudeShields: THREE.Group[] = [];
 
   private readonly berserkGroup = new THREE.Group();
-  private readonly berserkCoreShell: THREE.Mesh;
-  private readonly berserkCoreMat: THREE.MeshBasicMaterial;
-  private readonly berserkAuraColumn: THREE.Mesh;
-  private readonly berserkColumnMat: THREE.MeshBasicMaterial;
-  private readonly berserkGroundHalo: THREE.Mesh;
-  private readonly berserkGroundMat: THREE.MeshBasicMaterial;
-  private readonly berserkSparks: SparkMote[] = [];
+  private readonly berserkBubble: THREE.Mesh;
+  private readonly berserkBubbleMat: THREE.MeshStandardMaterial;
+  private readonly berserkEquatorRing: THREE.Mesh;
+  private readonly berserkOrbitRing = new THREE.Group();
+  private readonly berserkSword = new THREE.Group();
 
   private readonly ownedGeometries: THREE.BufferGeometry[] = [];
   private readonly ownedMaterials: THREE.Material[] = [];
@@ -60,6 +50,7 @@ export class HeroBuffVfx {
     });
     this.ownedMaterials.push(this.fortitudeBubbleMat);
     this.fortitudeBubble = new THREE.Mesh(bubbleGeo, this.fortitudeBubbleMat);
+    this.fortitudeBubble.name = 'fortitude_bubble';
     this.fortitudeBubble.position.set(0, 0.92, 0);
     this.fortitudeBubble.renderOrder = 14;
     this.fortitudeGroup.add(this.fortitudeBubble);
@@ -151,85 +142,152 @@ export class HeroBuffVfx {
     this.fortitudeGroup.add(this.fortitudeOrbitRing);
     this.root.add(this.fortitudeGroup);
 
-    // ── 2. 狂暴：周身散发金黄光芒 ────────────────────────────────────────────
+    // ── 2. 狂暴（暴击增益）：浅红能量气泡 + 一把环绕旋转的深红长剑 ─────────────
     this.berserkGroup.name = 'hero_berserk_vfx';
     this.berserkGroup.visible = false;
 
-    const coreGeo = new THREE.SphereGeometry(0.62, 20, 14);
-    this.ownedGeometries.push(coreGeo);
-    this.berserkCoreMat = new THREE.MeshBasicMaterial({
-      color: 0xfde047,
+    // 浅红半透明气泡（半径略大于坚毅 0.96，双增益并存时层次分明无重影闪烁）
+    const berserkBubbleGeo = new THREE.SphereGeometry(1.03, 26, 18);
+    this.ownedGeometries.push(berserkBubbleGeo);
+    this.berserkBubbleMat = new THREE.MeshStandardMaterial({
+      color: 0xffb4b4,
+      emissive: 0xf87171,
+      emissiveIntensity: 0.56,
+      roughness: 0.1,
+      metalness: 0.05,
       transparent: true,
-      opacity: 0.34,
-      blending: THREE.AdditiveBlending,
+      opacity: 0.25,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
-    this.ownedMaterials.push(this.berserkCoreMat);
-    this.berserkCoreShell = new THREE.Mesh(coreGeo, this.berserkCoreMat);
-    this.berserkCoreShell.position.set(0, 0.9, 0);
-    this.berserkCoreShell.scale.set(1.05, 1.55, 1.05);
-    this.berserkCoreShell.renderOrder = 12;
-    this.berserkGroup.add(this.berserkCoreShell);
+    this.ownedMaterials.push(this.berserkBubbleMat);
+    this.berserkBubble = new THREE.Mesh(berserkBubbleGeo, this.berserkBubbleMat);
+    this.berserkBubble.name = 'berserk_light_red_bubble';
+    this.berserkBubble.position.set(0, 0.92, 0);
+    this.berserkBubble.renderOrder = 13;
+    this.berserkGroup.add(this.berserkBubble);
 
-    const colGeo = new THREE.CylinderGeometry(0.46, 0.84, 1.9, 20, 1, true);
-    this.ownedGeometries.push(colGeo);
-    this.berserkColumnMat = new THREE.MeshBasicMaterial({
-      color: 0xf59e0b,
+    // 浅红气泡外缘光环
+    const berserkEqGeo = new THREE.TorusGeometry(1.05, 0.024, 10, 40);
+    this.ownedGeometries.push(berserkEqGeo);
+    const berserkEqMat = new THREE.MeshBasicMaterial({
+      color: 0xfecaca,
       transparent: true,
-      opacity: 0.24,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    this.ownedMaterials.push(this.berserkColumnMat);
-    this.berserkAuraColumn = new THREE.Mesh(colGeo, this.berserkColumnMat);
-    this.berserkAuraColumn.position.set(0, 0.96, 0);
-    this.berserkAuraColumn.renderOrder = 13;
-    this.berserkGroup.add(this.berserkAuraColumn);
-
-    const haloGeo = new THREE.RingGeometry(0.58, 1.02, 28);
-    this.ownedGeometries.push(haloGeo);
-    this.berserkGroundMat = new THREE.MeshBasicMaterial({
-      color: 0xfacc15,
-      transparent: true,
-      opacity: 0.56,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    this.ownedMaterials.push(this.berserkGroundMat);
-    this.berserkGroundHalo = new THREE.Mesh(haloGeo, this.berserkGroundMat);
-    this.berserkGroundHalo.rotation.x = -Math.PI * 0.5;
-    this.berserkGroundHalo.position.set(0, 0.08, 0);
-    this.berserkGroundHalo.renderOrder = 11;
-    this.berserkGroup.add(this.berserkGroundHalo);
-
-    // 14 枚上升金芒粒子
-    const sparkGeo = new THREE.OctahedronGeometry(0.055, 0);
-    this.ownedGeometries.push(sparkGeo);
-    const sparkMat = new THREE.MeshBasicMaterial({
-      color: 0xfef08a,
-      transparent: true,
-      opacity: 0.92,
-      blending: THREE.AdditiveBlending,
+      opacity: 0.66,
       depthWrite: false,
     });
-    this.ownedMaterials.push(sparkMat);
+    this.ownedMaterials.push(berserkEqMat);
+    this.berserkEquatorRing = new THREE.Mesh(berserkEqGeo, berserkEqMat);
+    this.berserkEquatorRing.position.set(0, 0.92, 0);
+    this.berserkEquatorRing.rotation.x = Math.PI * 0.5;
+    this.berserkEquatorRing.renderOrder = 14;
+    this.berserkGroup.add(this.berserkEquatorRing);
 
-    const sparkCount = 14;
-    for (let i = 0; i < sparkCount; i += 1) {
-      const mesh = new THREE.Mesh(sparkGeo, sparkMat);
-      mesh.renderOrder = 15;
-      this.berserkGroup.add(mesh);
-      this.berserkSparks.push({
-        mesh,
-        angleOffset: (i / sparkCount) * Math.PI * 2,
-        radius: 0.42 + (i % 4) * 0.14,
-        phase: i / sparkCount,
-        speed: 0.65 + (i % 3) * 0.22,
-      });
-    }
+    // 一把精致的多部件深红长剑（剑刃 + 血晶剑脊 + 翼形深红护手 + 缠柄 + 宝石剑首）
+    const bladeShape = new THREE.Shape();
+    bladeShape.moveTo(0, 0.56);
+    bladeShape.lineTo(0.072, 0.34);
+    bladeShape.lineTo(0.06, -0.18);
+    bladeShape.lineTo(-0.06, -0.18);
+    bladeShape.lineTo(-0.072, 0.34);
+    bladeShape.closePath();
+
+    const bladeGeo = new THREE.ExtrudeGeometry(bladeShape, {
+      depth: 0.024,
+      bevelEnabled: true,
+      bevelThickness: 0.011,
+      bevelSize: 0.01,
+      bevelSegments: 2,
+    });
+    bladeGeo.center();
+    this.ownedGeometries.push(bladeGeo);
+
+    const fullerGeo = new THREE.BoxGeometry(0.024, 0.52, 0.052);
+    this.ownedGeometries.push(fullerGeo);
+
+    const guardShape = new THREE.Shape();
+    guardShape.moveTo(-0.22, 0.035);
+    guardShape.quadraticCurveTo(-0.1, -0.02, 0, -0.045);
+    guardShape.quadraticCurveTo(0.1, -0.02, 0.22, 0.035);
+    guardShape.lineTo(0.18, -0.055);
+    guardShape.quadraticCurveTo(0, -0.095, -0.18, -0.055);
+    guardShape.closePath();
+
+    const guardGeo = new THREE.ExtrudeGeometry(guardShape, {
+      depth: 0.048,
+      bevelEnabled: true,
+      bevelThickness: 0.01,
+      bevelSize: 0.008,
+      bevelSegments: 2,
+    });
+    guardGeo.center();
+    this.ownedGeometries.push(guardGeo);
+
+    const gripGeo = new THREE.CylinderGeometry(0.028, 0.032, 0.22, 10);
+    this.ownedGeometries.push(gripGeo);
+
+    const pommelGeo = new THREE.OctahedronGeometry(0.052, 0);
+    this.ownedGeometries.push(pommelGeo);
+
+    const crimsonBladeMat = new THREE.MeshStandardMaterial({
+      color: 0x7f1d1d,
+      emissive: 0xb91c1c,
+      emissiveIntensity: 0.96,
+      roughness: 0.2,
+      metalness: 0.72,
+    });
+    const crimsonCoreMat = new THREE.MeshStandardMaterial({
+      color: 0xdc2626,
+      emissive: 0xef4444,
+      emissiveIntensity: 1.25,
+      roughness: 0.14,
+      metalness: 0.5,
+    });
+    const crimsonGuardMat = new THREE.MeshStandardMaterial({
+      color: 0x450a0a,
+      emissive: 0x991b1b,
+      emissiveIntensity: 0.72,
+      roughness: 0.34,
+      metalness: 0.82,
+    });
+    const crimsonGripMat = new THREE.MeshStandardMaterial({
+      color: 0x3b0712,
+      roughness: 0.7,
+      metalness: 0.18,
+    });
+    this.ownedMaterials.push(crimsonBladeMat, crimsonCoreMat, crimsonGuardMat, crimsonGripMat);
+
+    this.berserkSword.name = 'berserk_dark_red_sword';
+    const bladeMesh = new THREE.Mesh(bladeGeo, crimsonBladeMat);
+    bladeMesh.position.set(0, 0.18, 0);
+    bladeMesh.renderOrder = 16;
+
+    const fullerMesh = new THREE.Mesh(fullerGeo, crimsonCoreMat);
+    fullerMesh.position.set(0, 0.14, 0);
+    fullerMesh.renderOrder = 17;
+
+    const guardMesh = new THREE.Mesh(guardGeo, crimsonGuardMat);
+    guardMesh.position.set(0, -0.19, 0);
+    guardMesh.renderOrder = 16;
+
+    const gripMesh = new THREE.Mesh(gripGeo, crimsonGripMat);
+    gripMesh.position.set(0, -0.32, 0);
+    gripMesh.renderOrder = 16;
+
+    const pommelMesh = new THREE.Mesh(pommelGeo, crimsonCoreMat);
+    pommelMesh.position.set(0, -0.45, 0);
+    pommelMesh.scale.set(0.9, 1.2, 0.9);
+    pommelMesh.renderOrder = 17;
+
+    this.berserkSword.add(bladeMesh, fullerMesh, guardMesh, gripMesh, pommelMesh);
+    // 放置在半径 1.22m 环绕轨道上，剑身微倾更具战意轮廓
+    const swordOrbitR = 1.22;
+    this.berserkSword.position.set(swordOrbitR, 0.04, 0);
+    this.berserkSword.rotation.z = -0.18;
+
+    this.berserkOrbitRing.position.set(0, 0.94, 0);
+    this.berserkOrbitRing.add(this.berserkSword);
+    this.berserkGroup.add(this.berserkOrbitRing);
 
     this.root.add(this.berserkGroup);
   }
@@ -269,33 +327,15 @@ export class HeroBuffVfx {
     }
 
     if (hasBerserk) {
-      const flare = 1.0 + Math.sin(t * 7.5) * 0.07;
-      this.berserkCoreShell.scale.set(1.04 * flare, 1.54 * flare, 1.04 * flare);
-      this.berserkCoreMat.opacity = 0.3 + Math.sin(t * 8.0) * 0.08;
+      const pulse = 1.0 + Math.sin(t * 4.6) * 0.038;
+      this.berserkBubble.scale.setScalar(pulse);
+      this.berserkBubbleMat.opacity = 0.23 + Math.sin(t * 4.8) * 0.05;
+      this.berserkEquatorRing.rotation.z = -t * 1.35;
+      this.berserkEquatorRing.rotation.x = Math.PI * 0.5 + Math.cos(t * 2.5) * 0.26;
 
-      this.berserkAuraColumn.rotation.y = -t * 2.8;
-      this.berserkAuraColumn.scale.set(1.0 + Math.cos(t * 6.0) * 0.06, 1.0 + Math.sin(t * 9.0) * 0.08, 1.0 + Math.cos(t * 6.0) * 0.06);
-      this.berserkColumnMat.opacity = 0.21 + Math.sin(t * 6.5) * 0.06;
-
-      this.berserkGroundHalo.rotation.z = t * 2.4;
-      const haloScale = 0.96 + Math.sin(t * 5.2) * 0.08;
-      this.berserkGroundHalo.scale.setScalar(haloScale);
-      this.berserkGroundMat.opacity = 0.48 + Math.sin(t * 6.0) * 0.14;
-
-      for (let i = 0; i < this.berserkSparks.length; i += 1) {
-        const sp = this.berserkSparks[i];
-        const cycle = (sp.phase + t * sp.speed) % 1;
-        const ang = sp.angleOffset + t * 2.1;
-        const r = sp.radius * (1.0 - cycle * 0.28);
-        sp.mesh.position.set(
-          Math.cos(ang) * r,
-          0.16 + cycle * 1.85,
-          Math.sin(ang) * r,
-        );
-        sp.mesh.rotation.y = t * 4.0 + i;
-        const s = Math.sin(cycle * Math.PI) * 1.15;
-        sp.mesh.scale.setScalar(Math.max(0.01, s));
-      }
+      this.berserkOrbitRing.rotation.y = -t * 2.35;
+      this.berserkSword.position.y = 0.04 + Math.sin(t * 4.1) * 0.13;
+      this.berserkSword.rotation.y = Math.PI * 0.5 + Math.sin(t * 3.2) * 0.22;
     }
   }
 

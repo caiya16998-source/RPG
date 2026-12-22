@@ -128,7 +128,7 @@ export const COMBAT_SOUND_REGISTRY: Readonly<
   skill_berserk: {
     event: 'skill_berserk',
     manifestKey: 'sfx_skill_berserk',
-    label: '技能·狂暴金光斗气爆发音效（临时程序化占位）',
+    label: '技能·狂暴浅红气泡与深红圣剑觉醒音效（临时程序化占位）',
     replaceableByUrl: '/assets/audio/sfx/skill_berserk.ogg',
     minIntervalMs: 240,
     isTemporaryProceduralAudio: true,
@@ -374,8 +374,16 @@ export class CombatAudioManager implements ICombatAudio {
 
     switch (event) {
       case 'sword_light': {
-        this.playFilteredNoise(ctx, t0, 0.12, 1100 * comboPitch, 420 * comboPitch, volume * 0.26);
-        this.playTone(ctx, t0, 0.1, 'triangle', 540 * comboPitch, 260 * comboPitch, volume * 0.14);
+        // 更清脆、略响亮的刀剑劈砍三连击：高锐度破风刀锋 + 金属刃鸣泛音 + 瞬态劈砍声
+        const comboGain = options.comboStep === 3 ? 1.15 : options.comboStep === 2 ? 1.07 : 1.0;
+        const v = volume * comboGain;
+        this.playCrispBandpassNoise(ctx, t0, 0.11, 3400 * comboPitch, 1150 * comboPitch, v * 0.54, 2.5, 0.004);
+        this.playCrispBandpassNoise(ctx, t0, 0.048, 5400 * comboPitch, 2600 * comboPitch, v * 0.36, 3.2, 0.003);
+        this.playTone(ctx, t0, 0.095, 'triangle', 2250 * comboPitch, 1280 * comboPitch, v * 0.28);
+        this.playTone(ctx, t0 + 0.004, 0.085, 'sine', 3680 * comboPitch, 2380 * comboPitch, v * 0.2);
+        if (options.comboStep === 3) {
+          this.playTone(ctx, t0 + 0.012, 0.14, 'triangle', 840, 380, v * 0.26);
+        }
         break;
       }
       case 'heavy_charge': {
@@ -433,28 +441,33 @@ export class CombatAudioManager implements ICombatAudio {
         break;
       }
       case 'skill_azure_thrust': {
-        // 疾风冲刺破空 + 锐利凝光剑锋穿刺鸣音
-        this.playFilteredNoise(ctx, t0, 0.22, 680, 2400, volume * 0.3);
-        this.playTone(ctx, t0, 0.18, 'triangle', 480, 1480, volume * 0.22);
-        this.playTone(ctx, t0 + 0.06, 0.22, 'sine', 1620, 720, volume * 0.2);
-        this.playTone(ctx, t0 + 0.05, 0.16, 'sawtooth', 320, 140, volume * 0.16);
+        // 技能·突刺专属音效：超高速破空风裂 + 凌厉剑锋穿刺长鸣 + 中段钢刃爆鸣
+        this.playCrispBandpassNoise(ctx, t0, 0.28, 950, 4200, volume * 0.48, 2.3, 0.005);
+        this.playTone(ctx, t0, 0.18, 'sawtooth', 290, 118, volume * 0.28);
+        this.playTone(ctx, t0 + 0.015, 0.24, 'triangle', 640, 2240, volume * 0.36);
+        this.playTone(ctx, t0 + 0.055, 0.24, 'sine', 2520, 1280, volume * 0.3);
+        this.playCrispBandpassNoise(ctx, t0 + 0.085, 0.11, 4800, 1950, volume * 0.34, 3.1, 0.004);
         break;
       }
       case 'skill_fortitude': {
-        // 圣盾气泡凝结：上行清亮圣洁和弦 + 护盾共鸣嗡鸣
-        this.playTone(ctx, t0, 0.42, 'sine', 523.25, 523.25, volume * 0.22);
-        this.playTone(ctx, t0 + 0.07, 0.42, 'sine', 659.25, 659.25, volume * 0.2);
-        this.playTone(ctx, t0 + 0.14, 0.48, 'triangle', 783.99, 1046.5, volume * 0.22);
-        this.playTone(ctx, t0 + 0.04, 0.55, 'sine', 261.63, 329.63, volume * 0.18);
-        this.playFilteredNoise(ctx, t0, 0.28, 1600, 3200, volume * 0.14);
+        // 技能·坚毅专属音效：圣盾结界沉稳落锁 + 晶莹圣洁上升钟鸣 + 护体气泡展开共鸣
+        this.playTone(ctx, t0, 0.28, 'sine', 196, 130.81, volume * 0.34);
+        this.playTone(ctx, t0 + 0.01, 0.44, 'triangle', 523.25, 523.25, volume * 0.32);
+        this.playTone(ctx, t0 + 0.065, 0.46, 'triangle', 659.25, 659.25, volume * 0.3);
+        this.playTone(ctx, t0 + 0.125, 0.54, 'triangle', 783.99, 1046.5, volume * 0.34);
+        this.playTone(ctx, t0 + 0.16, 0.56, 'sine', 1567.98, 2093.0, volume * 0.26);
+        this.playCrispBandpassNoise(ctx, t0 + 0.02, 0.38, 1700, 4600, volume * 0.26, 3.0, 0.012);
         break;
       }
       case 'skill_berserk': {
-        // 狂暴斗气点燃：低沉咆哮上扬号角 + 金焰炽烈爆发
-        this.playTone(ctx, t0, 0.48, 'sawtooth', 140, 420, volume * 0.28);
-        this.playTone(ctx, t0 + 0.06, 0.44, 'triangle', 220, 660, volume * 0.22);
-        this.playTone(ctx, t0 + 0.12, 0.38, 'sine', 440, 880, volume * 0.16);
-        this.playFilteredNoise(ctx, t0 + 0.04, 0.36, 520, 2100, volume * 0.28);
+        // 技能·狂暴专属音效：深红圣剑拔鞘清冽剑鸣 + 浅红能量气泡充盈涌动 + 战意强音爆发
+        this.playCrispBandpassNoise(ctx, t0, 0.18, 2800, 5600, volume * 0.36, 3.4, 0.004);
+        this.playTone(ctx, t0 + 0.01, 0.24, 'sine', 1760, 2640, volume * 0.32);
+        this.playTone(ctx, t0 + 0.03, 0.28, 'triangle', 2640, 1980, volume * 0.26);
+        this.playTone(ctx, t0 + 0.04, 0.46, 'sawtooth', 146.83, 293.66, volume * 0.32);
+        this.playTone(ctx, t0 + 0.1, 0.44, 'triangle', 293.66, 587.33, volume * 0.3);
+        this.playTone(ctx, t0 + 0.16, 0.42, 'sine', 440, 880, volume * 0.28);
+        this.playCrispBandpassNoise(ctx, t0 + 0.08, 0.34, 680, 2600, volume * 0.3, 1.8, 0.01);
         break;
       }
       case 'boss_awakening': {
@@ -557,6 +570,37 @@ export class CombatAudioManager implements ICombatAudio {
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0001, startTime);
     gain.gain.linearRampToValueAtTime(peakGain, startTime + 0.014);
+    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + durationSec);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(startTime);
+    src.stop(startTime + durationSec + 0.01);
+  }
+
+  private playCrispBandpassNoise(
+    ctx: AudioContext,
+    startTime: number,
+    durationSec: number,
+    startFreq: number,
+    endFreq: number,
+    peakGain: number,
+    q: number,
+    attackSec: number,
+  ): void {
+    const src = ctx.createBufferSource();
+    src.buffer = this.getOrCreateNoiseBuffer(ctx);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.setValueAtTime(q, startTime);
+    filter.frequency.setValueAtTime(startFreq, startTime);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(120, endFreq), startTime + durationSec);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, startTime);
+    gain.gain.linearRampToValueAtTime(peakGain, startTime + Math.max(0.002, attackSec));
     gain.gain.exponentialRampToValueAtTime(0.0001, startTime + durationSec);
 
     src.connect(filter);

@@ -531,6 +531,8 @@ export class LateRealmMonsterEntity implements CombatTarget {
       roll,
       hitFlash: this.hitFlash,
       telegraphRatio: this.aiState === 'Attack' && this.attackSubPhase === 'telegraph' ? this.telegraphProgress : 0,
+      elapsedSec,
+      phaseSeed: this.patrolAngle,
     };
   }
 

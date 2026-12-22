@@ -158,9 +158,7 @@ function FoundationShell() {
   }
   const saveManagerRef = useRef<LocalSaveManager | null>(null);
   if (!saveManagerRef.current) {
-    const sm = new LocalSaveManager();
-    sm.resetAllMonstersAndBossesOnce('all_monsters_reset_20261220_v1');
-    saveManagerRef.current = sm;
+    saveManagerRef.current = new LocalSaveManager();
   }
   const heroProfileRef = useRef<HeroProfileStore | null>(null);
   if (!heroProfileRef.current) {

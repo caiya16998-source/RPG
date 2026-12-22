@@ -697,12 +697,12 @@ describe('PHASE 05-B-FIX 任务 C — 主角闪避与突刺冲锋机动性升级
 
     const totalDodgeDistance = movement.getPosition().z;
     const boostOverPrev = dodgeEndZ / DODGE_MOBILITY_CONFIG.previousDistanceMeters;
-    expect(dodgeActiveFrames).toBeGreaterThanOrEqual(18);
-    // 在原有 ~4.76m 基础上严格增加 50%（目标约 7.14m）
-    expect(boostOverPrev).toBeGreaterThanOrEqual(1.45);
-    expect(boostOverPrev).toBeLessThanOrEqual(1.55);
-    expect(totalDodgeDistance).toBeGreaterThanOrEqual(6.85);
-    expect(totalDodgeDistance).toBeLessThanOrEqual(7.65);
+    expect(dodgeActiveFrames).toBeGreaterThanOrEqual(24);
+    // 在原有 ~7.14m 基础上严格翻倍（目标约 14.28m）
+    expect(boostOverPrev).toBeGreaterThanOrEqual(1.9);
+    expect(boostOverPrev).toBeLessThanOrEqual(2.1);
+    expect(totalDodgeDistance).toBeGreaterThanOrEqual(13.8);
+    expect(totalDodgeDistance).toBeLessThanOrEqual(15.2);
 
     // 验证技能 2「突刺」冲锋位移（startSkillCharge）与闪避位移完全 1:1 等距
     const chargeMovement = new PlayerMovement();

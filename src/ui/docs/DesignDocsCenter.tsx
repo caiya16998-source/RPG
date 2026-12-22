@@ -422,7 +422,7 @@ export function DesignDocsCenter({ onBackToGame, onOpenConceptArt }: DesignDocsC
   const [copiedChapterId, setCopiedChapterId] = useState<string | null>(null);
   const [downloadBanner, setDownloadBanner] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'docs' | 'art'>('docs');
-  const [artSceneFilter, setArtSceneFilter] = useState<'ALL' | 'S01' | 'S06' | 'S07'>('ALL');
+  const [artSceneFilter, setArtSceneFilter] = useState<'ALL' | CharacterArtAsset['sceneCode']>('ALL');
   const [artKindFilter, setArtKindFilter] = useState<'ALL' | CharacterArtKind>('ALL');
   const [artSearch, setArtSearch] = useState('');
   const [previewArt, setPreviewArt] = useState<CharacterArtAsset | null>(null);
@@ -732,7 +732,7 @@ export function DesignDocsCenter({ onBackToGame, onOpenConceptArt }: DesignDocsC
           <section className="space-y-4">
             <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
               <div className="flex flex-wrap items-center gap-2">
-                {(['ALL', 'S01', 'S06', 'S07'] as const).map((sc) => (
+                {(['ALL', 'S01', 'S02', 'S03', 'S06', 'S07', 'S08', 'S09', 'S10'] as const).map((sc) => (
                   <button
                     key={sc}
                     type="button"

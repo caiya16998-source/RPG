@@ -1,0 +1,512 @@
+import type {
+  LateBossAttackSpec,
+  LateBossConfig,
+  LateMonsterRosterEntry,
+  LateMonsterSpeciesDef,
+} from './s06_09Enemies.data.ts';
+import {
+  SKY_TEMPLE_ELEVATIONS,
+  SKY_TEMPLE_PLATFORM_1,
+  SKY_TEMPLE_PLATFORM_2,
+  SKY_TEMPLE_PLATFORM_3,
+} from '../realms/sky_temple/SkyTempleRoute.ts';
+
+export type SkyTemplePlatformStage = 1 | 2 | 3;
+
+export interface SkyTempleRosterEntry extends LateMonsterRosterEntry {
+  readonly platformStage: SkyTemplePlatformStage;
+}
+
+export interface SkyTempleBossStageConfig {
+  readonly stage: SkyTemplePlatformStage;
+  readonly stageDefeatId: string;
+  readonly grantsFinalRewards: boolean;
+  readonly bossConfig: LateBossConfig;
+}
+
+export const S10_SPECIES_IDS = [
+  'S10-ELITE-001',
+  'S10-ELITE-002',
+  'S10-ELITE-003',
+  'S10-ELITE-004',
+] as const;
+
+export type S10SpeciesId = (typeof S10_SPECIES_IDS)[number];
+
+/**
+ * SCENE 10「天空神殿」（Sky Temple）四大高阶精英守卫物种（按 S01–S09 难度曲线平滑递进）：
+ * - 全员均为神殿高阶精英单位，分布于三层递进圣殿平台（不含初始入口前庭），每层精确 10 只（共 30 只精英）。
+ */
+export const S10_MONSTER_SPECIES: Readonly<Record<string, LateMonsterSpeciesDef>> = {
+  'S10-ELITE-001': {
+    speciesId: 'S10-ELITE-001',
+    realmId: 'sky_realm',
+    name: '星穹辉光枪骑',
+    tier: 'elite',
+    silhouette: 'halberdier',
+    maxHp: 4950,
+    attack: 68,
+    defense: 192,
+    moveSpeed: 4.5,
+    patrolSpeed: 1.5,
+    detectRange: 18.0,
+    leashRange: 25.0,
+    bodyRadius: 0.92,
+    hitRadius: 1.24,
+    hitHeight: 2.38,
+    scale: 1.24,
+    primaryHex: 0xe2e8f0,
+    secondaryHex: 0xf59e0b,
+    accentHex: 0x38bdf8,
+    attacks: [
+      {
+        id: 's10_lancer_thrust',
+        name: '星辉长枪贯刺',
+        shape: 'line',
+        damageMult: 1.24,
+        range: 6.2,
+        radius: 1.55,
+        arcRad: 0.72,
+        telegraphSec: 0.85,
+        activeSec: 0.24,
+        recoverySec: 0.92,
+        cooldownSec: 2.8,
+      },
+      {
+        id: 's10_lancer_sweep',
+        name: '穹光回旋横斩',
+        shape: 'cone',
+        damageMult: 1.42,
+        range: 4.6,
+        radius: 4.6,
+        arcRad: 2.25,
+        telegraphSec: 1.05,
+        activeSec: 0.28,
+        recoverySec: 1.05,
+        cooldownSec: 4.6,
+      },
+    ],
+  },
+  'S10-ELITE-002': {
+    speciesId: 'S10-ELITE-002',
+    realmId: 'sky_realm',
+    name: '古碑星轨圣卫',
+    tier: 'elite',
+    silhouette: 'knight',
+    maxHp: 5450,
+    attack: 72,
+    defense: 208,
+    moveSpeed: 4.1,
+    patrolSpeed: 1.35,
+    detectRange: 17.5,
+    leashRange: 24.5,
+    bodyRadius: 1.0,
+    hitRadius: 1.34,
+    hitHeight: 2.48,
+    scale: 1.28,
+    primaryHex: 0x334155,
+    secondaryHex: 0xfbbf24,
+    accentHex: 0x818cf8,
+    attacks: [
+      {
+        id: 's10_warden_cleave',
+        name: '星碑重盾猛击',
+        shape: 'cone',
+        damageMult: 1.3,
+        range: 4.4,
+        radius: 4.4,
+        arcRad: 1.95,
+        telegraphSec: 0.92,
+        activeSec: 0.26,
+        recoverySec: 1.0,
+        cooldownSec: 3.1,
+      },
+      {
+        id: 's10_warden_quake',
+        name: '圣殿星震冲击',
+        shape: 'circle',
+        damageMult: 1.52,
+        range: 5.2,
+        radius: 5.2,
+        arcRad: Math.PI * 2,
+        telegraphSec: 1.25,
+        activeSec: 0.3,
+        recoverySec: 1.2,
+        cooldownSec: 5.4,
+        crowdControl: { kind: 'stun', durationSec: 1.15, label: '星震晕眩' },
+      },
+    ],
+  },
+  'S10-ELITE-003': {
+    speciesId: 'S10-ELITE-003',
+    realmId: 'sky_realm',
+    name: '天律星环祭司',
+    tier: 'elite',
+    silhouette: 'caster',
+    maxHp: 4680,
+    attack: 76,
+    defense: 184,
+    moveSpeed: 4.2,
+    patrolSpeed: 1.4,
+    detectRange: 19.0,
+    leashRange: 25.5,
+    bodyRadius: 0.86,
+    hitRadius: 1.18,
+    hitHeight: 2.34,
+    scale: 1.2,
+    primaryHex: 0x1e293b,
+    secondaryHex: 0x67e8f9,
+    accentHex: 0xfde047,
+    hoverHeight: 0.28,
+    attacks: [
+      {
+        id: 's10_oracle_ray',
+        name: '星轨贯日射线',
+        shape: 'line',
+        damageMult: 1.32,
+        range: 8.6,
+        radius: 1.6,
+        arcRad: 0.65,
+        telegraphSec: 0.96,
+        activeSec: 0.28,
+        recoverySec: 0.96,
+        cooldownSec: 3.3,
+      },
+      {
+        id: 's10_oracle_nova',
+        name: '天律光环震爆',
+        shape: 'circle',
+        damageMult: 1.48,
+        range: 5.4,
+        radius: 5.4,
+        arcRad: Math.PI * 2,
+        telegraphSec: 1.18,
+        activeSec: 0.28,
+        recoverySec: 1.12,
+        cooldownSec: 5.0,
+        crowdControl: { kind: 'root', durationSec: 1.35, label: '星纹禁锢' },
+      },
+    ],
+  },
+  'S10-ELITE-004': {
+    speciesId: 'S10-ELITE-004',
+    realmId: 'sky_realm',
+    name: '苍穹圣剑近卫',
+    tier: 'elite',
+    silhouette: 'duelist',
+    maxHp: 5680,
+    attack: 80,
+    defense: 215,
+    moveSpeed: 4.8,
+    patrolSpeed: 1.6,
+    detectRange: 18.5,
+    leashRange: 26.0,
+    bodyRadius: 0.96,
+    hitRadius: 1.28,
+    hitHeight: 2.46,
+    scale: 1.26,
+    primaryHex: 0xf8fafc,
+    secondaryHex: 0xeab308,
+    accentHex: 0x22d3ee,
+    attacks: [
+      {
+        id: 's10_paladin_slash',
+        name: '圣光十字连斩',
+        shape: 'cone',
+        damageMult: 1.36,
+        range: 4.8,
+        radius: 4.8,
+        arcRad: 2.1,
+        telegraphSec: 0.86,
+        activeSec: 0.24,
+        recoverySec: 0.92,
+        cooldownSec: 2.7,
+      },
+      {
+        id: 's10_paladin_dash',
+        name: '破晓星陨突袭',
+        shape: 'line',
+        damageMult: 1.56,
+        range: 7.4,
+        radius: 1.75,
+        arcRad: 0.82,
+        telegraphSec: 1.08,
+        activeSec: 0.28,
+        recoverySec: 1.08,
+        cooldownSec: 4.8,
+      },
+    ],
+  },
+};
+
+function makePlatformElites(
+  stage: SkyTemplePlatformStage,
+  zoneName: string,
+  y: number,
+  placements: readonly [S10SpeciesId, number, number][],
+): SkyTempleRosterEntry[] {
+  return placements.map(([speciesId, x, z], idx) => ({
+    id: `s10_p${stage}_elite_${String(idx + 1).padStart(2, '0')}`,
+    speciesId,
+    tier: 'elite' as const,
+    platformStage: stage,
+    zoneName,
+    position: { x, y, z },
+    patrolRadius: 3.4,
+  }));
+}
+
+/**
+ * 第一层平台（P1，Y=0.0m，cx=0, cz=109, halfW=30, halfD=27）：10 只精英守卫
+ */
+const P1_ELITES = makePlatformElites(1, '第一平台·古代遗迹广场', SKY_TEMPLE_ELEVATIONS.platform1Y, [
+  ['S10-ELITE-001', -18, 124],
+  ['S10-ELITE-002', 18, 124],
+  ['S10-ELITE-003', -22, 113],
+  ['S10-ELITE-001', 22, 113],
+  ['S10-ELITE-002', -12, 108],
+  ['S10-ELITE-004', 12, 108],
+  ['S10-ELITE-003', -20, 98],
+  ['S10-ELITE-001', 20, 98],
+  ['S10-ELITE-002', -11, 90],
+  ['S10-ELITE-004', 11, 90],
+]);
+
+/**
+ * 第二层平台（P2，Y=13.0m，cx=0, cz=3, halfW=32, halfD=27）：10 只精英守卫
+ */
+const P2_ELITES = makePlatformElites(2, '第二平台·铭文古碑圣殿', SKY_TEMPLE_ELEVATIONS.platform2Y, [
+  ['S10-ELITE-002', -20, 19],
+  ['S10-ELITE-003', 20, 19],
+  ['S10-ELITE-004', -23, 8],
+  ['S10-ELITE-001', 23, 8],
+  ['S10-ELITE-003', -13, 3],
+  ['S10-ELITE-002', 13, 3],
+  ['S10-ELITE-004', -21, -8],
+  ['S10-ELITE-003', 21, -8],
+  ['S10-ELITE-001', -12, -16],
+  ['S10-ELITE-004', 12, -16],
+]);
+
+/**
+ * 第三层平台（P3，Y=28.0m，圆形 cx=0, cz=-120, radius=42；避让东西南北 R=28.5 四尊神像底座）：10 只精英守卫
+ */
+const P3_ELITES = makePlatformElites(3, '第三平台·天空神殿最终圣域', SKY_TEMPLE_ELEVATIONS.platform3Y, [
+  ['S10-ELITE-004', -16, -98],
+  ['S10-ELITE-003', 16, -98],
+  ['S10-ELITE-002', -26, -107],
+  ['S10-ELITE-004', 26, -107],
+  ['S10-ELITE-001', -17, -118],
+  ['S10-ELITE-004', 17, -118],
+  ['S10-ELITE-003', -25, -133],
+  ['S10-ELITE-002', 25, -133],
+  ['S10-ELITE-004', -14, -142],
+  ['S10-ELITE-003', 14, -142],
+]);
+
+export const S10_SKY_TEMPLE_ROSTER: readonly SkyTempleRosterEntry[] = [
+  ...P1_ELITES,
+  ...P2_ELITES,
+  ...P3_ELITES,
+];
+
+export const S10_EXPECTED_COUNTS = {
+  platform1Elites: P1_ELITES.length,
+  platform2Elites: P2_ELITES.length,
+  platform3Elites: P3_ELITES.length,
+  totalElites: S10_SKY_TEMPLE_ROSTER.length,
+} as const;
+
+const S10_BOSS_ATTACKS: readonly LateBossAttackSpec[] = [
+  {
+    id: 'boss_s10_radiant_cleave',
+    name: '星穹圣刃劈斩',
+    minPhase: 1,
+    shape: 'cone',
+    damageMult: 1.0,
+    radius: 7.4,
+    arcRad: 2.05,
+    lineHalfWidth: 2.2,
+    telegraphSec: 0.92,
+    activeSec: 0.28,
+    recoverySec: 0.96,
+    cooldownSec: 2.8,
+  },
+  {
+    id: 'boss_s10_astral_lance',
+    name: '贯空星轨突刺',
+    minPhase: 1,
+    shape: 'line',
+    damageMult: 1.12,
+    radius: 15.0,
+    arcRad: 0.72,
+    lineHalfWidth: 2.45,
+    telegraphSec: 1.05,
+    activeSec: 0.3,
+    recoverySec: 1.02,
+    cooldownSec: 4.4,
+  },
+  {
+    id: 'boss_s10_cosmos_ring',
+    name: '苍穹圣环荡击',
+    minPhase: 1,
+    shape: 'ring',
+    damageMult: 1.18,
+    radius: 10.6,
+    arcRad: Math.PI * 2,
+    lineHalfWidth: 2.4,
+    telegraphSec: 1.18,
+    activeSec: 0.34,
+    recoverySec: 1.08,
+    cooldownSec: 5.6,
+  },
+  {
+    id: 'boss_s10_starfall_zones',
+    name: '星陨裁决圣阵',
+    minPhase: 2,
+    shape: 'zones',
+    damageMult: 1.24,
+    radius: 4.2,
+    arcRad: Math.PI * 2,
+    lineHalfWidth: 2.6,
+    telegraphSec: 1.32,
+    activeSec: 0.36,
+    recoverySec: 1.12,
+    cooldownSec: 6.4,
+    crowdControl: { kind: 'stun', durationSec: 1.3, label: '星陨震慑' },
+  },
+  {
+    id: 'boss_s10_celestial_sweep',
+    name: '天穹双翼旋斩',
+    minPhase: 2,
+    shape: 'cleave',
+    damageMult: 1.28,
+    radius: 9.6,
+    arcRad: Math.PI * 2,
+    lineHalfWidth: 2.6,
+    telegraphSec: 1.12,
+    activeSec: 0.32,
+    recoverySec: 1.1,
+    cooldownSec: 5.4,
+  },
+  {
+    id: 'boss_s10_genesis_verdict',
+    name: '创世星穹大裁决',
+    minPhase: 3,
+    shape: 'zones',
+    damageMult: 1.42,
+    radius: 4.8,
+    arcRad: Math.PI * 2,
+    lineHalfWidth: 2.8,
+    telegraphSec: 1.42,
+    activeSec: 0.4,
+    recoverySec: 1.25,
+    cooldownSec: 7.8,
+    crowdControl: { kind: 'root', durationSec: 1.5, label: '星穹圣锁' },
+  },
+];
+
+export const S10_FINAL_BOSS_ID = 'sky_temple_sovereign' as const;
+export const S10_FINAL_BOSS_NAME = '星穹神殿圣主' as const;
+
+/**
+ * 天空神殿三阶递进 BOSS 配置（必须在三层平台连续击败三次才算最终消灭）：
+ * - 第一阶（P1）：击败后不发放经验、金币与装备掉落，圣主化光升至第二平台；
+ * - 第二阶（P2）：击败后不发放经验、金币与装备掉落，圣主退守最终圣域第三平台；
+ * - 第三阶（P3 终极形态）：击败后发放全部终章经验、金币与传说装备，并触发恭喜通关与二周目开启提示。
+ */
+export const S10_BOSS_STAGES: readonly SkyTempleBossStageConfig[] = [
+  {
+    stage: 1,
+    stageDefeatId: 'sky_temple_sovereign_stage_1',
+    grantsFinalRewards: false,
+    bossConfig: {
+      id: S10_FINAL_BOSS_ID,
+      realmId: 'sky_realm',
+      name: '星穹神殿圣主 · 初现（一阶）',
+      phase2Title: '星穹神殿圣主 · 初现【星环觉醒】',
+      phase3Title: '星穹神殿圣主 · 初现【天律降临】',
+      maxHp: 22500,
+      attack: 124,
+      defense: 215,
+      detectRange: 27.0,
+      moveSpeed: 4.9,
+      patrolSpeed: 2.1,
+      returnSpeed: 6.2,
+      bodySeparationRadius: 2.35,
+      colliderRadius: 2.15,
+      hitRadius: 3.1,
+      hitHeight: 5.6,
+      arenaCenter: { x: SKY_TEMPLE_PLATFORM_1.cx, y: SKY_TEMPLE_PLATFORM_1.y, z: SKY_TEMPLE_PLATFORM_1.cz },
+      arenaRadius: 24.5,
+      bossSpawn: { x: 0, y: SKY_TEMPLE_PLATFORM_1.y, z: 102 },
+      primaryHex: 0xf8fafc,
+      secondaryHex: 0xf59e0b,
+      accentHex: 0x38bdf8,
+      crownHex: 0xfbbf24,
+      attacks: S10_BOSS_ATTACKS,
+    },
+  },
+  {
+    stage: 2,
+    stageDefeatId: 'sky_temple_sovereign_stage_2',
+    grantsFinalRewards: false,
+    bossConfig: {
+      id: S10_FINAL_BOSS_ID,
+      realmId: 'sky_realm',
+      name: '星穹神殿圣主 · 凌霄（二阶）',
+      phase2Title: '星穹神殿圣主 · 凌霄【双星共振】',
+      phase3Title: '星穹神殿圣主 · 凌霄【穹顶震怒】',
+      maxHp: 25800,
+      attack: 136,
+      defense: 232,
+      detectRange: 28.0,
+      moveSpeed: 5.15,
+      patrolSpeed: 2.25,
+      returnSpeed: 6.5,
+      bodySeparationRadius: 2.45,
+      colliderRadius: 2.25,
+      hitRadius: 3.2,
+      hitHeight: 5.8,
+      arenaCenter: { x: SKY_TEMPLE_PLATFORM_2.cx, y: SKY_TEMPLE_PLATFORM_2.y, z: SKY_TEMPLE_PLATFORM_2.cz },
+      arenaRadius: 25.5,
+      bossSpawn: { x: 0, y: SKY_TEMPLE_PLATFORM_2.y, z: -4 },
+      primaryHex: 0xf8fafc,
+      secondaryHex: 0xf59e0b,
+      accentHex: 0x67e8f9,
+      crownHex: 0xfde047,
+      attacks: S10_BOSS_ATTACKS,
+    },
+  },
+  {
+    stage: 3,
+    stageDefeatId: S10_FINAL_BOSS_ID,
+    grantsFinalRewards: true,
+    bossConfig: {
+      id: S10_FINAL_BOSS_ID,
+      realmId: 'sky_realm',
+      name: '星穹神殿圣主 · 终极裁决（三阶）',
+      phase2Title: '星穹神殿圣主 · 终极裁决【创世圣环】',
+      phase3Title: '星穹神殿圣主 · 终极裁决【苍穹神威】',
+      maxHp: 29800,
+      attack: 148,
+      defense: 248,
+      detectRange: 30.0,
+      moveSpeed: 5.35,
+      patrolSpeed: 2.4,
+      returnSpeed: 6.8,
+      bodySeparationRadius: 2.55,
+      colliderRadius: 2.35,
+      hitRadius: 3.35,
+      hitHeight: 6.0,
+      arenaCenter: { x: SKY_TEMPLE_PLATFORM_3.cx, y: SKY_TEMPLE_PLATFORM_3.y, z: SKY_TEMPLE_PLATFORM_3.cz },
+      arenaRadius: 31.0,
+      bossSpawn: { x: 0, y: SKY_TEMPLE_PLATFORM_3.y, z: -126 },
+      primaryHex: 0xfefce8,
+      secondaryHex: 0xeab308,
+      accentHex: 0x22d3ee,
+      crownHex: 0xfef08a,
+      attacks: S10_BOSS_ATTACKS,
+    },
+  },
+];

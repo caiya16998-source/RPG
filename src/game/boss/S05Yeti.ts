@@ -190,8 +190,9 @@ export class S05Yeti implements CombatTarget {
   public readonly definitionId = S05_YETI_CONFIG.id;
   public readonly tier = 'boss' as const;
   public readonly position: { x: number; y: number; z: number };
-  public readonly maxHp = S05_YETI_CONFIG.maxHp;
-  public readonly defense = S05_YETI_CONFIG.defense;
+  public maxHp: number = S05_YETI_CONFIG.maxHp;
+  public defense: number = S05_YETI_CONFIG.defense;
+  private difficultyScaled = false;
   public readonly bodyRadius = S05_YETI_CONFIG.colliderRadius;
   public readonly hitRadius = S05_YETI_CONFIG.hitRadius;
   public readonly hitHeight = S05_YETI_CONFIG.hitHeight;
@@ -257,6 +258,19 @@ export class S05Yeti implements CombatTarget {
 
   update(dtSec: number): void {
     if (this.hitFlash > 0) this.hitFlash = Math.max(0, this.hitFlash - Math.min(0.1, Math.max(0, dtSec)) * 4.5);
+  }
+
+  applyDifficultyScale(hpMult: number, defMult: number): void {
+    if (this.difficultyScaled) return;
+    const safeHp = Number.isFinite(hpMult) && hpMult > 0 ? hpMult : 1;
+    const safeDef = Number.isFinite(defMult) && defMult > 0 ? defMult : 1;
+    if (safeHp === 1 && safeDef === 1) return;
+    this.difficultyScaled = true;
+    const wasFull = this.hp >= this.maxHp;
+    const ratio = this.maxHp > 0 ? this.hp / this.maxHp : 1;
+    this.maxHp = Math.max(1, Math.round(this.maxHp * safeHp));
+    this.hp = this.hp <= 0 ? 0 : wasFull ? this.maxHp : Math.max(1, Math.round(this.maxHp * ratio));
+    this.defense = Math.max(0, Math.round(this.defense * safeDef));
   }
 
   getHp(): number { return this.hp; }

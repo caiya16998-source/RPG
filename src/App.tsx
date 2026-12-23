@@ -44,10 +44,8 @@ import { S04_EXPECTED_COUNTS } from './game/enemies/s04Roster.ts';
 import { S05_EXPECTED_COUNTS } from './game/enemies/s05Roster.ts';
 import { HeroProfileStore } from './game/rpg/HeroProfileStore.ts';
 import type { HeroProfileSnapshot } from './game/rpg/HeroProfileTypes.ts';
-import {
-  tryLockLandscapeOrientation,
-  useLandscapeAdaptation,
-} from './game/platform/landscapeViewport.ts';
+import { getCycleDisplayLabel } from './data/ngPlus.data.ts';
+import { useLandscapeAdaptation } from './game/platform/landscapeViewport.ts';
 import {
   LocalSaveManager,
   loadGameUserSettings,
@@ -264,7 +262,7 @@ function FoundationShell() {
 
   const handleEnterRealm = (target: SceneViewId) => {
     if (landscape.isTouchDevice) {
-      void tryLockLandscapeOrientation();
+      void landscape.requestLandscapeFullscreen();
     }
     if (target !== ICE_CROWN_FORTRESS_SCENE_ID) {
       setSelectedRealmId(target);
@@ -280,6 +278,13 @@ function FoundationShell() {
     setSelectedRealmId('lake_secret');
     setActiveWorldRealmId(null);
     setSaveRevision((v) => v + 1);
+  };
+
+  const handleStartNewGamePlus = () => {
+    heroProfileRef.current?.startNewGamePlus();
+    setSaveRevision((v) => v + 1);
+    setSelectedRealmId('lake_secret');
+    handleEnterRealm('lake_secret');
   };
 
   useEffect(() => {
@@ -370,7 +375,7 @@ function FoundationShell() {
           }}
           onStartNewOrMap={() => {
             if (landscape.isTouchDevice) {
-              void tryLockLandscapeOrientation();
+              void landscape.requestLandscapeFullscreen();
             }
             if (hasSavedAdventure) {
               setScreenMode('world_map');
@@ -379,6 +384,9 @@ function FoundationShell() {
             }
           }}
           onContinueAdventure={() => {
+            if (landscape.isTouchDevice) {
+              void landscape.requestLandscapeFullscreen();
+            }
             const target = lastVisitedRealmId ?? 'lake_secret';
             handleEnterRealm(target);
           }}
@@ -422,6 +430,7 @@ function FoundationShell() {
             onSwitchRealm={(target) => {
               handleEnterRealm(target);
             }}
+            onStartNewGamePlus={handleStartNewGamePlus}
             onExit={(report) => {
               setLastUnloadReport(report);
               setActiveWorldRealmId(null);
@@ -503,6 +512,14 @@ function FoundationShell() {
               onClick={() => setMapRpgTab('profile')}
               className="hidden sm:inline-flex min-h-10 items-center gap-2 rounded-xl border border-sky-200 bg-sky-50/70 px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-sky-100 cursor-pointer whitespace-nowrap tabular-nums"
             >
+              {heroSnapshot.newGamePlusCycle > 0 && (
+                <>
+                  <span className="text-amber-700 font-bold">
+                    {getCycleDisplayLabel(heroSnapshot.newGamePlusCycle)}
+                  </span>
+                  <span className="text-slate-300" aria-hidden="true">·</span>
+                </>
+              )}
               <span>Lv.{heroSnapshot.level}</span>
               <span className="text-slate-300" aria-hidden="true">·</span>
               <span className="text-amber-700">{heroSnapshot.gold}G</span>
@@ -645,7 +662,11 @@ function FoundationShell() {
 
               <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
                 <span>点击地图节点可查看各区域配置数据、推荐等级与专属服装</span>
-                <span className="tabular-nums">主线等级上限：Lv.{HERO_RULES.maxLevel}</span>
+                <span className="tabular-nums">
+                  {heroSnapshot.newGamePlusCycle > 0
+                    ? `${getCycleDisplayLabel(heroSnapshot.newGamePlusCycle)}等级上限：Lv.${heroSnapshot.maxLevel}`
+                    : `主线等级上限：Lv.${HERO_RULES.maxLevel}`}
+                </span>
               </div>
             </section>
 
@@ -912,9 +933,15 @@ function FoundationShell() {
                       </dd>
                     </div>
                     <div className="flex items-center justify-between">
-                      <dt className="text-slate-500">最终圣域（预留）</dt>
+                      <dt className="text-slate-500">区域怪物生态</dt>
                       <dd className="font-medium text-slate-900 tabular-nums">
-                        {SKY_TEMPLE_LAYOUT.bossArena.name}（直径 {SKY_TEMPLE_LAYOUT.bossArena.diameter}m）
+                        三层平台各 10 只高阶精英（共 30 只，永久击杀）
+                      </dd>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <dt className="text-slate-500">终章三阶首领</dt>
+                      <dd className="font-medium text-slate-900">
+                        星穹神殿圣主（三层依次现身，三破终结通关）
                       </dd>
                     </div>
                   </>

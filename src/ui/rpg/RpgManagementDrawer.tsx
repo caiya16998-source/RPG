@@ -11,7 +11,8 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { EQUIPMENT_BY_ID, POTION_BY_ID } from '../../data/items.data.ts';
+import { POTION_BY_ID } from '../../data/items.data.ts';
+import { getCycleDisplayLabel, resolveEquipmentDefinition } from '../../data/ngPlus.data.ts';
 import type {
   EquipmentItemDefinition,
   EquipmentQuality,
@@ -74,8 +75,7 @@ const QUALITY_TEXT_CLASS: Readonly<Record<EquipmentQuality, string>> = {
   legendary: 'text-amber-300',
 };
 
-function formatEquipmentStats(itemId: string): string {
-  const def = EQUIPMENT_BY_ID[itemId];
+function formatEquipmentStats(def: EquipmentItemDefinition | null | undefined): string {
   if (!def) return '';
   const parts: string[] = [];
   if (def.stats.attack) parts.push(`攻击 +${def.stats.attack}`);
@@ -204,7 +204,7 @@ export function RpgManagementDrawer({
   };
 
   const handleEquipClick = (inst: EquipmentInstance) => {
-    const def = EQUIPMENT_BY_ID[inst.itemId];
+    const def = resolveEquipmentDefinition(inst.itemId, inst.ngPlusCycle ?? 0);
     if (!def) return;
     if (snapshot.level < def.requiredLevel) {
       showActionFeedback(false, `需要达到 Lv.${def.requiredLevel} 才可穿戴「${def.name}」`);
@@ -222,7 +222,10 @@ export function RpgManagementDrawer({
 
   const handleConfirmSwap = () => {
     if (!pendingSwap) return;
-    const def = EQUIPMENT_BY_ID[pendingSwap.incoming.itemId];
+    const def = resolveEquipmentDefinition(
+      pendingSwap.incoming.itemId,
+      pendingSwap.incoming.ngPlusCycle ?? 0,
+    );
     const res = heroProfile.equipItem(pendingSwap.incoming.instanceId);
     setPendingSwap(null);
     showActionFeedback(
@@ -237,7 +240,7 @@ export function RpgManagementDrawer({
   };
 
   const handleSell = (inst: EquipmentInstance) => {
-    const def = EQUIPMENT_BY_ID[inst.itemId];
+    const def = resolveEquipmentDefinition(inst.itemId, inst.ngPlusCycle ?? 0);
     const res = heroProfile.sellEquipment(inst.instanceId);
     showActionFeedback(
       res.ok,
@@ -258,7 +261,7 @@ export function RpgManagementDrawer({
   };
 
   const handleBuyEquipment = (itemId: string) => {
-    const def = EQUIPMENT_BY_ID[itemId];
+    const def = resolveEquipmentDefinition(itemId, snapshot.newGamePlusCycle);
     const res = heroProfile.buyEquipment(itemId);
     showActionFeedback(
       res.ok,
@@ -301,6 +304,11 @@ export function RpgManagementDrawer({
           <div className="flex items-center gap-4 min-w-0">
             <div className="text-sm font-bold text-white whitespace-nowrap tabular-nums">
               Lv.{snapshot.level} 幻境旅人
+              {snapshot.newGamePlusCycle > 0 && (
+                <span className="ml-2 text-xs font-semibold text-amber-300">
+                  {getCycleDisplayLabel(snapshot.newGamePlusCycle)}
+                </span>
+              )}
             </div>
             <div className="text-xs text-slate-300 tabular-nums whitespace-nowrap">
               战力 <span className="font-semibold text-sky-300">{snapshot.stats.combatPower}</span>
@@ -378,8 +386,16 @@ export function RpgManagementDrawer({
 
         {/* 装备更换二次确认条（带详细属性增减对比） */}
         {pendingSwap && (() => {
-          const curDef = EQUIPMENT_BY_ID[pendingSwap.current.itemId] ?? null;
-          const incDef = EQUIPMENT_BY_ID[pendingSwap.incoming.itemId] ?? null;
+          const curDef =
+            resolveEquipmentDefinition(
+              pendingSwap.current.itemId,
+              pendingSwap.current.ngPlusCycle ?? 0,
+            ) ?? null;
+          const incDef =
+            resolveEquipmentDefinition(
+              pendingSwap.incoming.itemId,
+              pendingSwap.incoming.ngPlusCycle ?? 0,
+            ) ?? null;
           const comparison = incDef ? computeEquipmentStatDeltas(incDef, curDef) : null;
           return (
             <div className="border-b border-amber-400/35 bg-amber-950/60 px-5 py-3 text-xs space-y-2.5">
@@ -438,11 +454,11 @@ export function RpgManagementDrawer({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-amber-300/20 text-[11px] tabular-nums">
                   <div className="rounded-lg bg-slate-950/60 px-3 py-1.5">
                     <div className="text-slate-400">当前装备：{curDef.name}</div>
-                    <div className="mt-0.5 text-slate-300">{formatEquipmentStats(curDef.id)}</div>
+                    <div className="mt-0.5 text-slate-300">{formatEquipmentStats(curDef)}</div>
                   </div>
                   <div className="rounded-lg bg-slate-950/60 px-3 py-1.5 border border-sky-400/25">
                     <div className="text-sky-200">待换装备：{incDef.name}</div>
-                    <div className="mt-0.5 text-white">{formatEquipmentStats(incDef.id)}</div>
+                    <div className="mt-0.5 text-white">{formatEquipmentStats(incDef)}</div>
                   </div>
                 </div>
               )}
@@ -575,7 +591,9 @@ export function RpgManagementDrawer({
                   <div className="mt-3 divide-y divide-white/8">
                     {SLOT_ORDER.map((slot) => {
                       const inst = snapshot.equippedBySlot[slot];
-                      const def = inst ? EQUIPMENT_BY_ID[inst.itemId] : null;
+                      const def = inst
+                        ? resolveEquipmentDefinition(inst.itemId, inst.ngPlusCycle ?? 0) ?? null
+                        : null;
                       return (
                         <div key={slot} className="flex items-center justify-between gap-2.5 py-2 text-xs">
                           <div className="flex items-center gap-2.5 min-w-0">
@@ -599,7 +617,7 @@ export function RpgManagementDrawer({
                               </div>
                               {def && (
                                 <div className="mt-0.5 text-[11px] text-slate-400 tabular-nums truncate">
-                                  {formatEquipmentStats(def.id)}
+                                  {formatEquipmentStats(def)}
                                 </div>
                               )}
                             </div>
@@ -837,13 +855,16 @@ export function RpgManagementDrawer({
                 ) : (
                   <div className="mt-1 divide-y divide-white/8">
                     {snapshot.equipmentBag.map((inst) => {
-                      const def = EQUIPMENT_BY_ID[inst.itemId];
+                      const def = resolveEquipmentDefinition(inst.itemId, inst.ngPlusCycle ?? 0);
                       if (!def) return null;
                       const isEquipped = equippedIdSet.has(inst.instanceId);
                       const levelLocked = snapshot.level < def.requiredLevel;
                       const currentSlotInst = snapshot.equippedBySlot[def.slot];
                       const currentSlotDef = currentSlotInst
-                        ? (EQUIPMENT_BY_ID[currentSlotInst.itemId] ?? null)
+                        ? (resolveEquipmentDefinition(
+                            currentSlotInst.itemId,
+                            currentSlotInst.ngPlusCycle ?? 0,
+                          ) ?? null)
                         : null;
                       return (
                         <div
@@ -868,7 +889,7 @@ export function RpgManagementDrawer({
                                 )}
                               </div>
                               <div className="text-[11px] text-slate-300 tabular-nums">
-                                {formatEquipmentStats(def.id)}
+                                {formatEquipmentStats(def)}
                               </div>
                               {!isEquipped && (
                                 <EquipmentStatDiffRow incoming={def} equipped={currentSlotDef} />
@@ -941,7 +962,10 @@ export function RpgManagementDrawer({
                     const affordable = snapshot.gold >= item.buyPrice;
                     const currentSlotInst = snapshot.equippedBySlot[item.slot];
                     const currentSlotDef = currentSlotInst
-                      ? (EQUIPMENT_BY_ID[currentSlotInst.itemId] ?? null)
+                      ? (resolveEquipmentDefinition(
+                          currentSlotInst.itemId,
+                          currentSlotInst.ngPlusCycle ?? 0,
+                        ) ?? null)
                       : null;
                     return (
                       <div
@@ -960,7 +984,7 @@ export function RpgManagementDrawer({
                               </span>
                             </div>
                             <div className="text-[11px] text-slate-300 tabular-nums">
-                              {formatEquipmentStats(item.id)}
+                              {formatEquipmentStats(item)}
                             </div>
                             <EquipmentStatDiffRow incoming={item} equipped={currentSlotDef} />
                           </div>
@@ -984,7 +1008,7 @@ export function RpgManagementDrawer({
               <div>
                 <h4 className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-300 mb-2">
                   <FlaskConical className="h-3.5 w-3.5 text-emerald-300" aria-hidden="true" />
-                  补给药水（生命恢复 · 冷却 10 秒）
+                  补给药水（生命恢复 · 冷却 20 秒）
                 </h4>
                 <div className="divide-y divide-white/8">
                   {shopCatalog.potions.map((potion) => {

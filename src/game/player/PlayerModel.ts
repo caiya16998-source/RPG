@@ -579,42 +579,38 @@ function buildProceduralHeroBoyGroup(
     addPartToBone(ear, BONE.head, MAT.skin);
   }
 
-  // 多层自然少年碎发、发尾与灵动刘海呆毛
-  const hairCrown = new THREE.SphereGeometry(0.308, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.64);
-  hairCrown.scale(1.05, 1.02, 1.04);
-  hairCrown.rotateX(-0.18);
-  hairCrown.translate(0, 0.305, -0.025);
+  // 利落极短寸头短发（紧贴头骨轮廓，完全收纳于各场景头盔与兜帽内部，杜绝穿模）
+  const hairCrown = new THREE.SphereGeometry(0.292, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.58);
+  hairCrown.scale(1.01, 0.99, 1.01);
+  hairCrown.rotateX(-0.2);
+  hairCrown.translate(0, 0.275, -0.012);
   addPartToBone(hairCrown, BONE.head, MAT.hair);
 
-  const backTuftConfigs: Array<[number, number, number, number, number, number]> = [
-    [0, 0.16, -0.25, 0.16, 0.17, 0.14],
-    [-0.15, 0.17, -0.21, 0.13, 0.16, 0.13],
-    [0.15, 0.17, -0.21, 0.13, 0.16, 0.13],
-    [-0.24, 0.22, -0.06, 0.11, 0.17, 0.13],
-    [0.24, 0.22, -0.06, 0.11, 0.17, 0.13],
-  ];
-  for (const [hx, hy, hz, sx, sy, sz] of backTuftConfigs) {
-    const tuft = new THREE.SphereGeometry(1, 10, 8);
-    tuft.scale(sx, sy, sz);
-    tuft.translate(hx, hy, hz);
-    addPartToBone(tuft, BONE.head, MAT.hair);
+  // 贴耳极短鬓角与后颈发际线
+  const napeCap = new THREE.SphereGeometry(0.286, 14, 10, 0, Math.PI * 2, Math.PI * 0.22, Math.PI * 0.42);
+  napeCap.scale(0.98, 0.94, 0.96);
+  napeCap.rotateX(-0.32);
+  napeCap.translate(0, 0.245, -0.024);
+  addPartToBone(napeCap, BONE.head, MAT.hair);
+
+  for (const side of [-1, 1]) {
+    const sideburn = new THREE.BoxGeometry(0.032, 0.085, 0.068);
+    sideburn.rotateZ(side * 0.08);
+    sideburn.translate(side * 0.264, 0.265, 0.045);
+    addPartToBone(sideburn, BONE.head, MAT.hair);
   }
 
-  const bangSpikes: Array<[number, number, number, number, number, number, number]> = [
-    [0.0, 0.41, 0.245, 0.08, 0.18, 0.42, 0.0],
-    [-0.12, 0.4, 0.23, 0.072, 0.17, 0.38, 0.24],
-    [0.12, 0.4, 0.23, 0.072, 0.17, 0.38, -0.24],
-    [-0.22, 0.34, 0.165, 0.065, 0.19, 0.16, 0.38],
-    [0.22, 0.34, 0.165, 0.065, 0.19, 0.16, -0.38],
-    [0.03, 0.61, 0.02, 0.052, 0.16, -0.35, -0.32],
-    [-0.05, 0.59, -0.03, 0.045, 0.13, -0.45, 0.38],
+  // 额前极短平齐碎发边缘（严格位于头盔护额以内，z <= 0.275, y <= 0.43）
+  const shortFringeConfigs: Array<[number, number, number, number, number, number]> = [
+    [0.0, 0.395, 0.232, 0.13, 0.032, 0.042],
+    [-0.105, 0.382, 0.205, 0.085, 0.032, 0.04],
+    [0.105, 0.382, 0.205, 0.085, 0.032, 0.04],
   ];
-  for (const [bx, by, bz, r, h, rx, rz] of bangSpikes) {
-    const spike = new THREE.ConeGeometry(r, h, 7);
-    spike.rotateX(Math.PI + rx);
-    spike.rotateZ(rz);
-    spike.translate(bx, by, bz);
-    addPartToBone(spike, BONE.head, MAT.hair);
+  for (const [fx, fy, fz, sx, sy, sz] of shortFringeConfigs) {
+    const fringe = new THREE.BoxGeometry(sx, sy, sz);
+    fringe.rotateX(0.22);
+    fringe.translate(fx, fy, fz);
+    addPartToBone(fringe, BONE.head, MAT.hair);
   }
 
   // 左右上臂、袖口与旅人护手

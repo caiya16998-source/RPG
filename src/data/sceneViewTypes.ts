@@ -7,7 +7,7 @@ export type SceneViewId = RealmConfig['id'] | typeof ICE_CROWN_FORTRESS_SCENE_ID
  * SCENE 06：冰冠堡垒（Ice Crown Fortress）独立 3D 室内宫殿场景基础配置（轻量元数据，避免静态拉入 115KB 宫殿布局表）。
  */
 export const ICE_CROWN_FORTRESS_CONFIG: RealmConfig = {
-  id: 'frost_mirror',
+  id: 'moonlit_marsh',
   order: 6,
   name: '冰冠堡垒',
   subtitle: '五层冰雪石殿与高空冰冠角斗场',
@@ -18,13 +18,13 @@ export const ICE_CROWN_FORTRESS_CONFIG: RealmConfig = {
   recommendedLevel: [25, 30],
   difficultyMultiplier: 3.0,
   mapPosition: { x: 56, y: 36 },
-  connectedTo: ['frost_mirror'],
+  connectedTo: ['frost_mirror', 'coral_coast'],
   unlockRequirementRealmId: 'frost_mirror',
-  costumeId: 'costume_frost_mirror',
-  bgmAssetKey: 'bgm_frost_mirror',
-  bossBgmAssetKey: 'bgm_boss_frost_mirror',
-  normalEnemyId: 'frost_snow_puff',
-  bossEnemyId: 'glacier_yeti_lord',
+  costumeId: 'costume_moonlit_marsh',
+  bgmAssetKey: 'bgm_moonlit_marsh',
+  bossBgmAssetKey: 'bgm_boss_moonlit_marsh',
+  normalEnemyId: 'ice_sentinel_knight',
+  bossEnemyId: 'ice_crown_sovereign',
   theme: {
     skyTop: '#4A9EE2',
     skyBottom: '#EDF8FF',

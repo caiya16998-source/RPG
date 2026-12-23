@@ -17,6 +17,7 @@ export interface EquipmentInstance {
   readonly instanceId: string;
   readonly itemId: string;
   readonly acquiredAt: number;
+  readonly ngPlusCycle?: number;
 }
 
 export interface ActiveBuffState {
@@ -110,6 +111,8 @@ export interface HeroProfileSaveData {
   readonly totalBossKills: number;
   readonly nextInstanceSeq: number;
   readonly xpCurveVersion?: number;
+  readonly newGamePlusCycle?: number;
+  readonly campaignClears?: number;
 }
 
 export interface HeroProfileSnapshot {
@@ -137,6 +140,8 @@ export interface HeroProfileSnapshot {
   readonly claimedRewardCount: number;
   readonly totalKills: number;
   readonly totalBossKills: number;
+  readonly newGamePlusCycle: number;
+  readonly campaignClears: number;
   readonly recentToasts: readonly RpgToastEvent[];
 }
 

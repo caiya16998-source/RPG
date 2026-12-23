@@ -62,8 +62,9 @@ export class LateRealmMonsterEntity implements CombatTarget {
   public readonly zoneName: string;
   public readonly position: { x: number; y: number; z: number };
   public readonly homePosition: { x: number; y: number; z: number };
-  public readonly maxHp: number;
-  public readonly defense: number;
+  public maxHp: number;
+  public defense: number;
+  private difficultyScaled = false;
   public readonly bodyRadius: number;
   public readonly hitRadius: number;
   public readonly hitHeight: number;
@@ -119,6 +120,19 @@ export class LateRealmMonsterEntity implements CombatTarget {
 
   getHp(): number {
     return this.hp;
+  }
+
+  applyDifficultyScale(hpMult: number, defMult: number): void {
+    if (this.difficultyScaled) return;
+    const safeHp = Number.isFinite(hpMult) && hpMult > 0 ? hpMult : 1;
+    const safeDef = Number.isFinite(defMult) && defMult > 0 ? defMult : 1;
+    if (safeHp === 1 && safeDef === 1) return;
+    this.difficultyScaled = true;
+    const wasFull = this.hp >= this.maxHp;
+    const ratio = this.maxHp > 0 ? this.hp / this.maxHp : 1;
+    this.maxHp = Math.max(1, Math.round(this.maxHp * safeHp));
+    this.hp = this.hp <= 0 ? 0 : wasFull ? this.maxHp : Math.max(1, Math.round(this.maxHp * ratio));
+    this.defense = Math.max(0, Math.round(this.defense * safeDef));
   }
 
   getAIState(): EnemyAIState {

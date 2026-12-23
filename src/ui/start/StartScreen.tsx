@@ -13,6 +13,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { getCycleDisplayLabel } from '../../data/ngPlus.data.ts';
 import { QUALITY_ORDER, QUALITY_PRESETS } from '../../data/quality.data.ts';
 import { REALM_BY_ID } from '../../data/realms.data.ts';
 import type { QualityTier, RealmId } from '../../data/types.ts';
@@ -210,6 +211,14 @@ export function StartScreen({
             </p>
             {compactLandscape && hasSavedAdventure && (
               <div className="mt-2 border-t border-white/15 pt-2 text-[11px] text-slate-200 tabular-nums">
+                {heroSnapshot.newGamePlusCycle > 0 && (
+                  <>
+                    <span className="font-bold text-amber-300">
+                      {getCycleDisplayLabel(heroSnapshot.newGamePlusCycle)}
+                    </span>
+                    <span className="mx-1.5 text-white/25" aria-hidden="true">·</span>
+                  </>
+                )}
                 <span className="font-semibold text-sky-200">「{lastRealmName}」</span>
                 <span className="mx-1.5 text-white/25" aria-hidden="true">·</span>
                 <span>Lv.{heroSnapshot.level}</span>
@@ -229,7 +238,11 @@ export function StartScreen({
           {!compactLandscape && hasSavedAdventure && (
             <div className="border-y border-white/15 py-3 text-xs text-slate-200 tabular-nums">
               <div className="font-semibold text-sky-200">
-                当前冒险档案 · 上次区域「{lastRealmName}」
+                当前冒险档案
+                {heroSnapshot.newGamePlusCycle > 0
+                  ? `（${getCycleDisplayLabel(heroSnapshot.newGamePlusCycle)}）`
+                  : ''}
+                {' '}· 上次区域「{lastRealmName}」
               </div>
               <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-300">
                 <span>等级 Lv.{heroSnapshot.level}</span>

@@ -91,7 +91,7 @@ export function computeSkillMasteryTotals(skillRanks: Readonly<Record<string, nu
  */
 export const RPG_COMBAT_RULES = {
   critDamageMultiplier: 1.45,
-  potionCooldownSec: 10,
+  potionCooldownSec: 20,
   realmIncomingAttackScale: {
     lake_secret: 1.2,
     whisper_meadow: 1.85,
@@ -267,6 +267,21 @@ export const RPG_ENEMY_REWARD_TABLE: Readonly<Record<string, RpgEnemyRewardSpec>
     drops: [
       { itemId: 'eq_s09_accessory_legendary', chance: 1.0 },
       { itemId: 'eq_s09_sword_legendary', chance: 1.0 },
+    ],
+  },
+
+  // ── SCENE 10 天空神殿（30 只高阶精英 + 三阶圣主最终击败发奖）────────────────
+  'S10-ELITE-001': { xpReward: 4400, goldReward: 820, drops: [] },
+  'S10-ELITE-002': { xpReward: 4600, goldReward: 860, drops: [] },
+  'S10-ELITE-003': { xpReward: 4750, goldReward: 900, drops: [] },
+  'S10-ELITE-004': { xpReward: 4950, goldReward: 950, drops: [] },
+  sky_temple_sovereign: {
+    xpReward: 54000,
+    goldReward: 3600,
+    isBoss: true,
+    drops: [
+      { itemId: 'eq_s10_accessory_legendary', chance: 1.0 },
+      { itemId: 'eq_s10_sword_legendary', chance: 1.0 },
     ],
   },
 };

@@ -12,6 +12,13 @@ import {
   REALM_SHOP_ITEM_IDS,
 } from '../../data/items.data.ts';
 import {
+  getCycleDisplayLabel,
+  getNgPlusMaxLevel,
+  getNgPlusMultipliers,
+  getNgPlusSkillMaxRankBonus,
+  resolveEquipmentDefinition,
+} from '../../data/ngPlus.data.ts';
+import {
   resolveEnemyRewardSpec,
   RPG_COMBAT_RULES,
   SKILL_MASTERY_PER_UPGRADE,
@@ -95,6 +102,8 @@ export class HeroProfileStore {
   private totalBossKills = 0;
   private nextInstanceSeq = 1;
   private xpCurveVersion: number = HERO_XP_CURVE_VERSION;
+  private newGamePlusCycle = 0;
+  private campaignClears = 0;
   private nextToastId = 1;
   private recentToasts: RpgToastEvent[] = [];
   private cachedSnapshot: HeroProfileSnapshot | null = null;
@@ -141,9 +150,18 @@ export class HeroProfileStore {
     return out;
   }
 
+  private getEffectiveMaxLevel(): number {
+    return getNgPlusMaxLevel(this.newGamePlusCycle);
+  }
+
+  private getEffectiveSkillMaxRank(baseMaxRank: number): number {
+    return baseMaxRank + getNgPlusSkillMaxRankBonus(this.newGamePlusCycle);
+  }
+
   getComputedStats(): ComputedHeroStats {
     return computeHeroStats({
       level: this.level,
+      maxLevel: this.getEffectiveMaxLevel(),
       equippedInstances: this.getEquippedInstanceMap(),
       skillRanks: this.skillRanks,
       activeBuffs: this.activeBuffs,
@@ -153,8 +171,9 @@ export class HeroProfileStore {
   getSkillStatuses(): readonly SkillRuntimeStatus[] {
     return HERO_SKILLS.map((sk) => {
       const id = sk.id as SkillId;
+      const effectiveMaxRank = this.getEffectiveSkillMaxRank(sk.maxRank);
       const unlocked = this.level >= sk.unlockLevel;
-      const rank = unlocked ? Math.max(1, Math.min(sk.maxRank, this.skillRanks[id] ?? 1)) : 0;
+      const rank = unlocked ? Math.max(1, Math.min(effectiveMaxRank, this.skillRanks[id] ?? 1)) : 0;
       const rankIdx = Math.max(0, rank - 1);
       const cdReducePerRank = sk.cooldownReductionPerRankSec ?? 0;
       const effectiveCooldownSec = Math.max(
@@ -162,7 +181,7 @@ export class HeroProfileStore {
         Number((sk.cooldownSec - rankIdx * cdReducePerRank).toFixed(2)),
       );
       const nextRankCooldownSec =
-        unlocked && rank < sk.maxRank && cdReducePerRank > 0
+        unlocked && rank < effectiveMaxRank && cdReducePerRank > 0
           ? Math.max(1, Number((sk.cooldownSec - rank * cdReducePerRank).toFixed(2)))
           : null;
       const cdRem = Math.max(0, Number((this.skillCooldowns[id] ?? 0).toFixed(2)));
@@ -173,7 +192,7 @@ export class HeroProfileStore {
             : sk.baseDamageMultiplier
           : 0;
       const nextRankMultiplier =
-        sk.baseDamageMultiplier > 0 && unlocked && rank < sk.maxRank && sk.damageMultiplierPerRank > 0
+        sk.baseDamageMultiplier > 0 && unlocked && rank < effectiveMaxRank && sk.damageMultiplierPerRank > 0
           ? Number((sk.baseDamageMultiplier + rank * sk.damageMultiplierPerRank).toFixed(2))
           : null;
       const baseStun = sk.baseStunSec ?? 0;
@@ -185,7 +204,7 @@ export class HeroProfileStore {
             : baseStun
           : 0;
       const nextRankStunSec =
-        baseStun > 0 && unlocked && rank < sk.maxRank && stunPerRank > 0
+        baseStun > 0 && unlocked && rank < effectiveMaxRank && stunPerRank > 0
           ? Number((baseStun + rank * stunPerRank).toFixed(2))
           : null;
       const baseBuffVal = sk.buffValue ?? 0;
@@ -197,7 +216,7 @@ export class HeroProfileStore {
             : baseBuffVal
           : 0;
       const nextRankBuffValue =
-        baseBuffVal > 0 && unlocked && rank < sk.maxRank && buffValPerRank > 0
+        baseBuffVal > 0 && unlocked && rank < effectiveMaxRank && buffValPerRank > 0
           ? Number((baseBuffVal + rank * buffValPerRank).toFixed(4))
           : null;
       const baseBuffDur = sk.buffDurationSec ?? 0;
@@ -209,10 +228,10 @@ export class HeroProfileStore {
             : baseBuffDur
           : 0;
       const nextRankBuffDurationSec =
-        baseBuffDur > 0 && unlocked && rank < sk.maxRank && buffDurPerRank > 0
+        baseBuffDur > 0 && unlocked && rank < effectiveMaxRank && buffDurPerRank > 0
           ? Number((baseBuffDur + rank * buffDurPerRank).toFixed(2))
           : null;
-      const canUpgrade = unlocked && rank < sk.maxRank && this.skillPoints > 0;
+      const canUpgrade = unlocked && rank < effectiveMaxRank && this.skillPoints > 0;
       const critReady = !sk.requiresFullCritGauge || this.critGauge >= HERO_RULES.critGaugeMax;
       const canCastNow = unlocked && cdRem <= 0.001 && critReady;
       const mastery = SKILL_MASTERY_PER_UPGRADE[id];
@@ -226,7 +245,7 @@ export class HeroProfileStore {
         unlockLevel: sk.unlockLevel,
         unlocked,
         rank,
-        maxRank: sk.maxRank,
+        maxRank: effectiveMaxRank,
         cooldownSec: effectiveCooldownSec,
         nextRankCooldownSec,
         cooldownRemainingSec: cdRem,
@@ -264,10 +283,12 @@ export class HeroProfileStore {
       return this.cachedSnapshot;
     }
 
-    const entry = getHeroLevelEntry(this.level);
+    const effectiveMaxLevel = this.getEffectiveMaxLevel();
+    const entry = getHeroLevelEntry(this.level, effectiveMaxLevel);
     const equippedInstances = this.getEquippedInstanceMap();
     const stats = computeHeroStats({
       level: this.level,
+      maxLevel: effectiveMaxLevel,
       equippedInstances,
       skillRanks: this.skillRanks,
       activeBuffs: this.activeBuffs,
@@ -284,7 +305,7 @@ export class HeroProfileStore {
 
     const snap: HeroProfileSnapshot = {
       level: this.level,
-      maxLevel: HERO_RULES.maxLevel,
+      maxLevel: effectiveMaxLevel,
       xp: this.xp,
       xpToNext,
       xpProgressRatio,
@@ -310,6 +331,8 @@ export class HeroProfileStore {
       claimedRewardCount: this.claimedRewardEntityIds.size,
       totalKills: this.totalKills,
       totalBossKills: this.totalBossKills,
+      newGamePlusCycle: this.newGamePlusCycle,
+      campaignClears: this.campaignClears,
       recentToasts: this.recentToasts.map((t) => ({ ...t })),
     };
     this.cachedSnapshot = snap;
@@ -346,10 +369,11 @@ export class HeroProfileStore {
       };
     }
 
-    if (this.level < HERO_RULES.maxLevel) {
+    const effectiveMaxLevel = this.getEffectiveMaxLevel();
+    if (this.level < effectiveMaxLevel) {
       this.xp += safeXp;
-      while (this.level < HERO_RULES.maxLevel) {
-        const req = getHeroLevelEntry(this.level).xpToNext;
+      while (this.level < effectiveMaxLevel) {
+        const req = getHeroLevelEntry(this.level, effectiveMaxLevel).xpToNext;
         if (req <= 0 || this.xp < req) break;
         this.xp -= req;
         this.level += 1;
@@ -357,8 +381,8 @@ export class HeroProfileStore {
         const unlocked = this.initDefaultSkillsForLevel(this.level);
         newlyUnlockedSkillIds.push(...unlocked);
       }
-      if (this.level >= HERO_RULES.maxLevel) {
-        this.level = HERO_RULES.maxLevel;
+      if (this.level >= effectiveMaxLevel) {
+        this.level = effectiveMaxLevel;
         this.xp = 0;
       }
     }
@@ -399,7 +423,8 @@ export class HeroProfileStore {
       return { ok: false, reason: `需要达到 Lv.${sk.unlockLevel} 解锁` };
     }
     const currentRank = this.skillRanks[skillId] ?? 1;
-    if (currentRank >= sk.maxRank) {
+    const effectiveMaxRank = this.getEffectiveSkillMaxRank(sk.maxRank);
+    if (currentRank >= effectiveMaxRank) {
       return { ok: false, reason: '该技能已达最高等级' };
     }
     if (this.skillPoints <= 0) {
@@ -487,7 +512,8 @@ export class HeroProfileStore {
     }
 
     const unlocked = this.level >= sk.unlockLevel;
-    const rank = unlocked ? Math.max(1, Math.min(sk.maxRank, this.skillRanks[skillId] ?? 1)) : 0;
+    const effectiveMaxRank = this.getEffectiveSkillMaxRank(sk.maxRank);
+    const rank = unlocked ? Math.max(1, Math.min(effectiveMaxRank, this.skillRanks[skillId] ?? 1)) : 0;
     const rankIdx = Math.max(0, rank - 1);
     const effectiveCooldownSec = Math.max(
       1,
@@ -656,9 +682,13 @@ export class HeroProfileStore {
     }
 
     const spec = resolveEnemyRewardSpec(params.speciesOrBossId);
+    const ngMult = getNgPlusMultipliers(params.realmId, this.newGamePlusCycle);
+    const scaledXp = spec.xpReward > 0 ? Math.max(1, Math.round(spec.xpReward * ngMult.xpMult)) : 0;
+    const scaledGold =
+      spec.goldReward > 0 ? Math.max(1, Math.round(spec.goldReward * ngMult.goldMult)) : 0;
     const rng = params.rng ?? Math.random;
 
-    this.gold += spec.goldReward;
+    this.gold += scaledGold;
 
     const droppedItemIds: string[] = [];
     const droppedInstances: EquipmentInstance[] = [];
@@ -674,16 +704,18 @@ export class HeroProfileStore {
       }
     }
 
-    const xpOutcome = this.grantXp(spec.xpReward);
+    const xpOutcome = this.grantXp(scaledXp);
 
     const dropText =
       droppedItemIds.length > 0
-        ? ` · 掉落：${droppedItemIds.map((id) => EQUIPMENT_BY_ID[id]?.name ?? id).join('、')}`
+        ? ` · 掉落：${droppedItemIds
+            .map((id) => resolveEquipmentDefinition(id, this.newGamePlusCycle)?.name ?? id)
+            .join('、')}`
         : '';
     this.pushToast(
       droppedItemIds.length > 0 ? 'drop' : 'reward',
       `击败 ${params.entityName}`,
-      `+${spec.xpReward} XP · +${spec.goldReward} 金币${dropText}`,
+      `+${scaledXp} XP · +${scaledGold} 金币${dropText}`,
     );
 
     this.persist();
@@ -696,8 +728,8 @@ export class HeroProfileStore {
       entityName: params.entityName,
       tier: params.tier,
       alreadyClaimed: false,
-      xpGained: spec.xpReward,
-      goldGained: spec.goldReward,
+      xpGained: scaledXp,
+      goldGained: scaledGold,
       droppedItemIds,
       droppedInstances,
       levelBefore: xpOutcome.levelBefore,
@@ -713,7 +745,7 @@ export class HeroProfileStore {
   equipItem(instanceId: string): SimpleActionResult {
     const inst = this.equipmentBag.find((e) => e.instanceId === instanceId);
     if (!inst) return { ok: false, reason: '背包中未找到该装备' };
-    const def = EQUIPMENT_BY_ID[inst.itemId];
+    const def = resolveEquipmentDefinition(inst.itemId, inst.ngPlusCycle ?? 0);
     if (!def) return { ok: false, reason: '无效装备数据' };
     if (this.level < def.requiredLevel) {
       return { ok: false, reason: `需要 Lv.${def.requiredLevel} 才能穿戴 ${def.name}` };
@@ -754,7 +786,7 @@ export class HeroProfileStore {
     return {
       realmId,
       equipment: mapping.equipment
-        .map((id) => EQUIPMENT_BY_ID[id])
+        .map((id) => resolveEquipmentDefinition(id, this.newGamePlusCycle))
         .filter((x): x is NonNullable<typeof x> => Boolean(x)),
       potions: mapping.potions
         .map((id) => POTION_BY_ID[id])
@@ -763,7 +795,7 @@ export class HeroProfileStore {
   }
 
   buyEquipment(itemId: string): SimpleActionResult {
-    const def = EQUIPMENT_BY_ID[itemId];
+    const def = resolveEquipmentDefinition(itemId, this.newGamePlusCycle);
     if (!def) return { ok: false, reason: '商品不存在' };
     if (this.gold < def.buyPrice) {
       return { ok: false, reason: `金币不足（需要 ${def.buyPrice} 金币）` };
@@ -784,7 +816,7 @@ export class HeroProfileStore {
     const idx = this.equipmentBag.findIndex((e) => e.instanceId === instanceId);
     if (idx < 0) return { ok: false, reason: '装备不存在' };
     const inst = this.equipmentBag[idx];
-    const def = EQUIPMENT_BY_ID[inst.itemId];
+    const def = resolveEquipmentDefinition(inst.itemId, inst.ngPlusCycle ?? 0);
     const sellPrice = def?.sellPrice ?? 10;
     this.equipmentBag.splice(idx, 1);
     this.gold += sellPrice;
@@ -970,6 +1002,50 @@ export class HeroProfileStore {
     return { buffsChanged };
   }
 
+  // ── 周目通关与二周目继承开启 ─────────────────────────────────────────────────
+
+  recordCampaignClear(): void {
+    const minClears = this.newGamePlusCycle + 1;
+    if (this.campaignClears < minClears) {
+      this.campaignClears = minClears;
+      this.persist();
+      this.emit();
+    }
+  }
+
+  /**
+   * 开启二周目（及后续高周目）：
+   * 完整继承角色等级、属性、技能点、技能等级、装备背包、穿戴装备、金币与药水；
+   * 仅重置世界怪物/精英/BOSS 击败与领奖记录，并提升周目难度、等级上限与装备品质。
+   */
+  startNewGamePlus(): number {
+    this.newGamePlusCycle += 1;
+    if (this.campaignClears < this.newGamePlusCycle) {
+      this.campaignClears = this.newGamePlusCycle;
+    }
+    this.claimedRewardEntityIds = new Set();
+    this.activeBuffs = [];
+    this.potionCooldownRemainingSec = 0;
+    for (const sk of HERO_SKILLS) {
+      this.skillCooldowns[sk.id] = 0;
+    }
+    const nextStats = this.getComputedStats();
+    this.currentHp = nextStats.total.maxHp;
+
+    const cycleLabel = getCycleDisplayLabel(this.newGamePlusCycle);
+    this.pushToast(
+      'level_up',
+      `已开启${cycleLabel}！`,
+      `完整继承等级/属性/技能/装备/金币，等级上限提升至 Lv.${this.getEffectiveMaxLevel()}，全境魔物与首领全面强化`,
+    );
+    this.cachedSnapshot = null;
+    this.persist();
+    this.saveManager?.resetWorldForNewGamePlus(this.newGamePlusCycle);
+    this.persist();
+    this.emit();
+    return this.newGamePlusCycle;
+  }
+
   // ── 存档序列化与恢复 ────────────────────────────────────────────────────────
 
   exportSaveData(): HeroProfileSaveData {
@@ -989,11 +1065,16 @@ export class HeroProfileStore {
       totalBossKills: this.totalBossKills,
       nextInstanceSeq: this.nextInstanceSeq,
       xpCurveVersion: this.xpCurveVersion,
+      newGamePlusCycle: this.newGamePlusCycle,
+      campaignClears: this.campaignClears,
     };
   }
 
   hydrateFromSaveData(data: HeroProfileSaveData): void {
-    this.level = Math.max(1, Math.min(HERO_RULES.maxLevel, Math.floor(data.level || 1)));
+    this.newGamePlusCycle = Math.max(0, Math.floor(data.newGamePlusCycle || 0));
+    this.campaignClears = Math.max(0, Math.floor(data.campaignClears || 0));
+    const effectiveMaxLevel = this.getEffectiveMaxLevel();
+    this.level = Math.max(1, Math.min(effectiveMaxLevel, Math.floor(data.level || 1)));
     this.xp = Math.max(0, Math.floor(data.xp || 0));
     this.critGauge = Math.max(0, Math.min(HERO_RULES.critGaugeMax, Math.floor(data.critGauge || 0)));
     this.skillPoints = Math.max(0, Math.floor(data.skillPoints || 0));
@@ -1005,7 +1086,10 @@ export class HeroProfileStore {
     for (const [rawKey, v] of Object.entries(data.skillRanks ?? {})) {
       const mappedKey = legacySkillIdMap[rawKey] ?? rawKey;
       if (SKILL_BY_ID[mappedKey] && typeof v === 'number' && Number.isFinite(v) && v >= 1) {
-        const clamped = Math.min(SKILL_BY_ID[mappedKey].maxRank, Math.floor(v));
+        const clamped = Math.min(
+          this.getEffectiveSkillMaxRank(SKILL_BY_ID[mappedKey].maxRank),
+          Math.floor(v),
+        );
         this.skillRanks[mappedKey] = Math.max(this.skillRanks[mappedKey] ?? 0, clamped);
       }
     }
@@ -1018,6 +1102,9 @@ export class HeroProfileStore {
         instanceId: inst.instanceId,
         itemId: inst.itemId,
         acquiredAt: typeof inst.acquiredAt === 'number' ? inst.acquiredAt : Date.now(),
+        ...(typeof inst.ngPlusCycle === 'number' && inst.ngPlusCycle > 0
+          ? { ngPlusCycle: Math.floor(inst.ngPlusCycle) }
+          : {}),
       }));
 
     const validInstanceIds = new Set(this.equipmentBag.map((i) => i.instanceId));
@@ -1102,6 +1189,7 @@ export class HeroProfileStore {
       instanceId: `eq_inst_${seq}`,
       itemId,
       acquiredAt: Date.now(),
+      ...(this.newGamePlusCycle > 0 ? { ngPlusCycle: this.newGamePlusCycle } : {}),
     };
   }
 
@@ -1138,6 +1226,8 @@ export class HeroProfileStore {
     this.totalBossKills = 0;
     this.nextInstanceSeq = 1;
     this.xpCurveVersion = HERO_XP_CURVE_VERSION;
+    this.newGamePlusCycle = 0;
+    this.campaignClears = 0;
     this.recentToasts = [];
     this.currentHp = getHeroLevelEntry(HERO_RULES.startingLevel).baseStats.maxHp;
     this.cachedSnapshot = null;

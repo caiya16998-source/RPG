@@ -7,6 +7,7 @@ import {
   ICE_KINGDOM_LAYOUT,
   LAKE_SECRET_LAYOUT,
 } from '../../data/realms.data.ts';
+import { getNgPlusMultipliers } from '../../data/ngPlus.data.ts';
 import { getRealmIncomingAttackScale } from '../../data/rpgBalance.data.ts';
 import {
   isLateCombatRealm,
@@ -57,6 +58,10 @@ import type { S02EnemyManager } from '../../game/enemies/S02EnemyManager.ts';
 import type { S03EnemyManager } from '../../game/enemies/S03EnemyManager.ts';
 import type { S04EnemyManager } from '../../game/enemies/S04EnemyManager.ts';
 import type { S05EnemyManager } from '../../game/enemies/S05EnemyManager.ts';
+import type {
+  SkyTempleCombatManager,
+  SkyTempleStageProgressSnapshot,
+} from '../../game/enemies/SkyTempleCombatManager.ts';
 import { HeroBuffVfx } from '../../game/player/HeroBuffVfx.ts';
 import { PlayerController } from '../../game/player/PlayerController.ts';
 import { PlayerInput } from '../../game/player/PlayerInput.ts';
@@ -169,6 +174,8 @@ export interface WorldRuntimeTelemetry {
   portal: RealmPortalSnapshot | null;
   finisherCinematic: FinisherCinematicSnapshot | null;
   heroDeath: HeroDeathPromptSnapshot | null;
+  skyTempleProgress: SkyTempleStageProgressSnapshot | null;
+  campaignVictoryPending: boolean;
   temporaryAssets: readonly TemporaryAssetRecord[];
   lastDisposeReport: {
     scene: SceneDisposeStats;
@@ -226,6 +233,8 @@ export class SceneLifecycle {
   private s05BossManager: S05BossManager | null = null;
   private lateRealmEnemyManager: LateRealmEnemyManager | null = null;
   private lateRealmBossManager: LateRealmBossManager | null = null;
+  private skyTempleCombatManager: SkyTempleCombatManager | null = null;
+  private campaignVictoryPending = false;
   private heroDeathState: {
     active: boolean;
     elapsedSec: number;
@@ -383,6 +392,7 @@ export class SceneLifecycle {
       this.s05BossManager?.applyQuality(effectiveInfo);
       this.lateRealmEnemyManager?.applyQuality(effectiveInfo);
       this.lateRealmBossManager?.applyQuality(effectiveInfo);
+      this.skyTempleCombatManager?.applyQuality(effectiveInfo);
       this.emitTelemetry();
     });
   }
@@ -519,7 +529,11 @@ export class SceneLifecycle {
       },
     );
     const canonicalRealmId = this.resolveCanonicalRealmId(realmConfig);
-    this.combatController.setIncomingDamageScale(getRealmIncomingAttackScale(canonicalRealmId));
+    const ngMult = getNgPlusMultipliers(canonicalRealmId, initialRpgSnap.newGamePlusCycle);
+    this.combatController.setIncomingDamageScale(
+      getRealmIncomingAttackScale(canonicalRealmId) * ngMult.atkMult,
+    );
+    this.combatController.setEnemyDifficultyScale(ngMult.hpMult, ngMult.defMult);
     this.unsubscribeHeroProfile?.();
     this.unsubscribeHeroProfile = this.heroProfile.subscribe((snap) => {
       if (!this.combatController) return;
@@ -582,6 +596,12 @@ export class SceneLifecycle {
         return;
       }
       extraTempAssets.push(...mounted);
+    } else if (canonicalRealmId === 'cloud_terrace') {
+      const mounted = await this.mountSkyTempleEnemiesAndBoss(effectiveQuality);
+      if ((this.state as LifecycleState) === 'disposed' || myLoadSeq !== this.loadSeq) {
+        return;
+      }
+      extraTempAssets.push(...mounted);
     }
 
     // 在每关 BOSS 战场地附近挂载传送门；若本关 BOSS 已被击败则立刻激活
@@ -620,7 +640,7 @@ export class SceneLifecycle {
     this.loadTimeMs = Math.round(performance.now() - t0);
     this.state = 'running';
     this.audioSystem.setPaused(false);
-    this.audioSystem.playForRealm(realmConfig.id);
+    this.audioSystem.playForRealm(canonicalRealmId);
     this.renderLoop.start();
     this.emitTelemetry();
   }
@@ -919,6 +939,13 @@ export class SceneLifecycle {
 
       const oldEnemyRoot = this.getActiveEnemyManager()?.getRenderRoot();
       oldEnemyRoot?.parent?.remove(oldEnemyRoot);
+      const oldSkyEnemyRoot = this.skyTempleCombatManager?.getEnemyRenderRoot();
+      oldSkyEnemyRoot?.parent?.remove(oldSkyEnemyRoot);
+      const oldSkyBossRoot = this.skyTempleCombatManager?.getBossRenderRoot();
+      oldSkyBossRoot?.parent?.remove(oldSkyBossRoot);
+      this.skyTempleCombatManager?.dispose();
+      this.skyTempleCombatManager = null;
+      this.campaignVictoryPending = false;
       this.enemyManager?.dispose();
       this.enemyManager = null;
       this.s02EnemyManager?.dispose();
@@ -942,6 +969,8 @@ export class SceneLifecycle {
         this.saveManager.clearRosterProgress('frost_mirror:s05_v2');
       } else if (isLateRealm) {
         this.saveManager.clearRosterProgress(`${canonicalRealmId}:late_v1`);
+      } else if (canonicalRealmId === 'cloud_terrace') {
+        this.saveManager.clearRosterProgress('cloud_terrace:s10_elites_v1');
       }
       this.saveManager.clearRealmProgress(canonicalRealmId);
       this.combatController.resetHeroHp();
@@ -959,7 +988,9 @@ export class SceneLifecycle {
                 ? await this.mountIceKingdomEnemiesAndBoss(qualityInfo)
                 : isLateRealm
                   ? await this.mountLateRealmEnemiesAndBoss(canonicalRealmId, qualityInfo)
-                  : await this.mountLakeSecretEnemiesAndBoss(qualityInfo);
+                  : canonicalRealmId === 'cloud_terrace'
+                    ? await this.mountSkyTempleEnemiesAndBoss(qualityInfo)
+                    : await this.mountLakeSecretEnemiesAndBoss(qualityInfo);
       if ((this.state as LifecycleState) === 'disposed') return;
 
       this.realmPortalVfx?.setActivated(false);
@@ -1102,8 +1133,17 @@ export class SceneLifecycle {
     return this.activeRealm?.cameraPresets ?? [];
   }
 
+  dismissCampaignVictory(): void {
+    if (!this.campaignVictoryPending) return;
+    this.campaignVictoryPending = false;
+    this.emitTelemetry();
+  }
+
   getTelemetry(): WorldRuntimeTelemetry {
-    const enemies = this.getActiveEnemyManager()?.getSnapshot() ?? null;
+    const enemies =
+      this.getActiveEnemyManager()?.getSnapshot() ??
+      this.skyTempleCombatManager?.getSnapshot() ??
+      null;
     const remainingEnemyHints = this.computeRemainingEnemyHints(enemies);
     const finisherCinematic: FinisherCinematicSnapshot | null = this.activeFinisherCinematic
       ? {
@@ -1130,7 +1170,10 @@ export class SceneLifecycle {
       player: this.playerController ? this.playerController.getSnapshot() : null,
       combat: this.combatController ? this.combatController.getSnapshot() : null,
       enemies,
-      boss: this.getActiveBossManager()?.getSnapshot() ?? null,
+      boss:
+        this.getActiveBossManager()?.getSnapshot() ??
+        this.skyTempleCombatManager?.getBossSnapshot() ??
+        null,
       rpg: this.heroProfile.getSnapshot(),
       remainingEnemyHints,
       portal: this.realmPortalVfx ? this.realmPortalVfx.getSnapshot() : null,
@@ -1142,6 +1185,8 @@ export class SceneLifecycle {
             elapsedSec: Number(this.heroDeathState.elapsedSec.toFixed(2)),
           }
         : null,
+      skyTempleProgress: this.skyTempleCombatManager?.getStageProgress() ?? null,
+      campaignVictoryPending: this.campaignVictoryPending,
       temporaryAssets: this.cachedTempAssets,
       lastDisposeReport: this.lastDisposeReport,
     };
@@ -1152,7 +1197,10 @@ export class SceneLifecycle {
     replayIfAlreadyDefeated = false,
   ): () => void {
     this.allDefeatedListeners.add(listener);
-    const existing = this.getActiveEnemyManager()?.getAllDefeatedEvent() ?? null;
+    const existing =
+      this.getActiveEnemyManager()?.getAllDefeatedEvent() ??
+      this.skyTempleCombatManager?.getAllDefeatedEvent() ??
+      null;
     if (replayIfAlreadyDefeated && existing) {
       listener(existing);
     }
@@ -1227,6 +1275,9 @@ export class SceneLifecycle {
     this.lateRealmBossManager = null;
     this.lateRealmEnemyManager?.dispose();
     this.lateRealmEnemyManager = null;
+    this.skyTempleCombatManager?.dispose();
+    this.skyTempleCombatManager = null;
+    this.campaignVictoryPending = false;
     this.unsubscribeHeroProfile?.();
     this.unsubscribeHeroProfile = null;
     this.audioSystem.attachCombatAudio(null);
@@ -1524,6 +1575,36 @@ export class SceneLifecycle {
       }
     }
 
+    if (this.skyTempleCombatManager && this.combatController) {
+      this.skyTempleCombatManager.update(
+        dtSec,
+        elapsedSec,
+        this.explorerPos,
+        this.explorerYaw,
+        this.collisionWorld,
+        freezeMonstersForFinisher,
+      );
+      if (!freezeMonstersForFinisher) {
+        const separated = this.skyTempleCombatManager.resolvePlayerBodySeparation(
+          this.explorerPos,
+          this.collisionWorld,
+        );
+        if (separated) {
+          this.explorerPos.x = separated.x;
+          this.explorerPos.y = separated.y;
+          this.explorerPos.z = separated.z;
+          if (this.playerController) {
+            this.playerController.movement.syncExternalPosition(
+              separated.x,
+              separated.y,
+              separated.z,
+            );
+            this.playerController.model.root.position.set(separated.x, separated.y, separated.z);
+          }
+        }
+      }
+    }
+
     // 4.2 驱动 BOSS 区域传送门特效与步入触发检测
     if (this.realmPortalVfx) {
       const portalTick = this.realmPortalVfx.update(dtSec, elapsedSec, this.explorerPos);
@@ -1546,7 +1627,10 @@ export class SceneLifecycle {
     // 4.5 单次遍历统计普通怪活跃态（合并 UI 节流判断与 CombatCameraDirector 战斗态，绝不改变 UI 既有语义）
     let enemyActiveForUi = false;
     let hasActiveNormalCombat = false;
-    const combatActors = this.getActiveEnemyManager()?.getCombatActors() ?? null;
+    const combatActors =
+      this.getActiveEnemyManager()?.getCombatActors() ??
+      this.skyTempleCombatManager?.getCombatActors() ??
+      null;
     if (combatActors !== null) {
       for (let i = 0; i < combatActors.length; i += 1) {
         const s = combatActors[i];
@@ -1561,7 +1645,10 @@ export class SceneLifecycle {
         }
       }
     }
-    const boss = this.getActiveBossManager()?.getBoss() ?? null;
+    const boss =
+      this.getActiveBossManager()?.getBoss() ??
+      this.skyTempleCombatManager?.getBoss() ??
+      null;
     // 严格以真实存活状态与非 Awakening 判定 BOSS 战斗镜头（不使用包含 Awakening / 死亡消散的宽泛 isBossActive()）
     const hasActiveBossCombat =
       boss !== null && boss.isAlive() && boss.getAIState() !== 'Awakening';
@@ -1626,7 +1713,10 @@ export class SceneLifecycle {
       this.qualitySampleAccumSec = 0;
     }
 
-    const bossActiveForUi = this.getActiveBossManager()?.isBossActive() ?? false;
+    const bossActiveForUi =
+      this.getActiveBossManager()?.isBossActive() ??
+      this.skyTempleCombatManager?.isBossActive() ??
+      false;
     const bossTelegraphingForUi = boss?.getAttackSubPhase() === 'telegraph';
     const rpgTimersActive = this.heroProfile.hasActiveTimers();
     const combatActiveForUi =
@@ -1658,7 +1748,10 @@ export class SceneLifecycle {
     actors.length = 0;
     if (this.combatController) {
       const targets = this.combatController.getTargets();
-      const activeBoss = this.getActiveBossManager()?.getBoss() ?? null;
+      const activeBoss =
+        this.getActiveBossManager()?.getBoss() ??
+        this.skyTempleCombatManager?.getBoss() ??
+        null;
       const bossAwakeningId =
         activeBoss !== null && activeBoss.getAIState() === 'Awakening' ? activeBoss.id : null;
       let poolIdx = 0;
@@ -1960,6 +2053,77 @@ export class SceneLifecycle {
     extraTempAssets.push(bossManager.getTemporaryAssetRecord());
 
     return extraTempAssets;
+  }
+
+  private async mountSkyTempleEnemiesAndBoss(
+    qualityInfo: QualityRuntimeInfo,
+  ): Promise<TemporaryAssetRecord[]> {
+    if (!this.combatController) return [];
+    const { SkyTempleCombatManager } = await import('../../game/enemies/SkyTempleCombatManager.ts');
+    if ((this.state as LifecycleState) === 'disposed' || !this.combatController) return [];
+
+    const manager = new SkyTempleCombatManager();
+    manager.onAllNormalEnemiesDefeated((event) => {
+      for (const listener of this.allDefeatedListeners) {
+        listener(event);
+      }
+      this.emitTelemetry();
+    });
+    await manager.initialize({
+      collisionWorld: this.collisionWorld,
+      combatController: this.combatController,
+      saveManager: this.saveManager,
+      qualityInfo,
+      onEnemyDefeated: (ev) => this.handleEnemyDefeatedReward(ev),
+      onStageBossAwakeningStarted: (_stage, cfg) => {
+        this.awakeningCameraTimerSec = 2.6;
+        this.thirdPersonCamera.applyScenicPreset(
+          {
+            id: 'boss_awakening_glimpse',
+            label: `${cfg.bossConfig.name}降临`,
+            target: {
+              x: cfg.bossConfig.bossSpawn.x,
+              y: cfg.bossConfig.bossSpawn.y + 3.6,
+              z: cfg.bossConfig.bossSpawn.z,
+            },
+            yaw: Math.PI + 0.22,
+            pitch: 0.22,
+            distance: 23.0,
+          },
+          false,
+        );
+        this.emitTelemetry();
+      },
+      onStageBossAwakeningCompleted: () => {
+        this.awakeningCameraTimerSec = 0;
+        if (this.thirdPersonCamera.getActivePresetId() === 'boss_awakening_glimpse') {
+          this.thirdPersonCamera.enterFollowMode(this.explorerPos, false);
+        }
+        this.emitTelemetry();
+      },
+      onStageBossRepelled: () => {
+        // 第 1 / 2 平台击退圣主：按设定不发经验、金币与装备掉落，仅刷新状态提示
+        this.emitTelemetry();
+      },
+      onFinalBossDefeated: (bossId, bossName) => {
+        this.handleBossDefeatedReward('cloud_terrace', bossId, bossName);
+        this.heroProfile.recordCampaignClear();
+        this.campaignVictoryPending = true;
+        this.emitTelemetry();
+      },
+    });
+    if ((this.state as LifecycleState) === 'disposed') {
+      manager.dispose();
+      return [];
+    }
+
+    this.skyTempleCombatManager = manager;
+    const enemyRoot = manager.getEnemyRenderRoot();
+    if (enemyRoot) {
+      this.sceneManager.addToLayer('props', enemyRoot);
+    }
+    this.sceneManager.addToLayer('props', manager.getBossRenderRoot());
+    return manager.getTemporaryAssetRecords();
   }
 
   private async mountCrystalDewEnemiesAndBoss(
@@ -2396,11 +2560,18 @@ export class SceneLifecycle {
       const orbitDist = isHeavyBeat ? 2.15 : 2.55;
       const candX = fin.anchorPos.x + Math.sin(angle) * orbitDist;
       const candZ = fin.anchorPos.z + Math.cos(angle) * orbitDist;
-      const g = this.collisionWorld.sampleGround(candX, candZ);
+      const refY = fin.heroOriginPos.y;
+      const resolvedMove = this.collisionWorld.resolveHorizontalMovement(
+        { x: fin.heroOriginPos.x, y: refY, z: fin.heroOriginPos.z },
+        { x: candX, z: candZ },
+      );
+      const g = this.collisionWorld.sampleGround(resolvedMove.x, resolvedMove.z, refY);
+      const sameFloorValid =
+        g.walkable && Number.isFinite(g.height) && Math.abs(g.height - refY) <= 1.8;
       const nextPos = {
-        x: g.walkable ? candX : fin.heroOriginPos.x,
-        y: g.walkable ? g.height : fin.heroOriginPos.y,
-        z: g.walkable ? candZ : fin.heroOriginPos.z,
+        x: sameFloorValid ? resolvedMove.x : fin.heroOriginPos.x,
+        y: sameFloorValid ? g.height : fin.heroOriginPos.y,
+        z: sameFloorValid ? resolvedMove.z : fin.heroOriginPos.z,
       };
       const faceYaw = Math.atan2(fin.anchorPos.x - nextPos.x, fin.anchorPos.z - nextPos.z);
 
@@ -2484,10 +2655,19 @@ export class SceneLifecycle {
     if (fin.elapsedSec >= fin.durationSec && !fin.finalBurstDealt) {
       fin.finalBurstDealt = true;
 
-      const returnG = this.collisionWorld.sampleGround(fin.heroOriginPos.x, fin.heroOriginPos.z);
+      const returnRefY = fin.heroOriginPos.y;
+      const returnG = this.collisionWorld.sampleGround(
+        fin.heroOriginPos.x,
+        fin.heroOriginPos.z,
+        returnRefY,
+      );
+      const returnSameFloor =
+        returnG.walkable &&
+        Number.isFinite(returnG.height) &&
+        Math.abs(returnG.height - returnRefY) <= 1.8;
       const finalHeroPos = {
         x: fin.heroOriginPos.x,
-        y: returnG.walkable ? returnG.height : fin.heroOriginPos.y,
+        y: returnSameFloor ? returnG.height : fin.heroOriginPos.y,
         z: fin.heroOriginPos.z,
       };
       const finalFaceYaw = Math.atan2(
@@ -2647,6 +2827,7 @@ export class SceneLifecycle {
     this.s04BossManager?.handlePlayerDeathRespawn(this.collisionWorld);
     this.s05BossManager?.handlePlayerDeathRespawn(this.collisionWorld);
     this.lateRealmBossManager?.handlePlayerDeathRespawn(this.collisionWorld);
+    this.skyTempleCombatManager?.handlePlayerDeathRespawn();
   }
 
   private handleHeroDeathAndRespawn(): void {

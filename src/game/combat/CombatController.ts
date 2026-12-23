@@ -95,6 +95,8 @@ export class CombatController {
   private heroOutgoingDamageMultiplier = 1.0;
   private heroIncomingDamageReduction = 0;
   private incomingDamageScale = 1.0;
+  private enemyHpScale = 1.0;
+  private enemyDefScale = 1.0;
   private nextSkillInstanceId = 10000;
   private heroDefeatedTriggered = false;
 
@@ -142,6 +144,9 @@ export class CombatController {
 
   registerTarget(target: CombatTarget): void {
     if (!this.targets.some((t) => t.id === target.id)) {
+      if (this.enemyHpScale !== 1.0 || this.enemyDefScale !== 1.0) {
+        target.applyDifficultyScale?.(this.enemyHpScale, this.enemyDefScale);
+      }
       this.targets.push(target);
     }
   }
@@ -198,6 +203,16 @@ export class CombatController {
 
   setIncomingDamageScale(scale: number): void {
     this.incomingDamageScale = Number.isFinite(scale) && scale > 0 ? scale : 1.0;
+  }
+
+  setEnemyDifficultyScale(hpMult: number, defMult: number): void {
+    this.enemyHpScale = Number.isFinite(hpMult) && hpMult > 0 ? hpMult : 1.0;
+    this.enemyDefScale = Number.isFinite(defMult) && defMult > 0 ? defMult : 1.0;
+    if (this.enemyHpScale !== 1.0 || this.enemyDefScale !== 1.0) {
+      for (const target of this.targets) {
+        target.applyDifficultyScale?.(this.enemyHpScale, this.enemyDefScale);
+      }
+    }
   }
 
   setCinematicInvulnerable(active: boolean): void {

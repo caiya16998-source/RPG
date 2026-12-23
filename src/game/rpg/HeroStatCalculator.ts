@@ -1,5 +1,5 @@
 import { getHeroLevelEntry } from '../../data/hero.data.ts';
-import { EQUIPMENT_BY_ID } from '../../data/items.data.ts';
+import { resolveEquipmentDefinition } from '../../data/ngPlus.data.ts';
 import { computeSkillMasteryTotals } from '../../data/rpgBalance.data.ts';
 import type { EquipmentSlot, HeroStats } from '../../data/types.ts';
 import type {
@@ -10,15 +10,16 @@ import type {
 
 /**
  * 统一角色属性计算器（HeroStatCalculator）：
- * 聚合 Lv1–50 基础面板 + 6 槽穿戴装备 + 技能加点永久修为加成 + 当前药水增益 Buff
+ * 聚合基础面板 + 6 槽穿戴装备（含二周目及以上进阶装备） + 技能加点永久修为加成 + 当前药水/技能增益 Buff
  */
 export function computeHeroStats(params: {
   level: number;
+  maxLevel?: number;
   equippedInstances: Readonly<Partial<Record<EquipmentSlot, EquipmentInstance>>>;
   skillRanks: Readonly<Record<string, number>>;
   activeBuffs: readonly ActiveBuffState[];
 }): ComputedHeroStats {
-  const entry = getHeroLevelEntry(params.level);
+  const entry = getHeroLevelEntry(params.level, params.maxLevel);
   const base = entry.baseStats;
 
   let eqHp = 0;
@@ -28,7 +29,7 @@ export function computeHeroStats(params: {
 
   for (const instance of Object.values(params.equippedInstances)) {
     if (!instance) continue;
-    const def = EQUIPMENT_BY_ID[instance.itemId];
+    const def = resolveEquipmentDefinition(instance.itemId, instance.ngPlusCycle ?? 0);
     if (!def) continue;
     eqHp += def.stats.maxHp ?? 0;
     eqAtk += def.stats.attack ?? 0;

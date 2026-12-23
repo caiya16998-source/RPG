@@ -3,11 +3,13 @@ import {
   LATE_MONSTER_SPECIES,
   type LateMonsterSpeciesDef,
 } from '../../data/s06_09Enemies.data.ts';
+import { S10_MONSTER_SPECIES } from '../../data/s10Enemies.data.ts';
 import type { QualityRuntimeInfo } from '../../engine/rendering/QualityManager.ts';
 import { S06_MONSTER_MODEL_BUILDERS } from './models/s06MonsterModels.ts';
 import { S07_MONSTER_MODEL_BUILDERS } from './models/s07MonsterModels.ts';
 import { S08_MONSTER_MODEL_BUILDERS } from './models/s08MonsterModels.ts';
 import { S09_MONSTER_MODEL_BUILDERS } from './models/s09MonsterModels.ts';
+import { S10_MONSTER_MODEL_BUILDERS } from './models/s10MonsterModels.ts';
 import {
   SculptBuilder,
   type BuiltSpeciesModel,
@@ -35,6 +37,12 @@ const ALL_SPECIES_MODEL_BUILDERS: Readonly<Record<string, () => BuiltSpeciesMode
   ...S07_MONSTER_MODEL_BUILDERS,
   ...S08_MONSTER_MODEL_BUILDERS,
   ...S09_MONSTER_MODEL_BUILDERS,
+  ...S10_MONSTER_MODEL_BUILDERS,
+};
+
+const ALL_LATE_SPECIES_DEFS: Readonly<Record<string, LateMonsterSpeciesDef>> = {
+  ...LATE_MONSTER_SPECIES,
+  ...S10_MONSTER_SPECIES,
 };
 
 function buildFallbackSpeciesModel(def: LateMonsterSpeciesDef): BuiltSpeciesModel {
@@ -103,7 +111,7 @@ export class LateRealmMonsterBatch {
 
     for (const [speciesId, count] of Object.entries(capacities)) {
       if (count <= 0) continue;
-      const def = LATE_MONSTER_SPECIES[speciesId];
+      const def = ALL_LATE_SPECIES_DEFS[speciesId];
       if (!def) continue;
 
       const built = buildLateSpeciesModel(speciesId, def);

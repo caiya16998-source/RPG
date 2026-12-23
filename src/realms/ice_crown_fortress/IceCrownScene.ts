@@ -157,10 +157,10 @@ export async function createIceCrownFortressScene(
   ctx.sceneManager.addToLayer('props', interiorGroup);
   ctx.sceneManager.addToLayer('foliage', snowPoints);
 
-  // 3. 加载主角模型（自动穿戴雪镜绒风装，与冰雪王国衔接一致）
+  // 3. 加载主角模型（穿戴 S06 冰冠堡垒专属「冰冠霜曜装」骑士板甲与开面铁盔）
   const playerModel = await loadPlayerModel(
     ctx.assetManager,
-    'frost_mirror',
+    'moonlit_marsh',
     ctx.qualityInfo.preset,
     ctx.qualityInfo.isSoftwareGl,
   );

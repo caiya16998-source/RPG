@@ -60,9 +60,36 @@ export const HERO_LEVEL_TABLE: readonly HeroLevelEntry[] = Array.from(
   },
 );
 
-export function getHeroLevelEntry(level: number): HeroLevelEntry {
-  const clamped = Math.max(1, Math.min(HERO_RULES.maxLevel, Math.floor(level)));
-  return HERO_LEVEL_TABLE[clamped - 1];
+export function getHeroLevelEntry(
+  level: number,
+  maxLevel: number = HERO_RULES.maxLevel,
+): HeroLevelEntry {
+  const safeMax = Math.max(HERO_RULES.maxLevel, Math.floor(maxLevel));
+  const clamped = Math.max(1, Math.min(safeMax, Math.floor(level)));
+  if (clamped < HERO_RULES.maxLevel || (clamped === HERO_RULES.maxLevel && safeMax === HERO_RULES.maxLevel)) {
+    return HERO_LEVEL_TABLE[clamped - 1];
+  }
+  const isMax = clamped >= safeMax;
+  const xpToNext = isMax
+    ? 0
+    : Math.round(70 + (clamped - 1) * 66 + Math.pow(clamped - 1, 1.8) * 27);
+  if (clamped === HERO_RULES.maxLevel) {
+    return {
+      level: clamped,
+      xpToNext,
+      baseStats: HERO_LEVEL_TABLE[HERO_RULES.maxLevel - 1].baseStats,
+    };
+  }
+  return {
+    level: clamped,
+    xpToNext,
+    baseStats: {
+      maxHp: Math.round(120 + (clamped - 1) * 15 + Math.pow(clamped - 1, 1.15) * 2.2),
+      attack: Math.round(18 + (clamped - 1) * 2.3 + Math.pow(clamped - 1, 1.08) * 0.45),
+      defense: Math.round(8 + (clamped - 1) * 1.15 + Math.pow(clamped - 1, 1.05) * 0.25),
+      critRate: Number(Math.min(0.42, 0.08 + (clamped - 1) * 0.003).toFixed(4)),
+    },
+  };
 }
 
 /**
@@ -338,20 +365,20 @@ export const REGION_COSTUMES: Readonly<Record<RealmId, RegionCostumeConfig>> = {
     headgearLabel: '银蓝开面骑士铁盔（竖格护面+冰晶额饰）',
     capeStyle: 'knight_emblem_cape',
     capeEmblem: 'frost_snowflake',
-    capeLabel: '冰白长披风 + 背部大号冰蓝六角雪花徽章',
+    capeLabel: '深渊冰蓝长披风 + 背部璀璨冰晶六角雪花徽章',
     swordName: '霜曜圣剑',
     swordDescription: '修长寒银光刃 + 冰蓝菱晶雕花护手',
     shieldName: '霜曜圣盾',
     shieldDescription: '深冰蓝盾底 + 锐利银白雪星徽记 + 精钢镶边',
-    tunicColor: '#8CAEC9',
-    secondaryColor: '#4B5E73',
-    capeColor: '#EBF4FC',
-    capeLiningColor: '#B6D4EE',
-    trimColor: '#CFE3F5',
-    metalColor: '#B8CCE0',
-    accentGemColor: '#38BDF8',
-    bootsColor: '#4D627A',
-    hatAccentColor: '#93C5FD',
+    tunicColor: '#2E5485',
+    secondaryColor: '#1B2D4A',
+    capeColor: '#22457A',
+    capeLiningColor: '#7DD3FC',
+    trimColor: '#D6B86E',
+    metalColor: '#4F729E',
+    accentGemColor: '#22D3EE',
+    bootsColor: '#1E314E',
+    hatAccentColor: '#38BDF8',
     turnaroundUrl: '/assets/concept-art/HERO_S06_Turnaround.jpg',
     glbAssetKey: 'hero_base',
   },

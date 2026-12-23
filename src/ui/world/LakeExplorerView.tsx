@@ -15,6 +15,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Sword,
+  Trophy,
   User,
   Volume2,
   VolumeX,
@@ -23,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { POTION_CATALOG } from '../../data/items.data.ts';
+import { getCycleDisplayLabel } from '../../data/ngPlus.data.ts';
 import { QUALITY_ORDER, QUALITY_PRESETS } from '../../data/quality.data.ts';
 import { REALM_BY_ID } from '../../data/realms.data.ts';
 import {
@@ -120,6 +122,7 @@ interface LakeExplorerViewProps {
   }) => void;
   onExit: (report: { scene: SceneDisposeStats; assets: ReleaseScopeStats } | null) => void;
   onSwitchRealm?: (targetRealmId: SceneViewId) => void;
+  onStartNewGamePlus?: () => void;
 }
 
 const ENEMY_STATE_LABELS: Record<string, string> = {
@@ -152,6 +155,7 @@ export function LakeExplorerView({
   onSettingsChange,
   onExit,
   onSwitchRealm,
+  onStartNewGamePlus,
 }: LakeExplorerViewProps) {
   const isHeavenfall = realmId === 'whisper_meadow';
   const isCrystalDew = realmId === 'crystal_grove';
@@ -872,7 +876,7 @@ export function LakeExplorerView({
         </div>
       )}
 
-      {/* PHASE CF-03-4：全局连击动作次数 HUD（纯视觉、零加成、右侧中部偏上安全区、单节点淡出隐藏） */}
+      {/* PHASE CF-03-4：全局连击动作次数 HUD（纯视觉、零加成、紧随怪物/BOSS血条之后展示、单节点淡出隐藏） */}
       {!initError && (() => {
         const comboSnap = combatSnap?.combo;
         const comboCount = comboSnap?.count ?? 0;
@@ -882,23 +886,71 @@ export function LakeExplorerView({
           : 0;
         const tierToneClass =
           comboCount >= 10
-            ? 'text-yellow-300 text-xl sm:text-[26px] [text-shadow:0_2px_6px_rgba(15,23,42,0.95),0_0_10px_rgba(250,204,21,0.45)]'
+            ? 'text-yellow-300 text-lg sm:text-2xl [text-shadow:0_2px_6px_rgba(15,23,42,0.95),0_0_10px_rgba(250,204,21,0.45)]'
             : comboCount >= 5
-              ? 'text-yellow-200 text-lg sm:text-2xl [text-shadow:0_2px_5px_rgba(15,23,42,0.95),0_0_6px_rgba(251,191,36,0.35)]'
+              ? 'text-yellow-200 text-base sm:text-xl [text-shadow:0_2px_5px_rgba(15,23,42,0.95),0_0_6px_rgba(251,191,36,0.35)]'
               : comboCount >= 3
-                ? 'text-sky-100 text-lg sm:text-xl [text-shadow:0_2px_4px_rgba(15,23,42,0.95)]'
-                : 'text-white text-base sm:text-lg [text-shadow:0_2px_4px_rgba(15,23,42,0.92)]';
+                ? 'text-sky-100 text-base sm:text-lg [text-shadow:0_2px_4px_rgba(15,23,42,0.95)]'
+                : 'text-white text-sm sm:text-base [text-shadow:0_2px_4px_rgba(15,23,42,0.92)]';
         const barToneClass =
           comboCount >= 5
             ? 'bg-gradient-to-r from-amber-400 via-yellow-200 to-white'
             : 'bg-gradient-to-r from-sky-300 to-cyan-100';
         const shouldPop = comboCount >= 3;
+
+        // 优先跟随 BOSS 血条右侧；非 BOSS 战时跟随最近活跃怪物血条右侧
+        const bossBarVisible = Boolean(bossSnap && bossSnap.visible);
+        let monsterAnchor: { x: number; y: number } | null = null;
+        if (!bossBarVisible && comboActive && combatSnap && telemetry) {
+          const heroPos = telemetry.explorerPosition;
+          let bestDist = Infinity;
+          let bestTarget: (typeof combatSnap.targets)[number] | null = null;
+          for (let i = 0; i < combatSnap.targets.length; i += 1) {
+            const t = combatSnap.targets[i];
+            if (t.defeated || t.kind === 'boss') continue;
+            const d = Math.hypot(t.position.x - heroPos.x, t.position.z - heroPos.z);
+            const engaged = t.aiState === 'Chase' || t.aiState === 'Attack' || t.hp < t.maxHp;
+            const score = engaged ? d : d + 8;
+            if (d <= 24 && score < bestDist) {
+              bestDist = score;
+              bestTarget = t;
+            }
+          }
+          if (bestTarget) {
+            const barOffsetY = bestTarget.kind === 'normal_enemy' ? 1.68 : 2.02;
+            const proj = lifecycleRef.current?.projectWorldPoint(
+              bestTarget.position.x,
+              bestTarget.position.y + barOffsetY,
+              bestTarget.position.z,
+            );
+            if (proj && proj.visible) {
+              const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+              const vh = typeof window !== 'undefined' ? window.innerHeight : 720;
+              monsterAnchor = {
+                x: Math.max(88, Math.min(vw - 108, proj.x + 62)),
+                y: Math.max(54, Math.min(vh - 96, proj.y - 12)),
+              };
+            }
+          }
+        }
+
+        const anchorClassName = bossBarVisible
+          ? 'top-11 sm:top-10 left-[min(calc(100%-6.25rem),calc(50%+min(43vw,195px)+0.5rem))]'
+          : monsterAnchor
+            ? 'top-0 left-0'
+            : 'top-11 sm:top-10 left-[min(calc(100%-6.25rem),calc(50%+min(43vw,195px)+0.5rem))]';
+        const anchorStyle: CSSProperties | undefined = monsterAnchor
+          ? { transform: `translate3d(${monsterAnchor.x}px, ${monsterAnchor.y}px, 0) translateY(-50%)` }
+          : undefined;
+
         return (
           <div
             aria-label="全局连击计数"
             aria-hidden={!comboActive}
             data-combo-active={comboActive ? 'true' : 'false'}
-            className={`pointer-events-none fixed sm:absolute top-[24%] sm:top-[22%] right-[max(0.75rem,env(safe-area-inset-right))] z-20 flex flex-col items-end transition-opacity duration-200 motion-reduce:transition-none ${
+            data-combo-anchor={bossBarVisible ? 'boss-bar' : monsterAnchor ? 'monster-bar' : 'top-bar'}
+            style={anchorStyle}
+            className={`pointer-events-none absolute ${anchorClassName} z-21 flex flex-col items-start transition-opacity duration-200 motion-reduce:transition-none ${
               comboActive ? 'visible opacity-100' : 'invisible opacity-0'
             }`}
           >
@@ -908,12 +960,12 @@ export function LakeExplorerView({
                 shouldPop ? 'starting:scale-115' : ''
               } ${tierToneClass}`}
             >
-              <span className="text-[11px] sm:text-xs font-extrabold tracking-widest opacity-90">
+              <span className="text-[10px] sm:text-xs font-extrabold tracking-widest opacity-90">
                 COMBO
               </span>
               <span>×{comboActive ? comboCount : 0}</span>
             </div>
-            <div className="mt-0.5 h-1 w-20 sm:w-24 overflow-hidden rounded-full bg-slate-900/35">
+            <div className="mt-0.5 h-1 w-16 sm:w-20 overflow-hidden rounded-full bg-slate-900/35">
               <div
                 style={{ width: `${ratioPct}%` }}
                 className={`h-full transition-[width] duration-100 ease-linear motion-reduce:transition-none ${barToneClass}`}
@@ -936,6 +988,11 @@ export function LakeExplorerView({
               <div className="flex items-center justify-between gap-1.5 text-[11px] font-bold tabular-nums leading-none">
                 <span className="text-amber-300 shrink-0">
                   Lv.{rpgSnap?.level ?? 1}
+                  {(rpgSnap?.newGamePlusCycle ?? 0) > 0 && (
+                    <span className="ml-1 text-[10px] text-sky-200">
+                      {getCycleDisplayLabel(rpgSnap!.newGamePlusCycle)}
+                    </span>
+                  )}
                 </span>
                 <span className="text-emerald-300 whitespace-nowrap">
                   HP {combatSnap.heroHp}/{combatSnap.heroMaxHp}
@@ -1051,9 +1108,13 @@ export function LakeExplorerView({
                 <>
                   <span aria-hidden="true" className="text-white/50">·</span>
                   <span className="text-cyan-100">
-                    {realmEnemyLabel} {enemySnap.defeatedCount}/{enemySnap.totalCount}
-                    {(enemySnap.eliteTotalCount ?? 0) > 0 &&
-                      ` (精英 ${enemySnap.eliteDefeatedCount ?? 0}/${enemySnap.eliteTotalCount})`}
+                    {isSkyTemple && telemetry?.skyTempleProgress
+                      ? `一阶 ${telemetry.skyTempleProgress.platform1DefeatedElites}/10 · 二阶 ${telemetry.skyTempleProgress.platform2DefeatedElites}/10 · 三阶 ${telemetry.skyTempleProgress.platform3DefeatedElites}/10 · 圣主 ${telemetry.skyTempleProgress.bossDefeatedStages}/3`
+                      : `${realmEnemyLabel} ${enemySnap.defeatedCount}/${enemySnap.totalCount}${
+                          (enemySnap.eliteTotalCount ?? 0) > 0
+                            ? ` (精英 ${enemySnap.eliteDefeatedCount ?? 0}/${enemySnap.eliteTotalCount})`
+                            : ''
+                        }`}
                   </span>
                 </>
               )}
@@ -2211,6 +2272,63 @@ export function LakeExplorerView({
               <RotateCcw className="h-4 w-4" aria-hidden="true" />
               在最近检查点复活
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* 天空神殿全精英与三阶圣主击败后的终章通关 & 开启二周目弹窗 */}
+      {!initError && telemetry?.campaignVictoryPending && rpgSnap && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="恭喜通关与开启二周目"
+          onPointerDown={(e) => e.stopPropagation()}
+          onWheel={(e) => e.stopPropagation()}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-[2px]"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-amber-300/45 bg-slate-950/96 p-6 text-center text-white shadow-2xl">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full border border-amber-300/60 bg-amber-400/20 text-amber-300">
+              <Trophy className="h-7 w-7" aria-hidden="true" />
+            </div>
+            <p className="mt-3 text-xs font-bold tracking-[0.22em] text-amber-300 uppercase">
+              {getCycleDisplayLabel(rpgSnap.newGamePlusCycle)} · 终章通关
+            </p>
+            <h2 className="mt-1.5 text-2xl font-extrabold tracking-tight text-white">
+              恭喜通关《幻境之旅》！
+            </h2>
+            <p className="mt-2.5 text-xs leading-relaxed text-slate-200">
+              你已肃清天空神殿三层平台全部 30 位高阶精英守卫，并三次击破终极首领「星穹神殿圣主」！
+            </p>
+            <div className="mt-4 rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-left text-xs text-slate-300 space-y-1">
+              <div className="font-semibold text-sky-200">
+                开启{getCycleDisplayLabel(rpgSnap.newGamePlusCycle + 1)}说明：
+              </div>
+              <div>· 完整继承当前等级、全部属性、技能与技能等级、装备背包与金币。</div>
+              <div>· 全十境怪物与首领的血量、伤害、防御按难度曲线进一步攀升。</div>
+              <div>· 经验金币奖励、首领掉落与商店装备同步进阶，等级上限解锁至 Lv.{rpgSnap.maxLevel + 50}。</div>
+            </div>
+            <div className="mt-5 flex flex-col gap-2.5">
+              {onStartNewGamePlus && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    lifecycleRef.current?.dismissCampaignVictory();
+                    onStartNewGamePlus();
+                  }}
+                  className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-amber-400 px-5 py-2.5 text-sm font-extrabold text-slate-950 transition-colors hover:bg-amber-300 cursor-pointer"
+                >
+                  <Sparkles className="h-4 w-4" aria-hidden="true" />
+                  开始{getCycleDisplayLabel(rpgSnap.newGamePlusCycle + 1)}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => lifecycleRef.current?.dismissCampaignVictory()}
+                className="inline-flex min-h-10 w-full items-center justify-center rounded-xl border border-white/15 bg-white/8 px-4 py-2 text-xs font-medium text-slate-200 transition-colors hover:bg-white/15 cursor-pointer"
+              >
+                留在天空神殿继续探索
+              </button>
+            </div>
           </div>
         </div>
       )}

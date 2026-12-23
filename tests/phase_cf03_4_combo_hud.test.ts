@@ -448,7 +448,7 @@ describe('PHASE CF-03-4: Global action-based Combo counter & HUD', () => {
     expect(tsx).toContain("comboActive ? 'visible opacity-100' : 'invisible opacity-0'");
     expect(tsx).toContain('COMBO');
     expect(tsx).toContain('motion-reduce:transition-none');
-    expect(tsx).toContain('top-[24%] sm:top-[22%]');
+    expect(tsx).toContain('data-combo-anchor=');
     // Must NOT read private CombatController fields or add JS animation timers
     expect(tsx).not.toContain('recordCombo');
     expect(tsx).not.toContain('comboRemainingSec');

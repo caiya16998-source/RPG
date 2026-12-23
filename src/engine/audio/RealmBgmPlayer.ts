@@ -7,7 +7,7 @@ import type { RealmId } from '../../data/types.ts';
  * - 03 晶露森林：/assets/audio/bgm/s03_crystal_grove.mp3
  * - 04 琥珀风谷：/assets/audio/bgm/s04_amber_canyon.mp3
  * - 05 冰雪王国：/assets/audio/bgm/s05_frost_mirror.mp3
- * - 06 冰冠堡垒：/assets/audio/bgm/s06_moonlit_marsh.mp3
+ * - 06 冰冠堡垒：/assets/aistudio/s06_moonlit_marsh_8f691021.mp3
  * - 07 碧海群岛：/assets/audio/bgm/s07_coral_coast.mp3
  * - 08 星沙圣域：/assets/audio/bgm/s08_starlight_ruins.mp3
  * - 09 天空之境：/assets/audio/bgm/s09_sky_realm.mp3
@@ -19,7 +19,7 @@ export const REALM_BGM_TRACKS: Partial<Record<RealmId, string>> = {
   crystal_grove: '/assets/audio/bgm/s03_crystal_grove.mp3',
   amber_canyon: '/assets/audio/bgm/s04_amber_canyon.mp3',
   frost_mirror: '/assets/audio/bgm/s05_frost_mirror.mp3',
-  moonlit_marsh: '/assets/audio/bgm/s06_moonlit_marsh.mp3',
+  moonlit_marsh: '/assets/aistudio/s06_moonlit_marsh_8f691021.mp3',
   coral_coast: '/assets/audio/bgm/s07_coral_coast.mp3',
   starlight_ruins: '/assets/audio/bgm/s08_starlight_ruins.mp3',
   sky_realm: '/assets/audio/bgm/s09_sky_realm.mp3',

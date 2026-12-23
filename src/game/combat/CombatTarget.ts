@@ -27,6 +27,8 @@ export interface CombatTarget {
   ): void;
   /** 可选眩晕控制接口（盾击 / 碧波突刺命中后使怪物或首领进入指定秒数眩晕硬直） */
   applyStun?(durationSec: number): boolean;
+  /** 可选二周目及以上难度缩放接口（按倍率同步缩放血量上限、当前血量与防御力） */
+  applyDifficultyScale?(hpMult: number, defMult: number): void;
   reset(): void;
   update(dtSec: number): void;
   getSnapshot(): TrainingDummySnapshot;

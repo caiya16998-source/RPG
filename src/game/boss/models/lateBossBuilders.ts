@@ -988,6 +988,129 @@ function buildThunderMountainKing(): BuiltLateBossRig {
   };
 }
 
+/**
+ * S10-BOSS-001 星穹神殿圣主 (sky_temple_sovereign)
+ * - P1: 白金圣殿神铠 + 鎏金创世星冠 + 圣蓝星辉圣剑 + 悬浮星轨圣环
+ * - P2: 双重鎏金天体星环 + 两侧悬浮双圣辉裁决光剑 + 脚下星穹法阵
+ * - P3: 至高创世十二芒圣轮 + 巨型白金星云圣翼 + 胸口炽耀创世星核
+ */
+function buildSkyTempleSovereign(): BuiltLateBossRig {
+  const mats = createMaterialSet(0x38bdf8, 0xfde047, 0.9);
+  const geos: THREE.BufferGeometry[] = [];
+
+  const rig = buildArticulatedSovereignChassis(
+    {
+      armor: 0xf8fafc,
+      armorDark: 0x334155,
+      trim: 0xf59e0b,
+      cloth: 0x1e3a8a,
+      clothAccent: 0xfbbf24,
+      chestCore: 0x22d3ee,
+      bulk: 1.12,
+    },
+    mats,
+    geos,
+  );
+
+  // Sovereign celestial crowned helm
+  const hb = new SculptBuilder();
+  hb.add('metal', new THREE.SphereGeometry(0.48, 16, 12), 0xf8fafc, { y: 0.48, topColor: 0xfefce8 });
+  hb.add('metal', new THREE.TorusGeometry(0.5, 0.068, 8, 22), 0xf59e0b, {
+    y: 0.62, rx: Math.PI * 0.5,
+  });
+  for (let i = -2; i <= 2; i += 1) {
+    hb.add('metal', makeCrystalSpike(0.085, i === 0 ? 0.82 : 0.56 - Math.abs(i) * 0.08, 4), 0xfbbf24, {
+      x: i * 0.2, y: 0.94, z: 0.24 - Math.abs(i) * 0.06, rz: -i * 0.16, topColor: 0xfef08a,
+    });
+  }
+  hb.add('glow', new THREE.BoxGeometry(0.46, 0.12, 0.14), 0x22d3ee, { y: 0.5, z: 0.44 });
+  attachSculptToGroup(rig.headGroup, hb, mats, geos);
+
+  // Right arm holding colossal radiant Genesis Greatsword
+  const rab = new SculptBuilder();
+  rab.add('metal', new THREE.CapsuleGeometry(0.28, 1.06, 6, 8), 0xf1f5f9, {
+    x: -0.1, y: -0.58, z: 0.16, rx: 0.45, topColor: 0xf59e0b,
+  });
+  rab.add('metal', new THREE.BoxGeometry(0.96, 0.18, 0.22), 0xf59e0b, {
+    x: -0.22, y: 0.12, z: 0.96, rx: 0.42, topColor: 0xfde047,
+  });
+  rab.add('glow', new THREE.BoxGeometry(0.32, 3.25, 0.1), 0x38bdf8, {
+    x: -0.22, y: 1.75, z: 1.66, rx: 0.42, topColor: 0xffffff,
+  });
+  attachSculptToGroup(rig.rightArmPivot, rab, mats, geos);
+
+  // Left arm holding celestial astrolabe bastion shield
+  const lab = new SculptBuilder();
+  lab.add('metal', new THREE.CapsuleGeometry(0.28, 1.04, 6, 8), 0xf1f5f9, {
+    x: 0.1, y: -0.58, z: 0.16, rx: 0.5, topColor: 0xf59e0b,
+  });
+  lab.add('metal', new THREE.TorusGeometry(0.76, 0.11, 8, 22), 0xf59e0b, {
+    x: 0.42, y: -0.52, z: 0.78, ry: 0.32, topColor: 0xfde047,
+  });
+  lab.add('glow', new THREE.OctahedronGeometry(0.42, 0), 0x22d3ee, {
+    x: 0.42, y: -0.52, z: 0.82, sx: 1.1, sy: 1.1, sz: 0.42,
+  });
+  attachSculptToGroup(rig.leftArmPivot, lab, mats, geos);
+
+  // Base celestial ring behind shoulders
+  const hlb = new SculptBuilder();
+  hlb.add('anim', new THREE.TorusGeometry(1.62, 0.085, 8, 30), 0xfde047, {});
+  attachSculptToGroup(rig.haloGroup, hlb, mats, geos);
+
+  // Phase 2: Dual counter-tilted astrolabe rings + twin floating radiant blades
+  const p2b = new SculptBuilder();
+  p2b.add('anim', new THREE.TorusGeometry(2.35, 0.12, 8, 32), 0x38bdf8, {
+    y: 3.1, z: -0.6, rx: 0.38, topColor: 0xfef08a,
+  });
+  p2b.add('anim', new THREE.TorusGeometry(2.1, 0.1, 8, 28), 0xfde047, {
+    y: 0.24, rx: Math.PI * 0.5,
+  });
+  for (const dir of [-1, 1]) {
+    p2b.add('glow', makeCrystalSpike(0.18, 2.2, 5), 0x67e8f9, {
+      x: dir * 2.45, y: 2.85, z: -0.2, rz: -dir * 0.22, topColor: 0xffffff,
+    });
+  }
+  attachSculptToGroup(rig.phase2Group, p2b, mats, geos);
+
+  // Phase 3: 12-ray Genesis Halo + gigantic luminous white-gold wings + blazing core
+  const p3Halo = new SculptBuilder();
+  p3Halo.add('glow', new THREE.TorusGeometry(1.36, 0.12, 8, 30), 0xfde047, { y: 0.22 });
+  for (let i = 0; i < 12; i += 1) {
+    const a = (i / 12) * Math.PI * 2;
+    p3Halo.add('glow', makeCrystalSpike(0.11, i % 2 === 0 ? 0.88 : 0.54, 4), 0xfde047, {
+      x: Math.cos(a) * 1.66, y: 0.22 + Math.sin(a) * 1.66, rz: a - Math.PI * 0.5,
+    });
+  }
+  attachSculptToGroup(rig.phase3CrownHalo, p3Halo, mats, geos);
+
+  for (const [wingGroup, dir] of [[rig.phase3LeftWing, 1], [rig.phase3RightWing, -1]] as const) {
+    const wb = new SculptBuilder();
+    wb.add('anim', makeWingPlate(2.85, 1.75, 1.38, 0.14), 0xfef08a, {
+      x: dir * 0.12, y: 0.24, z: -0.2, sx: dir, topColor: 0xffffff,
+    });
+    wb.add('glow', makeWingPlate(2.35, 1.28, 1.02, 0.1), 0x38bdf8, {
+      x: dir * 0.18, y: 0.16, z: -0.08, sx: dir, topColor: 0xe0f2fe,
+    });
+    attachSculptToGroup(wingGroup, wb, mats, geos);
+  }
+
+  const p3Core = new SculptBuilder();
+  p3Core.add('glow', new THREE.OctahedronGeometry(0.56, 0), 0x22d3ee, {
+    y: 2.98, z: 1.08, sx: 1.35, sy: 1.45, sz: 0.5,
+  });
+  attachSculptToGroup(rig.phase3Group, p3Core, mats, geos);
+
+  return {
+    ...rig,
+    geometries: geos,
+    materials: mats,
+    baseGlowHex: 0x38bdf8,
+    phase2GlowHex: 0x67e8f9,
+    phase3GlowHex: 0xfde047,
+    dualWieldStyle: 'single_right',
+  };
+}
+
 export function buildLateBossRig(bossId: string): BuiltLateBossRig {
   switch (bossId) {
     case 'everwinter_monarch':
@@ -996,6 +1119,8 @@ export function buildLateBossRig(bossId: string): BuiltLateBossRig {
       return buildOceanEmperor();
     case 'star_eclipse_blade':
       return buildStarEclipseBlade();
+    case 'sky_temple_sovereign':
+      return buildSkyTempleSovereign();
     case 'thunder_mountain_king':
     default:
       return buildThunderMountainKing();

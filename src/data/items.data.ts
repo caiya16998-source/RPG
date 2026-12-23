@@ -870,6 +870,94 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     stats: { attack: 208, maxHp: 390, critRate: 0.135 },
     description: '封印天空之境至高雷霆之力的传说单手神剑。',
   },
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // SCENE 10 天空神殿（Lv 46-50 终章装备体系）
+  // ═══════════════════════════════════════════════════════════════════════════
+  {
+    id: 'eq_s10_sword_epic',
+    name: '星穹裁决长剑',
+    slot: 'weapon',
+    quality: 'epic',
+    realmId: 'cloud_terrace',
+    requiredLevel: 45,
+    buyPrice: 6200,
+    sellPrice: 2480,
+    stats: { attack: 224, critRate: 0.125 },
+    description: '天空神殿圣炉锻造的星辉长剑，锋芒足以破开宇宙星壁。',
+  },
+  {
+    id: 'eq_s10_shield_epic',
+    name: '神殿圣辉穹盾',
+    slot: 'shield',
+    quality: 'epic',
+    realmId: 'cloud_terrace',
+    requiredLevel: 45,
+    buyPrice: 5550,
+    sellPrice: 2220,
+    stats: { defense: 94, maxHp: 580 },
+    description: '镶嵌古碑星核的圣殿重盾，能稳稳承接圣主裁决一击。',
+  },
+  {
+    id: 'eq_s10_helmet_epic',
+    name: '创世星冠战盔',
+    slot: 'helmet',
+    quality: 'epic',
+    realmId: 'cloud_terrace',
+    requiredLevel: 45,
+    buyPrice: 4950,
+    sellPrice: 1980,
+    stats: { defense: 66, maxHp: 465, critRate: 0.055 },
+    description: '白金星冠与湛蓝圣晶合铸的天空神殿统御战盔。',
+  },
+  {
+    id: 'eq_s10_armor_epic',
+    name: '圣穹星轨重铠',
+    slot: 'armor',
+    quality: 'epic',
+    realmId: 'cloud_terrace',
+    requiredLevel: 46,
+    buyPrice: 6750,
+    sellPrice: 2700,
+    stats: { defense: 110, maxHp: 685 },
+    description: '铭刻创世星轨纹路的至高神殿重甲，攻守皆臻巅峰。',
+  },
+  {
+    id: 'eq_s10_boots_epic',
+    name: '星辉御穹战靴',
+    slot: 'boots',
+    quality: 'epic',
+    realmId: 'cloud_terrace',
+    requiredLevel: 46,
+    buyPrice: 4650,
+    sellPrice: 1860,
+    stats: { defense: 56, maxHp: 390, critRate: 0.05 },
+    description: '踏过三层宇宙圣阶的星辉重靴，步伐轻盈如踏星河。',
+  },
+  {
+    id: 'eq_s10_accessory_legendary',
+    name: '天空神殿圣主徽',
+    slot: 'accessory',
+    quality: 'legendary',
+    realmId: 'cloud_terrace',
+    requiredLevel: 47,
+    buyPrice: 8200,
+    sellPrice: 3280,
+    stats: { attack: 86, defense: 62, maxHp: 620, critRate: 0.1 },
+    description: '于第三圣域彻底击败星穹神殿圣主后获授的终章至高徽记。',
+  },
+  {
+    id: 'eq_s10_sword_legendary',
+    name: '创世星辉圣剑',
+    slot: 'weapon',
+    quality: 'legendary',
+    realmId: 'cloud_terrace',
+    requiredLevel: 47,
+    buyPrice: 8900,
+    sellPrice: 3560,
+    stats: { attack: 262, maxHp: 500, critRate: 0.15 },
+    description: '汇聚十境星辉之力的终极传说神剑，足以引领英雄踏入二周目征途。',
+  },
 ] as const;
 
 export const EQUIPMENT_BY_ID: Readonly<Record<string, EquipmentItemDefinition>> = Object.fromEntries(
@@ -877,7 +965,7 @@ export const EQUIPMENT_BY_ID: Readonly<Record<string, EquipmentItemDefinition>> 
 );
 
 /**
- * 药水清单：仅含生命恢复药水（已取消临时攻防增益药水，严格不设置精力药水，冷却 10 秒）
+ * 药水清单：仅含生命恢复药水（已取消临时攻防增益药水，严格不设置精力药水，冷却 20 秒）
  */
 export const POTION_CATALOG: readonly PotionItemDefinition[] = [
   {
@@ -1065,6 +1153,19 @@ export const REALM_SHOP_ITEM_IDS: Readonly<
       'eq_s09_helmet_epic',
       'eq_s09_armor_epic',
       'eq_s09_boots_epic',
+    ],
+    potions: [
+      'potion_hp_grand',
+      'potion_hp_supreme',
+    ],
+  },
+  cloud_terrace: {
+    equipment: [
+      'eq_s10_sword_epic',
+      'eq_s10_shield_epic',
+      'eq_s10_helmet_epic',
+      'eq_s10_armor_epic',
+      'eq_s10_boots_epic',
     ],
     potions: [
       'potion_hp_grand',

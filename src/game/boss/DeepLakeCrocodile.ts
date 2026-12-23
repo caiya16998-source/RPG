@@ -90,8 +90,9 @@ export class DeepLakeCrocodile implements CombatTarget {
   public readonly hitRadius = DEEP_LAKE_CROC_CONFIG.hitRadius;
   public readonly bodyRadius = DEEP_LAKE_CROC_CONFIG.bodySeparationRadius;
   public readonly hitHeight = DEEP_LAKE_CROC_CONFIG.hitHeight;
-  public readonly maxHp = DEEP_LAKE_CROC_CONFIG.maxHp;
-  public readonly defense = DEEP_LAKE_CROC_CONFIG.defense;
+  public maxHp: number = DEEP_LAKE_CROC_CONFIG.maxHp;
+  public defense: number = DEEP_LAKE_CROC_CONFIG.defense;
+  private difficultyScaled = false;
 
   private readonly collider: EntityCollider = {
     radius: DEEP_LAKE_CROC_CONFIG.colliderRadius,
@@ -199,6 +200,19 @@ export class DeepLakeCrocodile implements CombatTarget {
       telegraphIntensity: 0,
       opacity: 1,
     };
+  }
+
+  applyDifficultyScale(hpMult: number, defMult: number): void {
+    if (this.difficultyScaled) return;
+    const safeHp = Number.isFinite(hpMult) && hpMult > 0 ? hpMult : 1;
+    const safeDef = Number.isFinite(defMult) && defMult > 0 ? defMult : 1;
+    if (safeHp === 1 && safeDef === 1) return;
+    this.difficultyScaled = true;
+    const wasFull = this.hp >= this.maxHp;
+    const ratio = this.maxHp > 0 ? this.hp / this.maxHp : 1;
+    this.maxHp = Math.max(1, Math.round(this.maxHp * safeHp));
+    this.hp = this.hp <= 0 ? 0 : wasFull ? this.maxHp : Math.max(1, Math.round(this.maxHp * ratio));
+    this.defense = Math.max(0, Math.round(this.defense * safeDef));
   }
 
   getHp(): number {

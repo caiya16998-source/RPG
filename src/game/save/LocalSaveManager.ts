@@ -1,4 +1,9 @@
 import type { RealmId } from '../../data/types.ts';
+import {
+  DEFAULT_AUDIO_VOLUME_SETTINGS,
+  normalizeAudioVolumeSettings,
+  type AudioVolumeSettings,
+} from '../../engine/audio/AudioBusSystem.ts';
 import type { HeroProfileSaveData } from '../rpg/HeroProfileTypes.ts';
 
 export const SAVE_STORAGE_KEY = 'dreamland_journey_save_v1';
@@ -526,11 +531,13 @@ export const GAME_SETTINGS_STORAGE_KEY = 'dreamland_journey_settings_v1';
 
 export interface GameUserSettings {
   audioMuted: boolean;
+  audioVolumes?: AudioVolumeSettings;
   qualityTier: 'auto' | 'low' | 'medium' | 'high' | 'ultra';
 }
 
 export const DEFAULT_GAME_SETTINGS: GameUserSettings = {
   audioMuted: false,
+  audioVolumes: { ...DEFAULT_AUDIO_VOLUME_SETTINGS },
   qualityTier: 'auto',
 };
 
@@ -545,8 +552,12 @@ export function loadGameUserSettings(): GameUserSettings {
           tier === 'auto' || tier === 'low' || tier === 'medium' || tier === 'high' || tier === 'ultra'
             ? tier
             : 'auto';
+        const audioMuted = Boolean(parsed.audioMuted);
         return {
-          audioMuted: Boolean(parsed.audioMuted),
+          audioMuted,
+          audioVolumes: normalizeAudioVolumeSettings(
+            parsed.audioVolumes ? { ...parsed.audioVolumes, muted: audioMuted } : { muted: audioMuted },
+          ),
           qualityTier: validTier,
         };
       }
@@ -554,7 +565,10 @@ export function loadGameUserSettings(): GameUserSettings {
   } catch {
     // 回退默认设置
   }
-  return { ...DEFAULT_GAME_SETTINGS };
+  return {
+    ...DEFAULT_GAME_SETTINGS,
+    audioVolumes: { ...DEFAULT_AUDIO_VOLUME_SETTINGS },
+  };
 }
 
 export function saveGameUserSettings(settings: GameUserSettings): void {

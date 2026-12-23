@@ -3,6 +3,7 @@ import type { S03BossAttackId } from '../../data/s03Enemies.data.ts';
 import type { AssetManager, LoadedModelAsset } from '../../engine/AssetManager.ts';
 import type { QualityRuntimeInfo } from '../../engine/rendering/QualityManager.ts';
 import type { BossAIState, BossAttackSubPhase } from './BossTypes.ts';
+import type { MonsterHitReactionSnapshot } from '../combat/MonsterHitReaction.ts';
 
 export const S03_TREANT_ASSET_KEY = 'boss_ancient_treant_guardian' as const;
 export const S03_TREANT_PROCEDURAL_KEY = 'procedural_ancient_treant_guardian' as const;
@@ -29,7 +30,11 @@ export interface TreantAnimationPose {
 export interface S03TreantModelHandle {
   readonly root: THREE.Group;
   readonly triangleCount: number;
-  applyPose(pose: TreantAnimationPose, dtSec: number): void;
+  applyPose(
+    pose: TreantAnimationPose,
+    dtSec: number,
+    hitReaction?: MonsterHitReactionSnapshot | null,
+  ): void;
   applyQuality(info: QualityRuntimeInfo): void;
   dispose(): void;
 }
@@ -307,7 +312,11 @@ export function createS03TreantModelHandle(loaded: LoadedModelAsset): S03TreantM
     }
   });
 
-  const applyPose = (pose: TreantAnimationPose, _dtSec: number): void => {
+  const applyPose = (
+    pose: TreantAnimationPose,
+    _dtSec: number,
+    hitReaction?: MonsterHitReactionSnapshot | null,
+  ): void => {
     root.visible = pose.visible;
     if (!pose.visible) return;
 
@@ -380,9 +389,26 @@ export function createS03TreantModelHandle(loaded: LoadedModelAsset): S03TreantM
       root.scale.setScalar(1);
     }
 
+    // 局部加性受击反馈（古松守卫偏厚重僵硬木质惯性）
+    let rPitch = 0;
+    let rRoll = 0;
+    let rSquashY = 1;
+    let rStretchXZ = 1;
+    if (hitReaction && hitReaction.active && pose.aiState !== 'Dead' && pose.aiState !== 'Dormant') {
+      const c = Math.cos(pose.yaw);
+      const s = Math.sin(pose.yaw);
+      const localPitch = hitReaction.tiltPitchRad * c - hitReaction.tiltRollRad * s;
+      const localRoll = hitReaction.tiltPitchRad * s + hitReaction.tiltRollRad * c;
+      rPitch = localPitch * 0.62;
+      rRoll = localRoll * 0.55;
+      rSquashY = 1 + (hitReaction.squashY - 1) * 0.72;
+      rStretchXZ = 1 + (hitReaction.stretchXZ - 1) * 0.72;
+    }
+
     if (bodyGroup) {
       bodyGroup.position.y = bodyY;
-      bodyGroup.rotation.x = bodyPitch;
+      bodyGroup.rotation.set(bodyPitch + rPitch, 0, rRoll);
+      bodyGroup.scale.set(rStretchXZ, rSquashY, rStretchXZ);
     }
     if (leftArm) leftArm.rotation.x = leftArmRotX;
     if (rightArm) rightArm.rotation.x = rightArmRotX;

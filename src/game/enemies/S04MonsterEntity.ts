@@ -333,8 +333,10 @@ export class S04MonsterEntity implements CombatTarget {
       (this.aiState !== 'Attack' || this.tuning.lightHitInterruptsAttack || isHeavy)
     ) {
       if (this.aiState === 'Attack' && (this.tuning.lightHitInterruptsAttack || isHeavy)) {
+        this.attackCooldownSec = Math.max(this.attackCooldownSec, this.tuning.attackCooldownSec);
         this.attackSubPhase = 'idle';
         this.activeAttack = null;
+        this.attackHitDealt = false;
         this.telegraphProgress = 0;
       }
       this.transitionTo('HitReact');
@@ -343,13 +345,14 @@ export class S04MonsterEntity implements CombatTarget {
 
   applyStun(durationSec: number): boolean {
     if (!this.isAlive() || durationSec <= 0) return false;
+    const currentDur = this.stunOverrideSec > 0 ? this.stunOverrideSec : this.tuning.staggerSec;
     const remaining =
-      this.aiState === 'Stagger'
-        ? Math.max(0, Math.max(this.tuning.staggerSec, this.stunOverrideSec) - this.stateTimeSec)
-        : 0;
+      this.aiState === 'Stagger' ? Math.max(0, currentDur - this.stateTimeSec) : 0;
     this.stunOverrideSec = Math.max(remaining, durationSec);
+    this.attackCooldownSec = Math.max(this.attackCooldownSec, this.tuning.attackCooldownSec);
     this.attackSubPhase = 'idle';
     this.activeAttack = null;
+    this.attackHitDealt = false;
     this.telegraphProgress = 0;
     this.transitionTo('Stagger');
     return true;
@@ -510,9 +513,10 @@ export class S04MonsterEntity implements CombatTarget {
       }
 
       case 'Stagger': {
-        const stunDur = Math.max(this.tuning.staggerSec, this.stunOverrideSec);
+        const stunDur = this.stunOverrideSec > 0 ? this.stunOverrideSec : this.tuning.staggerSec;
         if (this.stateTimeSec >= stunDur) {
           this.stunOverrideSec = 0;
+          this.attackCooldownSec = Math.max(this.attackCooldownSec, 0.85);
           this.transitionTo('Chase');
         }
         break;

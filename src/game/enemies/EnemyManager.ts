@@ -232,7 +232,7 @@ export class EnemyManager {
             arenaExclusionRadius: isIslandOuter ? 14.2 : 0,
             onDefeated: (defeatedEntity) => this.handleEntityDefeated(defeatedEntity),
             onSpawnTelegraph: (origin, radius, durationSec) => {
-              this.combatController?.feedback.spawnEnemyTelegraphRing(origin, radius, durationSec);
+              this.combatController?.feedback.spawnEnemyTelegraphRing(origin, radius, durationSec, entry.id);
             },
             onSpawnBubblePop: (center, isDeath) => {
               this.combatController?.feedback.spawnBubblePop(center, isDeath);
@@ -335,7 +335,7 @@ export class EnemyManager {
         arenaExclusionRadius: isIslandOuter ? 14.2 : 0,
         onDefeated: (defeatedSprite) => this.handleSpriteDefeated(defeatedSprite),
         onSpawnTelegraph: (origin, radius, durationSec) => {
-          this.combatController?.feedback.spawnEnemyTelegraphRing(origin, radius, durationSec);
+          this.combatController?.feedback.spawnEnemyTelegraphRing(origin, radius, durationSec, spawn.id);
         },
         onSpawnBubblePop: (center, isDeath) => {
           this.combatController?.feedback.spawnBubblePop(center, isDeath);
@@ -444,7 +444,8 @@ export class EnemyManager {
 
     if (this.rosterMode === 's01_v2') {
       for (let i = 0; i < this.v2Entities.length; i += 1) {
-        this.v2Entities[i].stepAI({
+        const entity = this.v2Entities[i];
+        entity.stepAI({
           dtSec,
           elapsedSec,
           playerPos,
@@ -453,13 +454,15 @@ export class EnemyManager {
           combatController,
           allEntities: this.v2Entities,
         });
+        combatController.hitReactions.updateTarget(entity.id, dtSec);
       }
       this.syncBatchPoses();
       return;
     }
 
     for (let i = 0; i < this.sprites.length; i += 1) {
-      this.sprites[i].stepAI({
+      const sprite = this.sprites[i];
+      sprite.stepAI({
         dtSec,
         elapsedSec,
         playerPos,
@@ -468,6 +471,7 @@ export class EnemyManager {
         combatController,
         allSprites: this.sprites,
       });
+      combatController.hitReactions.updateTarget(sprite.id, dtSec);
     }
 
     this.syncBatchPoses();
@@ -492,6 +496,7 @@ export class EnemyManager {
       for (const entity of this.v2Entities) {
         if (entity.isAlive() && !this.permanentlyDefeatedIds.has(entity.id)) {
           entity.resetAliveToHome(collisionWorld);
+          this.combatController?.hitReactions.resetTarget(entity.id);
         }
       }
       this.syncBatchPoses();
@@ -500,6 +505,7 @@ export class EnemyManager {
     for (const sprite of this.sprites) {
       if (sprite.isAlive() && !this.permanentlyDefeatedIds.has(sprite.id)) {
         sprite.resetAliveToHome(collisionWorld);
+        this.combatController?.hitReactions.resetTarget(sprite.id);
       }
     }
     this.syncBatchPoses();

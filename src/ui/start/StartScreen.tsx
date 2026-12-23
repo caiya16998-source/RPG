@@ -16,6 +16,11 @@ import {
 import { QUALITY_ORDER, QUALITY_PRESETS } from '../../data/quality.data.ts';
 import { REALM_BY_ID } from '../../data/realms.data.ts';
 import type { QualityTier, RealmId } from '../../data/types.ts';
+import {
+  DEFAULT_AUDIO_VOLUME_SETTINGS,
+  normalizeAudioVolumeSettings,
+  type AudioVolumeSettings,
+} from '../../engine/audio/AudioBusSystem.ts';
 import { CLIENT_VERSION } from '../../game/network/types.ts';
 import type { HeroProfileSnapshot } from '../../game/rpg/HeroProfileTypes.ts';
 import type { GameUserSettings } from '../../game/save/LocalSaveManager.ts';
@@ -201,7 +206,7 @@ export function StartScreen({
                 compactLandscape ? 'text-xs max-w-sm' : 'text-sm sm:text-base'
               }`}
             >
-              踏入湖泊秘境、天瀑山谷、晶露森林、琥珀风谷与冰雪王国，挥剑破境，迎战五大秘境守护首领。
+              踏入辽阔奇幻的秘境世界，执剑历练成长，迎战各境强敌与秘境守护首领。
             </p>
             {compactLandscape && hasSavedAdventure && (
               <div className="mt-2 border-t border-white/15 pt-2 text-[11px] text-slate-200 tabular-nums">
@@ -408,29 +413,75 @@ export function StartScreen({
 
             <div className="mt-5 space-y-5 text-xs">
               {/* 音频设置 */}
-              <div className="flex items-center justify-between gap-4">
-                <div>
-                  <div className="font-semibold text-white">背景音乐与战斗音效</div>
-                  <div className="mt-0.5 text-slate-400">
-                    控制各秘境专属配乐与挥剑、受击、终结技音效
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <div className="font-semibold text-white">背景音乐与战斗音效</div>
+                    <div className="mt-0.5 text-slate-400">
+                      控制各秘境专属配乐与挥剑、受击、终结技音效
+                    </div>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => onUpdateSettings({ audioMuted: !settings.audioMuted })}
+                    className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-semibold transition-colors cursor-pointer ${
+                      settings.audioMuted
+                        ? 'bg-white/10 text-slate-300 hover:bg-white/18'
+                        : 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
+                    }`}
+                  >
+                    {settings.audioMuted ? (
+                      <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
+                    ) : (
+                      <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    {settings.audioMuted ? '已静音' : '已开启'}
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onUpdateSettings({ audioMuted: !settings.audioMuted })}
-                  className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-semibold transition-colors cursor-pointer ${
-                    settings.audioMuted
-                      ? 'bg-white/10 text-slate-300 hover:bg-white/18'
-                      : 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
-                  }`}
-                >
-                  {settings.audioMuted ? (
-                    <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
-                  ) : (
-                    <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  )}
-                  {settings.audioMuted ? '已静音' : '已开启'}
-                </button>
+
+                {/* 分总线音量调节 */}
+                <div className="grid grid-cols-1 gap-2 rounded-xl border border-white/10 bg-white/5 p-3">
+                  {(
+                    [
+                      ['master', '总音量'],
+                      ['bgm', '背景音乐'],
+                      ['sfx', '游戏音效'],
+                      ['ui', '界面音效'],
+                      ['boss', 'BOSS 音效'],
+                    ] as const
+                  ).map(([channel, label]) => {
+                    const current = normalizeAudioVolumeSettings(
+                      settings.audioVolumes ?? DEFAULT_AUDIO_VOLUME_SETTINGS,
+                    );
+                    const value = current[channel];
+                    return (
+                      <label key={channel} className="flex items-center gap-3 text-[11px] text-slate-200">
+                        <span className="w-16 shrink-0 text-slate-300">{label}</span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={1}
+                          step={0.05}
+                          value={value}
+                          disabled={settings.audioMuted}
+                          onChange={(e) => {
+                            const nextVal = Number(e.target.value);
+                            const nextVolumes: AudioVolumeSettings = {
+                              ...current,
+                              [channel]: nextVal,
+                              muted: settings.audioMuted,
+                            };
+                            onUpdateSettings({ audioVolumes: nextVolumes });
+                          }}
+                          className="h-1.5 flex-1 cursor-pointer accent-emerald-400 disabled:opacity-40"
+                        />
+                        <span className="w-9 text-right tabular-nums text-slate-400">
+                          {Math.round(value * 100)}%
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
               </div>
 
               {/* 画质档位 */}

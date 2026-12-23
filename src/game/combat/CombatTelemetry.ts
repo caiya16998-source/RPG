@@ -3,6 +3,7 @@ import type {
   ActivePlayerCrowdControl,
   AttackPhase,
   CombatAnimationState,
+  CombatComboSnapshot,
   CombatRuntimeSnapshot,
   FloatingCombatPopup,
   SwordAttackId,
@@ -28,6 +29,7 @@ export interface CombatTelemetryInput {
   softLockTargetName?: string | null;
   activePlayerCc?: ActivePlayerCrowdControl | null;
   ccImmunityRemainingSec?: number;
+  combo?: CombatComboSnapshot;
   targets: readonly TrainingDummySnapshot[];
   popups: readonly FloatingCombatPopup[];
 }
@@ -37,6 +39,12 @@ export interface CombatTelemetryInput {
  */
 export class CombatTelemetry {
   static buildSnapshot(input: CombatTelemetryInput): CombatRuntimeSnapshot {
+    const rawCount = input.combo?.count ?? 0;
+    const safeCount = Number.isFinite(rawCount) && rawCount > 0 ? Math.floor(rawCount) : 0;
+    const rawRatio = input.combo?.remainingRatio ?? 0;
+    const safeRatio =
+      safeCount > 0 && Number.isFinite(rawRatio) ? Math.max(0, Math.min(1, rawRatio)) : 0;
+
     return {
       heroHp: input.heroHp,
       heroMaxHp: input.heroMaxHp,
@@ -56,6 +64,11 @@ export class CombatTelemetry {
       softLockTargetName: input.softLockTargetName ?? null,
       activePlayerCc: input.activePlayerCc ? { ...input.activePlayerCc } : null,
       ccImmunityRemainingSec: input.ccImmunityRemainingSec ?? 0,
+      combo: {
+        count: safeCount,
+        remainingRatio: safeRatio,
+        isActive: safeCount > 0 && Boolean(input.combo?.isActive ?? safeRatio > 0),
+      },
       targets: input.targets.map((t) => ({ ...t, position: { ...t.position } })),
       popups: input.popups.map((p) => ({ ...p })),
     };

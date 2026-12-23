@@ -109,6 +109,7 @@ export interface HeroProfileSaveData {
   readonly totalKills: number;
   readonly totalBossKills: number;
   readonly nextInstanceSeq: number;
+  readonly xpCurveVersion?: number;
 }
 
 export interface HeroProfileSnapshot {

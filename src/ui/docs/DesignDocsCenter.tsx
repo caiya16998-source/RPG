@@ -35,8 +35,10 @@ interface DesignDocsCenterProps {
 }
 
 type DocBlock =
-  | { kind: 'h1' | 'h2' | 'h3'; text: string }
+  | { kind: 'h1' | 'h2' | 'h3' | 'h4'; text: string }
   | { kind: 'p'; text: string }
+  | { kind: 'quote'; text: string }
+  | { kind: 'img'; alt: string; url: string }
   | { kind: 'ul'; ordered: boolean; items: string[] }
   | { kind: 'code'; lang: string; code: string }
   | { kind: 'table'; headers: string[]; rows: string[][] };
@@ -101,6 +103,15 @@ function parseMarkdownBlocks(markdown: string): DocBlock[] {
       continue;
     }
 
+    if (trimmed.startsWith('![')) {
+      const match = /^!\[([^\]]*)\]\(([^)]+)\)$/.exec(trimmed);
+      if (match) {
+        blocks.push({ kind: 'img', alt: match[1], url: match[2] });
+        i += 1;
+        continue;
+      }
+    }
+
     if (trimmed.startsWith('# ')) {
       blocks.push({ kind: 'h1', text: trimmed.slice(2).trim() });
       i += 1;
@@ -113,6 +124,11 @@ function parseMarkdownBlocks(markdown: string): DocBlock[] {
     }
     if (trimmed.startsWith('### ')) {
       blocks.push({ kind: 'h3', text: trimmed.slice(4).trim() });
+      i += 1;
+      continue;
+    }
+    if (trimmed.startsWith('#### ')) {
+      blocks.push({ kind: 'h4', text: trimmed.slice(5).trim() });
       i += 1;
       continue;
     }
@@ -136,6 +152,16 @@ function parseMarkdownBlocks(markdown: string): DocBlock[] {
       continue;
     }
 
+    if (trimmed.startsWith('> ')) {
+      const quoteLines: string[] = [];
+      while (i < lines.length && lines[i].trim().startsWith('> ')) {
+        quoteLines.push(lines[i].trim().slice(2).trim());
+        i += 1;
+      }
+      blocks.push({ kind: 'quote', text: quoteLines.join(' ') });
+      continue;
+    }
+
     const paraLines: string[] = [trimmed];
     i += 1;
     while (i < lines.length) {
@@ -143,8 +169,10 @@ function parseMarkdownBlocks(markdown: string): DocBlock[] {
       if (
         !next ||
         next.startsWith('#') ||
+        next.startsWith('![') ||
         next.startsWith('|') ||
         next.startsWith('- ') ||
+        next.startsWith('> ') ||
         next.startsWith('```') ||
         /^\d+\.\s+/.test(next)
       ) {
@@ -258,12 +286,14 @@ function ChapterArticle({
   searchQuery,
   onDownloadChapter,
   onCopyChapter,
+  onPreviewInlineImage,
   copiedChapterId,
 }: {
   chapter: DesignDocChapter;
   searchQuery: string;
   onDownloadChapter: (c: DesignDocChapter) => void;
   onCopyChapter: (c: DesignDocChapter) => void;
+  onPreviewInlineImage: (alt: string, url: string) => void;
   copiedChapterId: string | null;
 }) {
   const blocks = useMemo(() => parseMarkdownBlocks(chapter.markdown), [chapter.markdown]);
@@ -336,6 +366,62 @@ function ChapterArticle({
               <h4 key={index} className="pt-2 text-base font-bold text-slate-900">
                 {renderInlineFormatted(block.text, searchQuery)}
               </h4>
+            );
+          }
+          if (block.kind === 'h4') {
+            return (
+              <h5 key={index} className="pt-3 text-sm font-bold text-sky-800">
+                {renderInlineFormatted(block.text, searchQuery)}
+              </h5>
+            );
+          }
+          if (block.kind === 'img') {
+            const filename = block.url.split('/').pop() ?? 'design-art.jpg';
+            return (
+              <figure
+                key={index}
+                className="overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 p-3 shadow-xs"
+              >
+                <button
+                  type="button"
+                  onClick={() => onPreviewInlineImage(block.alt, block.url)}
+                  className="group relative block w-full overflow-hidden rounded-xl bg-white cursor-pointer"
+                  aria-label={`放大查看 ${block.alt}`}
+                >
+                  <img
+                    src={block.url}
+                    alt={block.alt}
+                    loading="lazy"
+                    referrerPolicy="no-referrer"
+                    className="mx-auto max-h-[440px] w-full object-contain transition-transform duration-300 group-hover:scale-[1.015]"
+                  />
+                  <span className="absolute right-2.5 bottom-2.5 inline-flex items-center gap-1 rounded-md bg-slate-900/75 px-2.5 py-1 text-[11px] font-medium text-white">
+                    <Maximize2 className="h-3 w-3" aria-hidden="true" />
+                    放大查看原图
+                  </span>
+                </button>
+                <figcaption className="mt-2.5 flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-slate-600">
+                  <span className="font-medium text-slate-700">{block.alt}</span>
+                  <a
+                    href={block.url}
+                    download={filename}
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-sky-700 hover:bg-sky-50"
+                  >
+                    <Download className="h-3 w-3" aria-hidden="true" />
+                    下载原图 ({filename})
+                  </a>
+                </figcaption>
+              </figure>
+            );
+          }
+          if (block.kind === 'quote') {
+            return (
+              <blockquote
+                key={index}
+                className="rounded-r-xl border-l-4 border-sky-400 bg-sky-50/70 px-4 py-2.5 text-sm leading-relaxed text-slate-700"
+              >
+                {renderInlineFormatted(block.text, searchQuery)}
+              </blockquote>
             );
           }
           if (block.kind === 'p') {
@@ -422,14 +508,22 @@ export function DesignDocsCenter({ onBackToGame, onOpenConceptArt }: DesignDocsC
   const [copiedChapterId, setCopiedChapterId] = useState<string | null>(null);
   const [downloadBanner, setDownloadBanner] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'docs' | 'art'>('docs');
+  const [artTierFilter, setArtTierFilter] = useState<'ALL' | 'hero' | 'monsters'>('ALL');
   const [artSceneFilter, setArtSceneFilter] = useState<'ALL' | CharacterArtAsset['sceneCode']>('ALL');
   const [artKindFilter, setArtKindFilter] = useState<'ALL' | CharacterArtKind>('ALL');
   const [artSearch, setArtSearch] = useState('');
   const [previewArt, setPreviewArt] = useState<CharacterArtAsset | null>(null);
 
+  const heroArtCount = useMemo(
+    () => CHARACTER_ART_ASSETS.filter((item) => item.tier === 'hero').length,
+    [],
+  );
+
   const filteredArtAssets = useMemo(() => {
     const q = artSearch.trim().toLowerCase();
     return CHARACTER_ART_ASSETS.filter((item) => {
+      if (artTierFilter === 'hero' && item.tier !== 'hero') return false;
+      if (artTierFilter === 'monsters' && item.tier === 'hero') return false;
       if (artSceneFilter !== 'ALL' && item.sceneCode !== artSceneFilter) return false;
       if (artKindFilter !== 'ALL' && item.kind !== artKindFilter) return false;
       if (q) {
@@ -438,7 +532,7 @@ export function DesignDocsCenter({ onBackToGame, onOpenConceptArt }: DesignDocsC
       }
       return true;
     });
-  }, [artSceneFilter, artKindFilter, artSearch]);
+  }, [artTierFilter, artSceneFilter, artKindFilter, artSearch]);
 
   const shareableUrl = useMemo(() => {
     if (typeof window === 'undefined') return '/design-docs';
@@ -505,6 +599,25 @@ export function DesignDocsCenter({ onBackToGame, onOpenConceptArt }: DesignDocsC
     const filename = `dreamland-journey-${chapter.id}-${chapter.slug}.md`;
     triggerFileDownload(filename, chapter.markdown, 'text/markdown');
     setDownloadBanner(`已开始下载单章文档：${filename}`);
+  };
+
+  const handleDownloadArtManifest = () => {
+    const filename = `dreamland-journey-art-manifest-v${bundle.version}.json`;
+    const payload = JSON.stringify(
+      {
+        title: bundle.title,
+        version: bundle.version,
+        generatedDate: bundle.generatedDate,
+        totalArtAssets: CHARACTER_ART_ASSETS.length,
+        heroCostumeArtCount: heroArtCount,
+        monsterAndBossArtCount: CHARACTER_ART_ASSETS.length - heroArtCount,
+        assets: CHARACTER_ART_ASSETS,
+      },
+      null,
+      2,
+    );
+    triggerFileDownload(filename, payload, 'application/json');
+    setDownloadBanner(`已开始下载全套原画资料索引清单：${filename}（共 ${CHARACTER_ART_ASSETS.length} 张）`);
   };
 
   return (
@@ -590,7 +703,7 @@ export function DesignDocsCenter({ onBackToGame, onOpenConceptArt }: DesignDocsC
                 完整游戏策划案与数值工程总集
               </h2>
               <p className="text-sm text-slate-600 leading-relaxed">
-                已全面整合 {bundle.stats.realmCount} 个 3D 秘境空间坐标、{bundle.stats.maxHeroLevel} 级数值曲线、已去除重击与双环轮盘的战斗/UI 规范、{bundle.stats.skillCount} 大技能修为、{bundle.stats.equipmentCount} 件装备、{bundle.stats.potionCount} 种药水、{bundle.stats.speciesCount} 个怪物物种（{bundle.stats.placedEnemyCount} 只配置）与 {bundle.stats.bossCount} 大 BOSS 招式及 Render 部署指南。
+                已全面整合 {bundle.stats.realmCount} 个 3D 秘境（含 {bundle.stats.combatRealmCount} 个战斗秘境与天空神殿）、{bundle.stats.maxHeroLevel} 级数值曲线、双环轮盘与 5 项独立技能动作/镜头规范、{bundle.stats.equipmentCount} 件装备、{bundle.stats.potionCount} 种生命恢复药水、{bundle.stats.speciesCount} 个怪物物种（{bundle.stats.placedEnemyCount} 只配置）、{bundle.stats.bossCount} 位实战 BOSS、CF-05 全局音频总线及 {CHARACTER_ART_ASSETS.length} 张主角/怪物/BOSS 原画与三视图归档。
               </p>
             </div>
 
@@ -674,7 +787,7 @@ export function DesignDocsCenter({ onBackToGame, onOpenConceptArt }: DesignDocsC
               </dd>
             </div>
             <div className="rounded-xl border border-slate-100 bg-slate-50/80 px-3 py-2.5">
-              <dt className="text-slate-500">药水种类</dt>
+              <dt className="text-slate-500">恢复药水</dt>
               <dd className="mt-0.5 text-base font-bold text-slate-900">
                 {bundle.stats.potionCount} 种
               </dd>
@@ -686,15 +799,15 @@ export function DesignDocsCenter({ onBackToGame, onOpenConceptArt }: DesignDocsC
               </dd>
             </div>
             <div className="rounded-xl border border-slate-100 bg-slate-50/80 px-3 py-2.5">
-              <dt className="text-slate-500">场景 BOSS</dt>
+              <dt className="text-slate-500">实战 BOSS</dt>
               <dd className="mt-0.5 text-base font-bold text-slate-900">
                 {bundle.stats.bossCount} 位
               </dd>
             </div>
             <div className="rounded-xl border border-slate-100 bg-slate-50/80 px-3 py-2.5">
-              <dt className="text-slate-500">动态画质档位</dt>
+              <dt className="text-slate-500">原画归档</dt>
               <dd className="mt-0.5 text-base font-bold text-slate-900">
-                {bundle.stats.qualityTierCount} 档 9 维
+                {CHARACTER_ART_ASSETS.length} 张
               </dd>
             </div>
           </dl>
@@ -724,37 +837,89 @@ export function DesignDocsCenter({ onBackToGame, onOpenConceptArt }: DesignDocsC
             }`}
           >
             <ImageIcon className="h-4 w-4" aria-hidden="true" />
-            <span>怪物与 BOSS 原画图库下载（{CHARACTER_ART_ASSETS.length} 张）</span>
+            <span>主角服装与怪物原画图库（{CHARACTER_ART_ASSETS.length} 张）</span>
           </button>
         </div>
 
         {activeTab === 'art' ? (
           <section className="space-y-4">
-            <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-              <div className="flex flex-wrap items-center gap-2">
-                {(['ALL', 'S01', 'S02', 'S03', 'S06', 'S07', 'S08', 'S09', 'S10'] as const).map((sc) => (
+            <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+              <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  {(
+                    [
+                      ['ALL', `全部角色 (${CHARACTER_ART_ASSETS.length})`],
+                      ['hero', `主角十境服装 (${heroArtCount})`],
+                      ['monsters', `怪物与 BOSS (${CHARACTER_ART_ASSETS.length - heroArtCount})`],
+                    ] as const
+                  ).map(([tierKey, label]) => (
+                    <button
+                      key={tierKey}
+                      type="button"
+                      onClick={() => setArtTierFilter(tierKey)}
+                      className={`rounded-lg px-3 py-1.5 text-xs font-bold cursor-pointer ${
+                        artTierFilter === tierKey
+                          ? tierKey === 'hero'
+                            ? 'bg-sky-600 text-white'
+                            : 'bg-slate-900 text-white'
+                          : tierKey === 'hero'
+                            ? 'bg-sky-50 text-sky-800 border border-sky-200 hover:bg-sky-100'
+                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+                  <div className="relative flex-1 md:w-64">
+                    <Search
+                      className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400"
+                      aria-hidden="true"
+                    />
+                    <input
+                      type="search"
+                      value={artSearch}
+                      onChange={(e) => setArtSearch(e.target.value)}
+                      placeholder="搜索角色 ID、名称或文件名…"
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 py-1.5 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-amber-400 focus:bg-white focus:outline-none"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleDownloadArtManifest}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer shrink-0"
+                  >
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>导出原画清单 (.json)</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-3">
+                {(['ALL', 'S01', 'S02', 'S03', 'S04', 'S05', 'S06', 'S07', 'S08', 'S09', 'S10'] as const).map((sc) => (
                   <button
                     key={sc}
                     type="button"
                     onClick={() => setArtSceneFilter(sc)}
-                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                    className={`rounded-lg px-2.5 py-1 text-xs font-semibold cursor-pointer ${
                       artSceneFilter === sc
                         ? 'bg-slate-900 text-white'
                         : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                     }`}
                   >
                     {sc === 'ALL'
-                      ? `全部场景 (${CHARACTER_ART_ASSETS.length})`
+                      ? '全部场景'
                       : `${sc} (${CHARACTER_ART_ASSETS.filter((a) => a.sceneCode === sc).length})`}
                   </button>
                 ))}
                 <span className="mx-1 text-slate-300">|</span>
-                {(['ALL', 'concept', 'turnaround', 'action', 'boss_phase', 'boss_skill'] as const).map((k) => (
+                {(['ALL', 'overview', 'concept', 'turnaround', 'action', 'boss_phase', 'boss_skill'] as const).map((k) => (
                   <button
                     key={k}
                     type="button"
                     onClick={() => setArtKindFilter(k)}
-                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                    className={`rounded-lg px-2.5 py-1 text-xs font-semibold cursor-pointer ${
                       artKindFilter === k
                         ? 'bg-amber-500 text-white'
                         : 'bg-amber-50 text-amber-800 hover:bg-amber-100'
@@ -763,19 +928,6 @@ export function DesignDocsCenter({ onBackToGame, onOpenConceptArt }: DesignDocsC
                     {k === 'ALL' ? '全部类型' : CHARACTER_ART_KIND_LABELS[k]}
                   </button>
                 ))}
-              </div>
-              <div className="relative w-full md:w-64">
-                <Search
-                  className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400"
-                  aria-hidden="true"
-                />
-                <input
-                  type="search"
-                  value={artSearch}
-                  onChange={(e) => setArtSearch(e.target.value)}
-                  placeholder="搜索角色 ID、名称或文件名…"
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 py-1.5 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-amber-400 focus:bg-white focus:outline-none"
-                />
               </div>
             </div>
 
@@ -787,13 +939,21 @@ export function DesignDocsCenter({ onBackToGame, onOpenConceptArt }: DesignDocsC
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
                 {filteredArtAssets.map((item) => {
                   const tierLabel =
-                    item.tier === 'boss' ? 'BOSS' : item.tier === 'elite' ? '精英' : '普通';
+                    item.tier === 'hero'
+                      ? '主角服装'
+                      : item.tier === 'boss'
+                        ? 'BOSS'
+                        : item.tier === 'elite'
+                          ? '精英'
+                          : '普通';
                   const tierBadge =
-                    item.tier === 'boss'
-                      ? 'border-rose-200 bg-rose-50 text-rose-700'
-                      : item.tier === 'elite'
-                        ? 'border-indigo-200 bg-indigo-50 text-indigo-700'
-                        : 'border-slate-200 bg-slate-100 text-slate-700';
+                    item.tier === 'hero'
+                      ? 'border-sky-200 bg-sky-50 text-sky-800'
+                      : item.tier === 'boss'
+                        ? 'border-rose-200 bg-rose-50 text-rose-700'
+                        : item.tier === 'elite'
+                          ? 'border-indigo-200 bg-indigo-50 text-indigo-700'
+                          : 'border-slate-200 bg-slate-100 text-slate-700';
                   return (
                     <article
                       key={item.id}
@@ -893,7 +1053,7 @@ export function DesignDocsCenter({ onBackToGame, onOpenConceptArt }: DesignDocsC
                     type="search"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="搜索：双环、深湖巨鳄、星沙、Render…"
+                    placeholder="搜索：双环、永冬巫王、三视图、AudioBus、Render…"
                     className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-500 focus:bg-white focus:outline-none"
                   />
                 </label>
@@ -975,6 +1135,24 @@ export function DesignDocsCenter({ onBackToGame, onOpenConceptArt }: DesignDocsC
                     searchQuery={searchQuery}
                     onDownloadChapter={handleDownloadSingleChapter}
                     onCopyChapter={handleCopyChapter}
+                    onPreviewInlineImage={(alt, url) => {
+                      const matched = CHARACTER_ART_ASSETS.find((a) => a.url === url);
+                      if (matched) {
+                        setPreviewArt(matched);
+                      } else {
+                        setPreviewArt({
+                          id: url,
+                          characterId: 'HERO-COSTUME',
+                          characterName: alt,
+                          sceneCode: 'ALL',
+                          realmName: '主角专属服装',
+                          tier: 'hero',
+                          kind: 'turnaround',
+                          filename: url.split('/').pop() ?? 'costume.jpg',
+                          url,
+                        });
+                      }
+                    }}
                     copiedChapterId={copiedChapterId}
                   />
                 ))
@@ -984,6 +1162,24 @@ export function DesignDocsCenter({ onBackToGame, onOpenConceptArt }: DesignDocsC
                   searchQuery={searchQuery}
                   onDownloadChapter={handleDownloadSingleChapter}
                   onCopyChapter={handleCopyChapter}
+                  onPreviewInlineImage={(alt, url) => {
+                    const matched = CHARACTER_ART_ASSETS.find((a) => a.url === url);
+                    if (matched) {
+                      setPreviewArt(matched);
+                    } else {
+                      setPreviewArt({
+                        id: url,
+                        characterId: 'HERO-COSTUME',
+                        characterName: alt,
+                        sceneCode: 'ALL',
+                        realmName: '主角专属服装',
+                        tier: 'hero',
+                        kind: 'turnaround',
+                        filename: url.split('/').pop() ?? 'costume.jpg',
+                        url,
+                      });
+                    }
+                  }}
                   copiedChapterId={copiedChapterId}
                 />
               ) : null}

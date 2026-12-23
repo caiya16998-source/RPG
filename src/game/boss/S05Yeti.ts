@@ -317,6 +317,8 @@ export class S05Yeti implements CombatTarget {
 
   }
 
+  private lastCombatFeedback: { cancelTelegraphsForOwner(ownerId: string): void } | null = null;
+
   applyStun(durationSec: number): boolean {
     if (
       !this.isAlive() ||
@@ -331,10 +333,23 @@ export class S05Yeti implements CombatTarget {
     const remaining =
       this.aiState === 'Stagger' ? Math.max(0, currentDur - this.stateTimeSec) : 0;
     this.stunOverrideSec = Math.max(remaining, durationSec);
+
+    const interruptedId = this.aiState === 'Attack' ? this.activeAttackId : null;
+    if (interruptedId) {
+      const spec = S05_YETI_CONFIG.attacks[interruptedId];
+      const cdMult = this.phase === 3 ? 0.72 : this.phase === 2 ? 0.85 : 1.0;
+      this.cooldowns[interruptedId] = Math.max(this.cooldowns[interruptedId], spec.cooldownSec * cdMult);
+      this.lastAttackId = interruptedId;
+      this.globalGapSec = Math.max(this.globalGapSec, 1.15);
+    }
     this.activeAttackId = null;
     this.attackSubPhase = 'idle';
     this.telegraphProgress = 0;
     this.telegraphTotalSec = 0;
+    this.attackHitDealt = false;
+    this.secondWaveDealt = false;
+    this.icePillars = [];
+    this.lastCombatFeedback?.cancelTelegraphsForOwner(this.id);
     this.transitionTo('Stagger');
     return true;
   }
@@ -463,6 +478,7 @@ export class S05Yeti implements CombatTarget {
           this.stunOverrideSec > 0 ? this.stunOverrideSec : S05_YETI_CONFIG.staggerDurationSec;
         if (this.stateTimeSec >= stunDur) {
           this.stunOverrideSec = 0;
+          this.globalGapSec = Math.max(this.globalGapSec, 0.95);
           this.transitionTo('Chase');
         }
         break;
@@ -514,6 +530,8 @@ export class S05Yeti implements CombatTarget {
     this.secondWaveDealt = false;
     this.icePillars = [];
 
+    this.lastCombatFeedback = ctx.combatController.feedback;
+
     if (id === 'boss_yeti_throw') {
       // 投掷预警环精准投影在目标落点 r=3.6m
       this.throwTarget = { x: ctx.playerPos.x, z: ctx.playerPos.z };
@@ -521,6 +539,7 @@ export class S05Yeti implements CombatTarget {
         { x: this.throwTarget.x, y: this.arenaCenter.y + 0.08, z: this.throwTarget.z },
         spec.radius,
         this.telegraphTotalSec,
+        this.id,
       );
     } else if (id === 'boss_yeti_howl') {
       const count = this.phase === 3 ? 6 : 4;
@@ -538,6 +557,7 @@ export class S05Yeti implements CombatTarget {
           { x: p.x, y: this.arenaCenter.y + 0.08, z: p.z },
           2.6,
           this.telegraphTotalSec,
+          this.id,
         );
       }
     } else {
@@ -545,6 +565,7 @@ export class S05Yeti implements CombatTarget {
         { x: this.position.x, y: this.position.y + 0.08, z: this.position.z },
         Math.min(10, spec.radius),
         this.telegraphTotalSec,
+        this.id,
       );
     }
     this.transitionTo('Attack');
@@ -779,7 +800,7 @@ export class S05Yeti implements CombatTarget {
       telegraphRemainingSec,
       activeAttackRadius: spec?.radius ?? 0,
       isEnraged: this.phase >= 2,
-      isStaggered: false,
+      isStaggered: !permanentlyDefeated && this.aiState === 'Stagger',
       isAwakening: this.aiState === 'Awakening',
       isPhaseTransitioning: this.aiState === 'PhaseTransition',
       isDefeated: this.aiState === 'Dead' || permanentlyDefeated,
@@ -793,6 +814,7 @@ export class S05Yeti implements CombatTarget {
     if (this.aiState === 'Dormant' || this.aiState === 'Dead') return;
     this.hp = this.maxHp;
     this.lastDamage = 0;
+    this.hitFlash = 0;
     this.phase = 1;
     this.phase2Triggered = false;
     this.phase3Triggered = false;

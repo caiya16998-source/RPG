@@ -1,12 +1,18 @@
-export type CharacterArtKind = 'concept' | 'turnaround' | 'action' | 'boss_phase' | 'boss_skill';
+export type CharacterArtKind =
+  | 'overview'
+  | 'concept'
+  | 'turnaround'
+  | 'action'
+  | 'boss_phase'
+  | 'boss_skill';
 
 export interface CharacterArtAsset {
   readonly id: string;
   readonly characterId: string;
   readonly characterName: string;
-  readonly sceneCode: 'S01' | 'S02' | 'S03' | 'S04' | 'S05' | 'S06' | 'S07' | 'S08' | 'S09' | 'S10';
+  readonly sceneCode: 'ALL' | 'S01' | 'S02' | 'S03' | 'S04' | 'S05' | 'S06' | 'S07' | 'S08' | 'S09' | 'S10';
   readonly realmName: string;
-  readonly tier: 'normal' | 'elite' | 'boss';
+  readonly tier: 'hero' | 'normal' | 'elite' | 'boss';
   readonly kind: CharacterArtKind;
   readonly filename: string;
   readonly url: string;
@@ -14,6 +20,7 @@ export interface CharacterArtAsset {
 }
 
 export const CHARACTER_ART_KIND_LABELS: Readonly<Record<CharacterArtKind, string>> = {
+  overview: '十境总览图',
   concept: '全身概念图',
   turnaround: '正侧背三视图',
   action: '关键动作图',
@@ -22,9 +29,160 @@ export const CHARACTER_ART_KIND_LABELS: Readonly<Record<CharacterArtKind, string
 };
 
 /**
+ * 主角十区域专属服装进阶原画资产（正面总览 + 背面总览 + S01–S10 独立正侧背三视图与剑盾特写）
+ */
+export const HERO_COSTUME_ART_ASSETS: readonly CharacterArtAsset[] = Object.freeze([
+  {
+    id: 'hero_costume_overview_front',
+    characterId: 'HERO-ALL-FRONT',
+    characterName: '主角十境专属服装进阶总设计图（正面）',
+    sceneCode: 'ALL',
+    realmName: '全十境（S01–S10）',
+    tier: 'hero',
+    kind: 'overview',
+    filename: 'HERO_Costume_Overview_Front.jpg',
+    url: '/assets/concept-art/HERO_Costume_Overview_Front.jpg',
+    note: '初入幻境（纯布衣/轻革）→ 历练成长（轻皮甲/游侠甲/锁子甲）→ 强者蜕变（附板/海纹/白金板甲）→ 幻境传奇（羽翼重甲/至尊神殿圣甲）正面全景进阶对比',
+  },
+  {
+    id: 'hero_costume_overview_back',
+    characterId: 'HERO-ALL-BACK',
+    characterName: '主角十境专属服装进阶总设计图（背面）',
+    sceneCode: 'ALL',
+    realmName: '全十境（S01–S10）',
+    tier: 'hero',
+    kind: 'overview',
+    filename: 'HERO_Costume_Overview_Back.jpg',
+    url: '/assets/concept-art/HERO_Costume_Overview_Back.jpg',
+    note: '无披风（01–03）→ 单肩不对称披风（04）→ 全幅雪绒无徽章披风（05）→ 五大区域专属华丽徽章大披风（06–10）背面进阶对照（01 采用朴素圆木盾）',
+  },
+  {
+    id: 'hero_s01_turnaround',
+    characterId: 'HERO-S01',
+    characterName: '01 碧湖旅人装',
+    sceneCode: 'S01',
+    realmName: '湖泊秘境',
+    tier: 'hero',
+    kind: 'turnaround',
+    filename: 'HERO_S01_Turnaround.jpg',
+    url: '/assets/concept-art/HERO_S01_Turnaround.jpg',
+    note: '纯布衣 · 无头饰 · 无披风 · 配套：新手短剑 + 木质圆盾',
+  },
+  {
+    id: 'hero_s02_turnaround',
+    characterId: 'HERO-S02',
+    characterName: '02 天瀑旅人装',
+    sceneCode: 'S02',
+    realmName: '天瀑山谷',
+    tier: 'hero',
+    kind: 'turnaround',
+    filename: 'HERO_S02_Turnaround.jpg',
+    url: '/assets/concept-art/HERO_S02_Turnaround.jpg',
+    note: '布衣+轻革 · 青绿布额带双飘带 · 短肩围领 · 配套：天瀑旅人剑 + 天瀑旅人盾',
+  },
+  {
+    id: 'hero_s03_turnaround',
+    characterId: 'HERO-S03',
+    characterName: '03 晶露林巡装',
+    sceneCode: 'S03',
+    realmName: '晶露森林',
+    tier: 'hero',
+    kind: 'turnaround',
+    filename: 'HERO_S03_Turnaround.jpg',
+    url: '/assets/concept-art/HERO_S03_Turnaround.jpg',
+    note: '轻皮甲 · 木藤粉晶额冠 · 背部粉紫叶瓣短肩披 · 配套：林巡剑 + 林巡盾',
+  },
+  {
+    id: 'hero_s04_turnaround',
+    characterId: 'HERO-S04',
+    characterName: '04 琥珀游侠装',
+    sceneCode: 'S04',
+    realmName: '琥珀风谷',
+    tier: 'hero',
+    kind: 'turnaround',
+    filename: 'HERO_S04_Turnaround.jpg',
+    url: '/assets/concept-art/HERO_S04_Turnaround.jpg',
+    note: '强化皮甲 · 棕皮羽饰游侠帽 · 单肩不对称暖橙披风（首次出现披风，无徽章） · 配套：游侠钢剑 + 游侠盾牌',
+  },
+  {
+    id: 'hero_s05_turnaround',
+    characterId: 'HERO-S05',
+    characterName: '05 雪镜绒风装',
+    sceneCode: 'S05',
+    realmName: '冰雪王国',
+    tier: 'hero',
+    kind: 'turnaround',
+    filename: 'HERO_S05_Turnaround.jpg',
+    url: '/assets/concept-art/HERO_S05_Turnaround.jpg',
+    note: '锁子甲+雪绒 · 银蓝雪绒兜帽 · 全幅白毛滚边冰白大披风（无中央徽章） · 配套：冰霜短剑 + 冰霜雪盾',
+  },
+  {
+    id: 'hero_s06_turnaround',
+    characterId: 'HERO-S06',
+    characterName: '06 冰冠霜曜装',
+    sceneCode: 'S06',
+    realmName: '冰冠堡垒',
+    tier: 'hero',
+    kind: 'turnaround',
+    filename: 'HERO_S06_Turnaround.jpg',
+    url: '/assets/concept-art/HERO_S06_Turnaround.jpg',
+    note: '锁子甲+附加板甲 · 银蓝开面骑士铁盔 · 冰白披风+冰蓝六角雪花徽章 · 配套：霜曜圣剑 + 霜曜圣盾',
+  },
+  {
+    id: 'hero_s07_turnaround',
+    characterId: 'HERO-S07',
+    characterName: '07 碧海航风装',
+    sceneCode: 'S07',
+    realmName: '碧海群岛',
+    tier: 'hero',
+    kind: 'turnaround',
+    filename: 'HERO_S07_Turnaround.jpg',
+    url: '/assets/concept-art/HERO_S07_Turnaround.jpg',
+    note: '雕花海纹板甲 · 碧海金脊浪冠盔 · 碧海蓝披风+鎏金海浪珍珠徽章 · 配套：碧海航风剑 + 碧海航风盾',
+  },
+  {
+    id: 'hero_s08_turnaround',
+    characterId: 'HERO-S08',
+    characterName: '08 星沙圣辉装',
+    sceneCode: 'S08',
+    realmName: '星沙圣域',
+    tier: 'hero',
+    kind: 'turnaround',
+    filename: 'HERO_S08_Turnaround.jpg',
+    url: '/assets/concept-art/HERO_S08_Turnaround.jpg',
+    note: '圣殿白金板甲 · 白金八芒星圣盔 · 星空宝蓝披风+金色太阳新月徽章 · 配套：星沙圣剑 + 星沙圣盾',
+  },
+  {
+    id: 'hero_s09_turnaround',
+    characterId: 'HERO-S09',
+    characterName: '09 苍穹圣光装',
+    sceneCode: 'S09',
+    realmName: '天空之境',
+    tier: 'hero',
+    kind: 'turnaround',
+    filename: 'HERO_S09_Turnaround.jpg',
+    url: '/assets/concept-art/HERO_S09_Turnaround.jpg',
+    note: '全身羽翼板甲 · 银白双翼骑士盔 · 流光米金双层披风+宝蓝双翼星徽 · 配套：苍穹圣剑 + 苍穹圣盾',
+  },
+  {
+    id: 'hero_s10_turnaround',
+    characterId: 'HERO-S10',
+    characterName: '10 天殿圣辉装',
+    sceneCode: 'S10',
+    realmName: '天空神殿',
+    tier: 'hero',
+    kind: 'turnaround',
+    filename: 'HERO_S10_Turnaround.jpg',
+    url: '/assets/concept-art/HERO_S10_Turnaround.jpg',
+    note: '至尊神殿全身圣甲 · 紫晶金翼王冠圣盔 · 皇家紫蓝鎏金内衬双层披风+金色神殿双翼圣徽 · 配套：天殿圣剑 + 天殿圣盾',
+  },
+]);
+
+/**
  * 已归档在 /public/assets/concept-art/ 下、可供《设计文档下载中心》直接预览与下载的全部角色视觉资产。
  */
 export const CHARACTER_ART_ASSETS: readonly CharacterArtAsset[] = Object.freeze([
+  ...HERO_COSTUME_ART_ASSETS,
   // ── SCENE 01 湖泊秘境 ───────────────────────────────────────────────────
   {
     id: 's01_mon_001_concept',

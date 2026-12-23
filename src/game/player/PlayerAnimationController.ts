@@ -3,13 +3,26 @@ import {
   COMBAT_ANIMATION_RULES,
   type AnyAnimationRule,
   type CombatAnimationOverride,
-  type UnifiedPlayerAnimationState,
 } from '../combat/CombatTypes.ts';
 import {
   PLAYER_ANIMATION_RULES,
+  SKILL_ANIMATION_RULES,
+  type FinisherBeatDrive,
   type HeroRigJoints,
+  type PlayerFullAnimationState,
+  type SkillAnimationRule,
+  type UpperBodySkillAnimationState,
 } from './types.ts';
 import { DODGE_MOBILITY_CONFIG } from './PlayerMovement.ts';
+import {
+  HERO_BASE_HIPS_Y,
+  SKILL_ANIMATION_TIMINGS,
+  applyUpperBodySkillOverlay,
+  evaluateAzureThrustPose,
+  evaluateDreamlightFinisherPose,
+  evaluateShieldBashPose,
+  type HeroPoseTarget,
+} from './SkillAnimationPoses.ts';
 
 export interface PlayerAnimationContext {
   grounded: boolean;
@@ -17,6 +30,10 @@ export interface PlayerAnimationContext {
   verticalVelocity: number;
   isDodging: boolean;
   dodgeProgress: number; // 0..1
+  /** PHASE CF-06：突刺技能冲锋态（与普通 Dodge 彻底解耦） */
+  isSkillCharging?: boolean;
+  /** PHASE CF-06：突刺技能冲锋归一化进度 0..1（严格对齐 0.44s 移动曲线） */
+  skillChargeProgress?: number;
   jumpsUsed: number;
   justJumped: boolean;
   justLanded: boolean;
@@ -26,6 +43,8 @@ export interface PlayerAnimationContext {
   combatOverride?: CombatAnimationOverride | null;
   /** 长按重攻击释放前的蓄力准备进度 0..1（仅在地面待机/慢走时叠加轻度后拉蓄势，不改变动画状态名） */
   heavyChargeRatio?: number;
+  /** PHASE CF-06：可选星辉暴击终结技结构化节拍驱动 */
+  finisherDrive?: Readonly<FinisherBeatDrive> | null;
 }
 
 function easeOutCubic(x: number): number {
@@ -43,39 +62,17 @@ function safeAngle(v: number): number {
   return Number.isFinite(v) ? v : 0;
 }
 
-const UNIFIED_ANIMATION_RULES: Readonly<Record<UnifiedPlayerAnimationState, AnyAnimationRule>> = {
+const UNIFIED_ANIMATION_RULES: Readonly<
+  Record<PlayerFullAnimationState, AnyAnimationRule | SkillAnimationRule>
+> = {
   ...PLAYER_ANIMATION_RULES,
   ...COMBAT_ANIMATION_RULES,
+  ...SKILL_ANIMATION_RULES,
 };
 
-interface PoseTarget {
-  hipsY: number;
-  hipsRotX: number;
-  hipsRotY: number;
-  hipsRotZ: number;
-  spineRotX: number;
-  spineRotY: number;
-  chestRotX: number;
-  chestRotY: number;
-  headRotX: number;
-  headRotY: number;
-  capeRotX: number;
-  capeRotZ: number;
-  shoulderLX: number;
-  shoulderLY: number;
-  shoulderLZ: number;
-  elbowLX: number;
-  shoulderRX: number;
-  shoulderRY: number;
-  shoulderRZ: number;
-  elbowRX: number;
-  hipLX: number;
-  kneeLX: number;
-  hipRX: number;
-  kneeRX: number;
-}
+type PoseTarget = HeroPoseTarget;
 
-const BASE_HIPS_Y = 0.56;
+const BASE_HIPS_Y = HERO_BASE_HIPS_Y;
 
 function createZeroPose(): PoseTarget {
   return {
@@ -107,19 +104,22 @@ function createZeroPose(): PoseTarget {
 }
 
 /**
- * 统一角色动画状态机与混合控制器（PHASE 04-A 基础 8 状态 + PHASE 04-B 战斗 6 状态）：
+ * 统一角色动画状态机与混合控制器（PHASE 04-A 基础 8 状态 + PHASE 04-B 战斗 7 状态 + PHASE CF-06 五项主动技能独立状态）：
  * - 完整保留 Idle / Walk / Run / Jump / Fall / Land / Dodge / Turn；
- * - 增量扩展 Attack_1 / Attack_2 / Attack_3 / HeavyAttack / Block / HitReact；
- * - 优先使用正式 GLB AnimationClip，未提供正式剪辑时使用明确标注的临时程序化骨骼动作；
- * - 零每帧对象分配，保持武器挂点自然防穿模。
+ * - 完整保留 Attack_1 / Attack_2 / Attack_3 / HeavyAttack / Block / HitReact / Death；
+ * - 新增 Skill_ShieldBash / Skill_AzureThrust / Skill_Fortitude / Skill_Berserk / Skill_DreamlightFinisher；
+ * - 优先使用正式 GLB AnimationClip，未提供新技能剪辑时自动平滑回退到 15 骨骼程序化动作；
+ * - 零每帧对象分配，保持武器挂点自然防穿模且绝无姿态累积漂移。
  */
 export class PlayerAnimationController {
   private readonly joints: HeroRigJoints;
   private readonly mixer: THREE.AnimationMixer | null;
-  private readonly glbActions = new Map<UnifiedPlayerAnimationState, THREE.AnimationAction>();
+  private readonly glbActions = new Map<PlayerFullAnimationState, THREE.AnimationAction>();
 
-  private currentState: UnifiedPlayerAnimationState = 'Idle';
-  private previousState: UnifiedPlayerAnimationState = 'Idle';
+  public enableSkillAnimations = true;
+
+  private currentState: PlayerFullAnimationState = 'Idle';
+  private previousState: PlayerFullAnimationState = 'Idle';
   private stateTime = 0;
   private stridePhase = 0;
   private breathPhase = 0;
@@ -127,6 +127,28 @@ export class PlayerAnimationController {
   private turnTimer = 0;
   private turnSign = 0;
   private lastJumpCount = 0;
+
+  // PHASE CF-06：五项主动技能独立状态与仲裁计时器（全部零分配预置）
+  private shieldBashActive = false;
+  private shieldBashElapsedSec = 0;
+
+  private wasSkillCharging = false;
+  private thrustSettleActive = false;
+  private thrustSettleElapsedSec = 0;
+
+  private upperBodySkill: UpperBodySkillAnimationState | null = null;
+  private upperBodyElapsedSec = 0;
+
+  private finisherDriveActive = false;
+  private finisherSettleActive = false;
+  private finisherSettleElapsedSec = 0;
+  private readonly finisherDriveScratch: FinisherBeatDrive = {
+    subPhase: 'charge',
+    beatIndex: -1,
+    isHeavyBeat: false,
+    localProgress: 0,
+    elapsedSec: 0,
+  };
 
   private readonly currentPose: PoseTarget = createZeroPose();
   private readonly targetPose: PoseTarget = createZeroPose();
@@ -140,7 +162,7 @@ export class PlayerAnimationController {
 
     if (clips.length > 0) {
       this.mixer = new THREE.AnimationMixer(root);
-      const stateNames: UnifiedPlayerAnimationState[] = [
+      const stateNames: PlayerFullAnimationState[] = [
         'Idle',
         'Walk',
         'Run',
@@ -156,6 +178,11 @@ export class PlayerAnimationController {
         'Block',
         'HitReact',
         'Death',
+        'Skill_ShieldBash',
+        'Skill_AzureThrust',
+        'Skill_Fortitude',
+        'Skill_Berserk',
+        'Skill_DreamlightFinisher',
       ];
       for (const state of stateNames) {
         const lower = state.toLowerCase();
@@ -170,16 +197,138 @@ export class PlayerAnimationController {
     }
   }
 
-  getState(): UnifiedPlayerAnimationState {
+  getState(): PlayerFullAnimationState {
     return this.currentState;
   }
 
-  getPreviousState(): UnifiedPlayerAnimationState {
+  getPreviousState(): PlayerFullAnimationState {
     return this.previousState;
   }
 
   getStateTime(): number {
     return this.stateTime;
+  }
+
+  getUpperBodySkillState(): UpperBodySkillAnimationState | null {
+    return this.upperBodySkill;
+  }
+
+  getActiveFinisherDrive(): Readonly<FinisherBeatDrive> | null {
+    if (!this.finisherDriveActive && !this.finisherSettleActive) return null;
+    return this.finisherDriveScratch;
+  }
+
+  /**
+   * 触发五项主动技能的独立动画状态（不影响原有技能伤害/Buff 瞬时生效时机）
+   */
+  triggerSkillAnimation(skillId: string): void {
+    if (!this.enableSkillAnimations) return;
+    if (this.currentState === 'Death') return;
+
+    switch (skillId) {
+      case 'skill_shield_bash': {
+        this.clearUpperBodyOverlay();
+        this.thrustSettleActive = false;
+        this.finisherSettleActive = false;
+        this.shieldBashActive = true;
+        this.shieldBashElapsedSec = 0;
+        break;
+      }
+      case 'skill_azure_thrust': {
+        this.clearUpperBodyOverlay();
+        this.shieldBashActive = false;
+        this.finisherSettleActive = false;
+        this.thrustSettleActive = false;
+        this.thrustSettleElapsedSec = 0;
+        break;
+      }
+      case 'skill_fortitude': {
+        this.thrustSettleActive = false;
+        this.finisherSettleActive = false;
+        this.upperBodySkill = 'Skill_Fortitude';
+        this.upperBodyElapsedSec = 0;
+        break;
+      }
+      case 'skill_berserk': {
+        this.thrustSettleActive = false;
+        this.finisherSettleActive = false;
+        this.upperBodySkill = 'Skill_Berserk';
+        this.upperBodyElapsedSec = 0;
+        break;
+      }
+      case 'skill_dreamlight_finisher': {
+        this.clearUpperBodyOverlay();
+        this.shieldBashActive = false;
+        this.thrustSettleActive = false;
+        this.finisherSettleActive = false;
+        this.finisherSettleElapsedSec = 0;
+        this.finisherDriveActive = true;
+        this.finisherDriveScratch.subPhase = 'charge';
+        this.finisherDriveScratch.beatIndex = -1;
+        this.finisherDriveScratch.isHeavyBeat = false;
+        this.finisherDriveScratch.localProgress = 0;
+        this.finisherDriveScratch.elapsedSec = 0;
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  /**
+   * 每帧写入星辉暴击终结技结构化节拍驱动数据（唯一权威来源自 SceneLifecycle）
+   */
+  setFinisherBeatDrive(drive: Readonly<FinisherBeatDrive> | null): void {
+    if (!this.enableSkillAnimations || drive === null) {
+      this.finisherDriveActive = false;
+      return;
+    }
+    this.clearUpperBodyOverlay();
+    this.shieldBashActive = false;
+    this.thrustSettleActive = false;
+    this.finisherSettleActive = false;
+    this.finisherDriveActive = true;
+    this.finisherDriveScratch.subPhase = drive.subPhase;
+    this.finisherDriveScratch.beatIndex = drive.beatIndex;
+    this.finisherDriveScratch.isHeavyBeat = drive.isHeavyBeat;
+    this.finisherDriveScratch.localProgress = drive.localProgress;
+    this.finisherDriveScratch.elapsedSec = drive.elapsedSec;
+  }
+
+  /**
+   * 第 4.00s 终结爆发结算后释放演出锁定并切入 0.30s 可取消收剑余韵（绝不延长真实控制/无敌时长）
+   */
+  enterFinisherSettle(): void {
+    this.finisherDriveActive = false;
+    if (!this.enableSkillAnimations || this.currentState === 'Death') {
+      this.finisherSettleActive = false;
+      return;
+    }
+    this.finisherSettleActive = true;
+    this.finisherSettleElapsedSec = 0;
+    this.finisherDriveScratch.subPhase = 'settle';
+    this.finisherDriveScratch.beatIndex = 9;
+    this.finisherDriveScratch.isHeavyBeat = false;
+    this.finisherDriveScratch.localProgress = 0;
+    this.finisherDriveScratch.elapsedSec = SKILL_ANIMATION_TIMINGS.dreamlightFinisher.durationSec;
+  }
+
+  clearUpperBodyOverlay(): void {
+    this.upperBodySkill = null;
+    this.upperBodyElapsedSec = 0;
+  }
+
+  clearAllSkillAnimations(): void {
+    this.shieldBashActive = false;
+    this.shieldBashElapsedSec = 0;
+    this.wasSkillCharging = false;
+    this.thrustSettleActive = false;
+    this.thrustSettleElapsedSec = 0;
+    this.upperBodySkill = null;
+    this.upperBodyElapsedSec = 0;
+    this.finisherDriveActive = false;
+    this.finisherSettleActive = false;
+    this.finisherSettleElapsedSec = 0;
   }
 
   reset(): void {
@@ -191,12 +340,13 @@ export class PlayerAnimationController {
     this.turnTimer = 0;
     this.turnSign = 0;
     this.lastJumpCount = 0;
+    this.clearAllSkillAnimations();
     Object.assign(this.currentPose, createZeroPose());
     Object.assign(this.targetPose, createZeroPose());
   }
 
-  update(dt: number, ctx: PlayerAnimationContext): UnifiedPlayerAnimationState {
-    const safeDt = Math.min(Math.max(dt, 0), 0.05);
+  update(dt: number, ctx: PlayerAnimationContext): PlayerFullAnimationState {
+    const safeDt = Math.min(Math.max(Number.isFinite(dt) ? dt : 0, 0), 0.05);
     this.stateTime += safeDt;
     this.breathPhase += safeDt;
 
@@ -210,9 +360,26 @@ export class PlayerAnimationController {
     if (ctx.justLanded) {
       this.landTimer = 0.16;
     }
+
+    // 同步可选上下文中的 finisherDrive
+    if (ctx.finisherDrive !== undefined) {
+      this.setFinisherBeatDrive(ctx.finisherDrive);
+    }
+
+    // 推进技能动画内部计时器并执行打断/取消仲裁
+    this.advanceSkillTimersAndArbitrate(safeDt, ctx);
+
+    const hasActiveFullBodySkill =
+      this.finisherDriveActive ||
+      this.finisherSettleActive ||
+      (this.enableSkillAnimations && ctx.isSkillCharging === true) ||
+      this.thrustSettleActive ||
+      this.shieldBashActive;
+
     if (
       ctx.grounded &&
       !ctx.combatOverride &&
+      !hasActiveFullBodySkill &&
       Math.abs(ctx.turnAngleDelta) > 0.85 &&
       ctx.horizontalSpeed > 0.6
     ) {
@@ -226,12 +393,15 @@ export class PlayerAnimationController {
       (ctx.justJumped && ctx.jumpsUsed !== this.lastJumpCount) ||
       (ctx.combatOverride !== undefined &&
         ctx.combatOverride !== null &&
-        desiredState !== this.currentState);
+        desiredState !== this.currentState) ||
+      (desiredState in SKILL_ANIMATION_RULES && desiredState !== this.currentState);
 
     if (desiredState !== this.currentState || forceRetrigger) {
       this.transitionTo(
         desiredState,
-        !prevStillActive || (ctx.combatOverride !== undefined && ctx.combatOverride !== null),
+        !prevStillActive ||
+          (ctx.combatOverride !== undefined && ctx.combatOverride !== null) ||
+          desiredState in SKILL_ANIMATION_RULES,
       );
     }
     this.lastJumpCount = ctx.jumpsUsed;
@@ -245,7 +415,12 @@ export class PlayerAnimationController {
       }
     }
 
-    if (this.mixer && this.glbActions.has(this.currentState)) {
+    // GLB 有对应 Clip 且当前未在移动态叠加程序化上身技能时使用 Mixer，否则平滑回退程序化 15 骨骼驱动
+    const useGlbForState =
+      this.mixer !== null &&
+      this.glbActions.has(this.currentState) &&
+      this.upperBodySkill === null;
+    if (useGlbForState && this.mixer) {
       this.mixer.update(safeDt);
     } else {
       this.computeProceduralTargetPose(ctx);
@@ -256,10 +431,122 @@ export class PlayerAnimationController {
     return this.currentState;
   }
 
+  private advanceSkillTimersAndArbitrate(dt: number, ctx: PlayerAnimationContext): void {
+    // 1. Death 拥有绝对最高优先级：立即清零全部技能覆写
+    if (ctx.combatOverride?.state === 'Death') {
+      this.clearAllSkillAnimations();
+      return;
+    }
+
+    if (!this.enableSkillAnimations) {
+      this.clearAllSkillAnimations();
+      return;
+    }
+
+    // 2. HitReact 立即打断一切常规技能与上身叠加（终结技主演出除外）
+    if (ctx.combatOverride?.state === 'HitReact') {
+      this.shieldBashActive = false;
+      this.thrustSettleActive = false;
+      this.finisherSettleActive = false;
+      this.wasSkillCharging = false;
+      this.clearUpperBodyOverlay();
+      return;
+    }
+
+    // 3. 突刺主冲刺结束 -> 自动进入 0.14s 可取消收势（绝不延长真实位移时长）
+    const isChargingNow = ctx.isSkillCharging === true;
+    if (isChargingNow) {
+      this.wasSkillCharging = true;
+      this.thrustSettleActive = false;
+      this.shieldBashActive = false;
+      this.finisherSettleActive = false;
+      this.clearUpperBodyOverlay();
+    } else if (this.wasSkillCharging) {
+      this.wasSkillCharging = false;
+      this.thrustSettleActive = true;
+      this.thrustSettleElapsedSec = 0;
+    }
+
+    const hasCombatAction = ctx.combatOverride !== undefined && ctx.combatOverride !== null;
+    const isMovingIntent = ctx.horizontalSpeed > 0.35;
+
+    // 4. 盾击计时推进与收势取消（0.00-0.26s 受保护；0.26-0.46s 允许移动/攻击取消；Dodge 随时可打断）
+    if (this.shieldBashActive) {
+      if (ctx.isDodging || !ctx.grounded || this.finisherDriveActive) {
+        this.shieldBashActive = false;
+      } else {
+        this.shieldBashElapsedSec += dt;
+        const { totalSec, cancelFromSec } = SKILL_ANIMATION_TIMINGS.shieldBash;
+        if (this.shieldBashElapsedSec >= totalSec) {
+          this.shieldBashActive = false;
+        } else if (
+          this.shieldBashElapsedSec >= cancelFromSec &&
+          (isMovingIntent || hasCombatAction || ctx.justJumped)
+        ) {
+          this.shieldBashActive = false;
+        }
+      }
+    }
+
+    // 5. 突刺 0.14s 可取消收势
+    if (this.thrustSettleActive) {
+      if (ctx.isDodging || !ctx.grounded || hasCombatAction || isMovingIntent || ctx.justJumped || this.finisherDriveActive) {
+        this.thrustSettleActive = false;
+      } else {
+        this.thrustSettleElapsedSec += dt;
+        if (this.thrustSettleElapsedSec >= SKILL_ANIMATION_TIMINGS.azureThrust.settleDurationSec) {
+          this.thrustSettleActive = false;
+        }
+      }
+    }
+
+    // 6. 星辉终结技 4.00–4.30s 可取消收剑余韵
+    if (this.finisherSettleActive) {
+      if (ctx.isDodging || !ctx.grounded || hasCombatAction || isMovingIntent || ctx.justJumped || this.finisherDriveActive) {
+        this.finisherSettleActive = false;
+      } else {
+        this.finisherSettleElapsedSec += dt;
+        const settleTotal = SKILL_ANIMATION_TIMINGS.dreamlightFinisher.settleDurationSec;
+        if (this.finisherSettleElapsedSec >= settleTotal) {
+          this.finisherSettleActive = false;
+        } else {
+          this.finisherDriveScratch.subPhase = 'settle';
+          this.finisherDriveScratch.beatIndex = 9;
+          this.finisherDriveScratch.isHeavyBeat = false;
+          this.finisherDriveScratch.localProgress = Math.min(1, this.finisherSettleElapsedSec / settleTotal);
+          this.finisherDriveScratch.elapsedSec =
+            SKILL_ANIMATION_TIMINGS.dreamlightFinisher.durationSec + this.finisherSettleElapsedSec;
+        }
+      }
+    }
+
+    // 7. 坚毅 / 狂暴上身叠加：任何攻击/格挡/闪避/突刺/盾击/终结技立刻清零，绝不残留扭曲姿态
+    if (this.upperBodySkill !== null) {
+      if (
+        hasCombatAction ||
+        ctx.isDodging ||
+        isChargingNow ||
+        this.shieldBashActive ||
+        this.finisherDriveActive
+      ) {
+        this.clearUpperBodyOverlay();
+      } else {
+        this.upperBodyElapsedSec += dt;
+        const maxDur =
+          this.upperBodySkill === 'Skill_Fortitude'
+            ? SKILL_ANIMATION_TIMINGS.fortitude.totalSec
+            : SKILL_ANIMATION_TIMINGS.berserk.totalSec;
+        if (this.upperBodyElapsedSec >= maxDur) {
+          this.clearUpperBodyOverlay();
+        }
+      }
+    }
+  }
+
   /**
    * 判断当前动画状态是否仍处于“尚未自然结束”的进行期：
    * 只有当高优先级动作仍在执行中时，才应用 interruptibleBy 打断守卫；
-   * 一旦 Dodge/Fall/Jump/Land/Turn/战斗动作自然结束，必须立即允许平滑切回真实运动态（Walk/Run/Idle），
+   * 一旦 Dodge/Fall/Jump/Land/Turn/战斗/技能动作自然结束，必须立即允许平滑切回真实运动态（Walk/Run/Idle），
    * 彻底根治“位移继续但动画状态锁死导致双腿冻结”问题。
    */
   private isCurrentStateStillActive(ctx: PlayerAnimationContext): boolean {
@@ -281,6 +568,16 @@ export class PlayerAnimationController {
       case 'HitReact':
       case 'Death':
         return ctx.combatOverride?.state === this.currentState;
+      case 'Skill_ShieldBash':
+        return this.shieldBashActive;
+      case 'Skill_AzureThrust':
+        return (this.enableSkillAnimations && ctx.isSkillCharging === true) || this.thrustSettleActive;
+      case 'Skill_Fortitude':
+        return this.upperBodySkill === 'Skill_Fortitude' && ctx.horizontalSpeed <= 0.28;
+      case 'Skill_Berserk':
+        return this.upperBodySkill === 'Skill_Berserk' && ctx.horizontalSpeed <= 0.28;
+      case 'Skill_DreamlightFinisher':
+        return this.finisherDriveActive || this.finisherSettleActive;
       case 'Idle':
       case 'Walk':
       case 'Run':
@@ -289,23 +586,33 @@ export class PlayerAnimationController {
     }
   }
 
-  private resolveNextState(ctx: PlayerAnimationContext): UnifiedPlayerAnimationState {
+  private resolveNextState(ctx: PlayerAnimationContext): PlayerFullAnimationState {
     // -1. 主角倒地死亡（绝对最高优先级，保持倒地直至玩家确认复活）
     if (ctx.combatOverride?.state === 'Death') {
       return 'Death';
     }
 
-    // 0. 战斗受击硬直（最高优先级，短促结束绝不锁死）
+    // -0.5. 星辉暴击终结技主演出（0.00–4.00s，独立四阶段十拍驱动）
+    if (this.enableSkillAnimations && this.finisherDriveActive) {
+      return 'Skill_DreamlightFinisher';
+    }
+
+    // 0. 战斗受击硬直（高优先级，短促结束绝不锁死）
     if (ctx.combatOverride?.state === 'HitReact') {
       return 'HitReact';
     }
 
-    // 1. 闪避位移（优先级高于常规攻防，但格挡态已由 CombatController 禁止闪避误覆写）
+    // 0.5. 突刺主冲刺（与普通 Dodge 彻底解耦，优先级高于普通闪避与普攻）
+    if (this.enableSkillAnimations && ctx.isSkillCharging === true) {
+      return 'Skill_AzureThrust';
+    }
+
+    // 1. 闪避位移（优先级高于常规攻防与盾击）
     if (ctx.isDodging) {
       return 'Dodge';
     }
 
-    // 2. 空中状态（空中严禁攻击与格挡，始终回到 Jump / Fall）
+    // 2. 空中状态（空中严禁地面攻防，始终回到 Jump / Fall）
     if (!ctx.grounded) {
       if (ctx.justJumped || ctx.verticalVelocity > 0.55) {
         return 'Jump';
@@ -313,9 +620,24 @@ export class PlayerAnimationController {
       return 'Fall';
     }
 
+    // 2.5. 盾击独立动作（0.00–0.26s 爆发期完整呈现，0.26–0.46s 收势期可被移动/攻击取消）
+    if (this.enableSkillAnimations && this.shieldBashActive) {
+      return 'Skill_ShieldBash';
+    }
+
     // 3. 地面战斗状态（三段普攻、重攻击、举盾格挡）
     if (ctx.combatOverride) {
       return ctx.combatOverride.state;
+    }
+
+    // 3.2. 突刺 0.14s 可取消收势
+    if (this.enableSkillAnimations && this.thrustSettleActive) {
+      return 'Skill_AzureThrust';
+    }
+
+    // 3.4. 星辉终结技 4.00–4.30s 可取消收剑余韵
+    if (this.enableSkillAnimations && this.finisherSettleActive) {
+      return 'Skill_DreamlightFinisher';
     }
 
     // 4. 落地缓冲（高速奔跑落地直接衔接奔跑，避免打断连贯步伐）
@@ -330,33 +652,44 @@ export class PlayerAnimationController {
 
     // 6. 带迟滞阈值的站立 / 行走 / 奔跑判定（完全结合实际水平速度与地面状态）
     const speed = ctx.horizontalSpeed;
+    let locomotion: 'Idle' | 'Walk' | 'Run';
     if (this.currentState === 'Run') {
-      if (speed < 0.25) return 'Idle';
-      if (speed < 3.6) return 'Walk';
-      return 'Run';
-    }
-    if (this.currentState === 'Walk') {
-      if (speed < 0.22) return 'Idle';
-      if (speed > 4.4) return 'Run';
-      return 'Walk';
+      if (speed < 0.25) locomotion = 'Idle';
+      else if (speed < 3.6) locomotion = 'Walk';
+      else locomotion = 'Run';
+    } else if (this.currentState === 'Walk') {
+      if (speed < 0.22) locomotion = 'Idle';
+      else if (speed > 4.4) locomotion = 'Run';
+      else locomotion = 'Walk';
+    } else if (speed > 4.2) {
+      locomotion = 'Run';
+    } else if (speed > 0.28) {
+      locomotion = 'Walk';
+    } else {
+      locomotion = 'Idle';
     }
 
-    if (speed > 4.2) return 'Run';
-    if (speed > 0.28) return 'Walk';
-    return 'Idle';
+    // 站立施放坚毅/狂暴时进入对应独立技能状态；行走/奔跑时保持 Walk/Run 并通过上身叠加通道混合姿态
+    if (this.enableSkillAnimations && this.upperBodySkill !== null && locomotion === 'Idle') {
+      return this.upperBodySkill;
+    }
+
+    return locomotion;
   }
 
-  private transitionTo(next: UnifiedPlayerAnimationState, bypassPriorityLock = false): void {
+  private transitionTo(next: PlayerFullAnimationState, bypassPriorityLock = false): void {
     const prev = this.currentState;
     const rule = UNIFIED_ANIMATION_RULES[prev];
     const nextRule = UNIFIED_ANIMATION_RULES[next];
 
-    const leavingCombatToLocomotion =
-      prev in COMBAT_ANIMATION_RULES && !(next in COMBAT_ANIMATION_RULES);
+    const leavingCombatOrSkillToLocomotion =
+      (prev in COMBAT_ANIMATION_RULES || prev in SKILL_ANIMATION_RULES) &&
+      !(next in COMBAT_ANIMATION_RULES) &&
+      !(next in SKILL_ANIMATION_RULES);
 
     if (
       !bypassPriorityLock &&
-      !leavingCombatToLocomotion &&
+      !leavingCombatOrSkillToLocomotion &&
       next !== prev &&
       nextRule.priority < rule.priority &&
       !rule.interruptibleBy.includes(next as never)
@@ -969,6 +1302,44 @@ export class PlayerAnimationController {
         t.elbowRX = -0.3 + 0.18 * fallT;
         break;
       }
+
+      case 'Skill_ShieldBash': {
+        evaluateShieldBashPose(this.shieldBashElapsedSec, t);
+        break;
+      }
+
+      case 'Skill_AzureThrust': {
+        evaluateAzureThrustPose(
+          ctx.skillChargeProgress ?? 0,
+          this.thrustSettleActive && !(ctx.isSkillCharging === true),
+          this.thrustSettleElapsedSec /
+            Math.max(1e-4, SKILL_ANIMATION_TIMINGS.azureThrust.settleDurationSec),
+          t,
+        );
+        break;
+      }
+
+      case 'Skill_Fortitude':
+      case 'Skill_Berserk': {
+        const breath = Math.sin(b * 2.15);
+        t.hipsY = BASE_HIPS_Y + breath * 0.012;
+        applyUpperBodySkillOverlay(t, this.currentState, this.upperBodyElapsedSec, false);
+        break;
+      }
+
+      case 'Skill_DreamlightFinisher': {
+        evaluateDreamlightFinisherPose(this.finisherDriveScratch, t);
+        break;
+      }
+    }
+
+    // 移动中施放坚毅/狂暴：完整保留 Walk / Run 下肢步态，仅叠加上身举盾/扬剑动作
+    if (
+      this.enableSkillAnimations &&
+      this.upperBodySkill !== null &&
+      (this.currentState === 'Walk' || this.currentState === 'Run')
+    ) {
+      applyUpperBodySkillOverlay(t, this.upperBodySkill, this.upperBodyElapsedSec, true);
     }
 
     // 重击长按 80~240ms 触发前的轻度蓄力后拉姿态（仅叠加于 Idle/Walk，不改动状态名与腿部迈步）

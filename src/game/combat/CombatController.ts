@@ -8,7 +8,7 @@ import { CombatAudioManager, type ICombatAudio } from './CombatAudio.ts';
 import { CombatCollision } from './CombatCollision.ts';
 import { CombatFeedback } from './CombatFeedback.ts';
 import { CombatInput } from './CombatInput.ts';
-import { CombatSoftLock } from './CombatSoftLock.ts';
+import { CombatSoftLock, isBossCombatTarget } from './CombatSoftLock.ts';
 import { CombatTelemetry } from './CombatTelemetry.ts';
 import { TrainingDummy, type CombatTarget } from './CombatTarget.ts';
 import {
@@ -24,6 +24,12 @@ import {
   type PlayerIncomingHitOutcome,
 } from './CombatTypes.ts';
 import { DamageCalculator } from './DamageCalculator.ts';
+import {
+  MONSTER_BODY_SCALE_PRESETS,
+  MonsterHitReactionRegistry,
+  resolveHitReactionType,
+  type HitReactionType,
+} from './MonsterHitReaction.ts';
 import { ShieldCombat } from './ShieldCombat.ts';
 import { SwordCombat } from './SwordCombat.ts';
 
@@ -74,9 +80,12 @@ export class CombatController {
   public readonly softLock: CombatSoftLock;
   public readonly feedback: CombatFeedback;
   public readonly audio: ICombatAudio;
+  /** 统一怪物受击反馈纯逻辑状态注册表（PHASE CF-04-BASE，仅数据计算，未接入模型动画） */
+  public readonly hitReactions: MonsterHitReactionRegistry;
 
   private readonly targets: CombatTarget[] = [];
   private readonly hooks: FutureCombatLifecycleHooks;
+  private nextHitReactionSeq = 1;
 
   private heroMaxHp: number = COMBAT_RULES.defaultHeroMaxHp;
   private heroHp: number = COMBAT_RULES.defaultHeroMaxHp;
@@ -102,6 +111,14 @@ export class CombatController {
   private lastEventMessage: string | null = null;
   private lastEventClearSec = 0;
 
+  // PHASE CF-03-4：全局纯视觉连击动作计数器（按真实攻击动作实例去重，3.2s 真实时间维持）
+  public static readonly COMBO_DURATION_SEC = 3.2;
+  private comboCount = 0;
+  private comboRemainingSec = 0;
+  private readonly countedNormalAttackIds = new Set<number>();
+  private lastCountedSkillInstanceId: number | null = null;
+  private countedChargeHitSets = new WeakSet<Set<string>>();
+
   private lastChargingHeavy = false;
   private lastHeavyChargeRatio = 0;
   private lastHeroPos = { x: 0, y: 0, z: 0 };
@@ -119,6 +136,7 @@ export class CombatController {
     this.softLock = new CombatSoftLock();
     this.feedback = new CombatFeedback();
     this.audio = audio;
+    this.hitReactions = new MonsterHitReactionRegistry();
     this.hooks = hooks;
   }
 
@@ -133,6 +151,7 @@ export class CombatController {
     if (idx !== -1) {
       this.targets.splice(idx, 1);
     }
+    this.hitReactions.removeTarget(targetId);
   }
 
   getTargets(): readonly CombatTarget[] {
@@ -234,6 +253,7 @@ export class CombatController {
     this.heroHp = this.heroMaxHp;
     this.heroDefeatedTriggered = false;
     this.hitReactRemainingSec = 0;
+    this.resetComboState();
     this.hooks.onHeroHpChanged?.(this.heroHp, this.heroMaxHp);
   }
 
@@ -478,6 +498,12 @@ export class CombatController {
     if (this.ccImmunityRemainingSec > 0) {
       this.ccImmunityRemainingSec = Math.max(0, this.ccImmunityRemainingSec - dt);
     }
+    if (this.comboRemainingSec > 0) {
+      this.comboRemainingSec = Math.max(0, this.comboRemainingSec - dt);
+      if (this.comboRemainingSec <= 0.0001) {
+        this.resetComboState();
+      }
+    }
     if (this.activePlayerCc) {
       const nextRem = Math.max(0, this.activePlayerCc.remainingSec - dt);
       if (nextRem <= 0.0001) {
@@ -573,6 +599,10 @@ export class CombatController {
         ctx.collisionWorld,
       );
 
+      let critAudioPlayedThisTick = false;
+      if (candidates.length > 0) {
+        this.recordComboForNormalAttack(swordTick.attackInstanceId);
+      }
       for (const cand of candidates) {
         hitSet.add(cand.target.id);
         const rng = this.hooks.critRng ?? Math.random;
@@ -597,11 +627,39 @@ export class CombatController {
           this.hooks.onCritGaugeGain?.(HERO_RULES.critGainPerHit);
         }
 
-        this.feedback.spawnHitImpact(cand.hitPoint, swordTick.activeAttack.isHeavy || rolledCrit);
-        this.audio.play('sword_hit', {
-          comboStep: swordTick.comboStep,
-          isHeavy: swordTick.activeAttack.isHeavy || rolledCrit,
+        const isBossTarget = isBossCombatTarget(cand.target);
+        this.dispatchMonsterHitReaction(cand.target, {
+          hitType: resolveHitReactionType({
+            isCrit: rolledCrit,
+            isHeavy: swordTick.activeAttack.isHeavy,
+          }),
+          directionX: cand.target.position.x - ctx.playerPos.x,
+          directionZ: cand.target.position.z - ctx.playerPos.z,
+          fallbackDirX: hitbox.forwardX,
+          fallbackDirZ: hitbox.forwardZ,
+          isBoss: isBossTarget,
+          isCrit: rolledCrit,
         });
+        this.feedback.spawnHitImpact(cand.hitPoint, {
+          directionX: hitbox.forwardX,
+          directionZ: hitbox.forwardZ,
+          type: rolledCrit ? 'crit' : swordTick.activeAttack.isHeavy ? 'heavy' : 'light',
+        });
+        // BOSS 受击音效由各 BossManager 的 onHit 回调统一播放 boss_hit，避免与 sword_hit 叠加重复
+        if (!isBossTarget) {
+          this.audio.play('sword_hit', {
+            comboStep: swordTick.comboStep,
+            isHeavy: swordTick.activeAttack.isHeavy || rolledCrit,
+          });
+        }
+        if (rolledCrit && !critAudioPlayedThisTick) {
+          // 暴击独立清脆瞬态音效（受 110ms 独立节流及单次挥砍合并保护）；BOSS 路径仅以低增益叠加强调，绝不补播 sword_hit
+          critAudioPlayedThisTick = this.audio.play('crit_hit', {
+            comboStep: swordTick.comboStep,
+            isHeavy: true,
+            gainScale: isBossTarget ? 0.52 : 0.78,
+          });
+        }
         const safeDamage =
           Number.isFinite(dmg.finalDamage) && dmg.finalDamage > 0
             ? Math.round(dmg.finalDamage)
@@ -644,9 +702,13 @@ export class CombatController {
       }
     }
 
-    // 4. 更新全部训练木桩动画与对象池视觉反馈
+    // 4. 仅推进无外部管理器驱动的临时训练木桩；
+    //    正式怪物与 BOSS 的 hitFlash / 死亡演出计时统一由各自 Manager.update -> stepAI 唯一推进，杜绝每帧双重递减。
     for (const target of this.targets) {
-      target.update(dt);
+      if (target.isTemporaryTestTarget) {
+        target.update(dt);
+        this.hitReactions.updateTarget(target.id, dt);
+      }
     }
     this.feedback.update(dt);
 
@@ -747,10 +809,16 @@ export class CombatController {
     let totalDamage = 0;
     let critCount = 0;
     let stunnedCount = 0;
+    let critAudioPlayedThisSkill = false;
     const defeatedTargetIds: string[] = [];
+    if (candidates.length > 0) {
+      this.recordComboForSkill(hitbox.attackInstanceId, alreadyHitIds);
+    }
 
     for (const cand of candidates) {
       hitSet.add(cand.target.id);
+      const prevSnap = cand.target.getSnapshot();
+      const wasCastingWindup = prevSnap.aiState === 'Attack';
       const isCrit =
         spec.guaranteedCrit || (Boolean(this.hooks.enableRandomCrit) && rng() < this.heroCritRate);
       const dmg = DamageCalculator.calculate({
@@ -777,14 +845,63 @@ export class CombatController {
         didStun = cand.target.applyStun(stunSec);
         if (didStun) {
           stunnedCount += 1;
+          this.feedback.cancelTelegraphsForOwner(cand.target.id);
         }
       }
+      if (!cand.target.isAlive()) {
+        this.feedback.cancelTelegraphsForOwner(cand.target.id);
+      }
 
-      this.feedback.spawnHitImpact(cand.hitPoint, true);
-      this.audio.play('sword_hit', { comboStep: 3, isHeavy: true });
+      const sparkType = isCrit
+        ? 'crit'
+        : spec.kind === 'crit_finisher'
+          ? 'finisher'
+          : spec.skillId === 'skill_shield_bash'
+            ? 'shield_bash'
+            : spec.skillId === 'skill_azure_thrust'
+              ? 'thrust'
+              : 'heavy';
+      const dirX = isFullCircle ? cand.target.position.x - heroPos.x : hitbox.forwardX;
+      const dirZ = isFullCircle ? cand.target.position.z - heroPos.z : hitbox.forwardZ;
+      const isBossTarget = isBossCombatTarget(cand.target);
+      this.dispatchMonsterHitReaction(cand.target, {
+        hitType: resolveHitReactionType({
+          isCrit,
+          isFinisher: spec.kind === 'crit_finisher',
+          skillId: spec.skillId,
+          isHeavy: true,
+        }),
+        directionX: dirX,
+        directionZ: dirZ,
+        fallbackDirX: hitbox.forwardX,
+        fallbackDirZ: hitbox.forwardZ,
+        isBoss: isBossTarget,
+        isCrit,
+      });
+      this.feedback.spawnHitImpact(cand.hitPoint, {
+        directionX: dirX,
+        directionZ: dirZ,
+        type: sparkType,
+        intensity: isCrit ? 1.05 : 1,
+      });
+      // BOSS 受击音效由各 BossManager 的 onHit 回调统一播放 boss_hit，多目标 AOE 仍为普通/精英目标保留 sword_hit
+      if (!isBossTarget) {
+        this.audio.play('sword_hit', { comboStep: 3, isHeavy: true });
+      }
+      if (isCrit && !critAudioPlayedThisSkill) {
+        critAudioPlayedThisSkill = this.audio.play('crit_hit', {
+          comboStep: 3,
+          isHeavy: true,
+          gainScale: isBossTarget ? 0.52 : 0.78,
+        });
+      }
 
       const safeDamage = Math.max(1, Math.round(dmg.finalDamage));
-      const stunTag = didStun ? ` · 眩晕${Number(stunSec.toFixed(2))}s` : '';
+      const stunTag = didStun
+        ? wasCastingWindup
+          ? ` · 打断! 眩晕${Number(stunSec.toFixed(2))}s`
+          : ` · 眩晕${Number(stunSec.toFixed(2))}s`
+        : '';
       this.feedback.addPopup(
         isCrit ? `${spec.name} 暴击 -${safeDamage}${stunTag}` : `${spec.name} -${safeDamage}${stunTag}`,
         isCrit ? 'crit' : 'skill',
@@ -874,6 +991,9 @@ export class CombatController {
 
     const minHpFloor = this.hooks.allowHeroDeath ? 0 : 1;
     this.heroHp = Math.max(minHpFloor, this.heroHp - dmg.finalDamage);
+    if (this.hooks.allowHeroDeath && this.heroHp <= 0) {
+      this.resetComboState();
+    }
     this.hooks.onHeroHpChanged?.(this.heroHp, this.heroMaxHp);
 
     if (
@@ -1043,12 +1163,54 @@ export class CombatController {
     this.cinematicAnimationOverride = null;
     this.lastChargingHeavy = false;
     this.lastHeavyChargeRatio = 0;
+    this.hitReactions.clear();
+    this.resetComboState();
+  }
+
+  private resetComboState(): void {
+    this.comboCount = 0;
+    this.comboRemainingSec = 0;
+    this.countedNormalAttackIds.clear();
+    this.lastCountedSkillInstanceId = null;
+    this.countedChargeHitSets = new WeakSet<Set<string>>();
+  }
+
+  private recordComboForNormalAttack(attackInstanceId: number): void {
+    if (this.countedNormalAttackIds.has(attackInstanceId)) return;
+    if (this.countedNormalAttackIds.size >= 8) {
+      const oldest = this.countedNormalAttackIds.values().next().value;
+      if (oldest !== undefined) {
+        this.countedNormalAttackIds.delete(oldest);
+      }
+    }
+    this.countedNormalAttackIds.add(attackInstanceId);
+    this.comboCount += 1;
+    this.comboRemainingSec = CombatController.COMBO_DURATION_SEC;
+  }
+
+  private recordComboForSkill(
+    skillInstanceId: number,
+    sharedChargeHitSet?: Set<string>,
+  ): void {
+    if (sharedChargeHitSet) {
+      if (this.countedChargeHitSets.has(sharedChargeHitSet)) return;
+      this.countedChargeHitSets.add(sharedChargeHitSet);
+    } else {
+      if (this.lastCountedSkillInstanceId === skillInstanceId) return;
+      this.lastCountedSkillInstanceId = skillInstanceId;
+    }
+    this.comboCount += 1;
+    this.comboRemainingSec = CombatController.COMBO_DURATION_SEC;
   }
 
   getSnapshot(): CombatRuntimeSnapshot {
     const activeAttack = this.swordCombat.getCurrentAttack();
     const override = this.getAnimationOverride();
     const lockedTarget = this.softLock.getLockedTarget(this.targets);
+    const comboActive = this.comboCount > 0 && this.comboRemainingSec > 0;
+    const comboRemainingRatio = comboActive
+      ? Math.max(0, Math.min(1, this.comboRemainingSec / CombatController.COMBO_DURATION_SEC))
+      : 0;
     return CombatTelemetry.buildSnapshot({
       heroHp: this.heroHp,
       heroMaxHp: this.heroMaxHp,
@@ -1068,6 +1230,11 @@ export class CombatController {
       softLockTargetName: lockedTarget ? lockedTarget.name : null,
       activePlayerCc: this.activePlayerCc,
       ccImmunityRemainingSec: this.ccImmunityRemainingSec,
+      combo: {
+        count: comboActive ? this.comboCount : 0,
+        remainingRatio: comboRemainingRatio,
+        isActive: comboActive,
+      },
       targets: this.targets.map((t) => t.getSnapshot()),
       popups: this.feedback.getPopups(),
     });
@@ -1085,6 +1252,53 @@ export class CombatController {
 
   notifyEventMessage(msg: string): void {
     this.setEventMessage(msg);
+  }
+
+  private dispatchMonsterHitReaction(
+    target: CombatTarget,
+    params: {
+      hitType: HitReactionType;
+      directionX: number;
+      directionZ: number;
+      fallbackDirX: number;
+      fallbackDirZ: number;
+      isBoss: boolean;
+      isCrit: boolean;
+    },
+  ): void {
+    const dirLen = Math.hypot(params.directionX, params.directionZ);
+    const dirX = dirLen > 1e-6 ? params.directionX : params.fallbackDirX;
+    const dirZ = dirLen > 1e-6 ? params.directionZ : params.fallbackDirZ;
+    const scale = params.isBoss
+      ? MONSTER_BODY_SCALE_PRESETS.boss
+      : target.tier === 'elite'
+        ? MONSTER_BODY_SCALE_PRESETS.elite
+        : MONSTER_BODY_SCALE_PRESETS.normal;
+    const eventSeq = this.nextHitReactionSeq++;
+    const accepted = this.hitReactions.trigger(target.id, {
+      hitType: params.hitType,
+      directionX: dirX,
+      directionZ: dirZ,
+      scale,
+      isBoss: params.isBoss,
+      eventSeq,
+    });
+    const snapshot = this.hitReactions.getSnapshot(target.id);
+    if (snapshot && this.hooks.onMonsterHitReaction) {
+      this.hooks.onMonsterHitReaction({
+        targetId: target.id,
+        hitType: params.hitType,
+        directionX: snapshot.directionX,
+        directionZ: snapshot.directionZ,
+        intensity: snapshot.intensity,
+        scale: snapshot.scale,
+        isBoss: params.isBoss,
+        isCrit: params.isCrit,
+        eventSeq,
+        accepted,
+        snapshot,
+      });
+    }
   }
 
   private setEventMessage(msg: string): void {

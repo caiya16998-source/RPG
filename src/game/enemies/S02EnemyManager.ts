@@ -139,7 +139,7 @@ export class S02EnemyManager {
         initialYaw: Math.atan2(-safeSpawn.x, -safeSpawn.z),
         onDefeated: (defeated) => this.handleEntityDefeated(defeated),
         onSpawnTelegraph: (origin, radius, durationSec) => {
-          this.combatController?.feedback.spawnEnemyTelegraphRing(origin, radius, durationSec);
+          this.combatController?.feedback.spawnEnemyTelegraphRing(origin, radius, durationSec, entry.id);
         },
         onSpawnHitPop: (center, isDeath) => {
           this.combatController?.feedback.spawnBubblePop(center, isDeath);

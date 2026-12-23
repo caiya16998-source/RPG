@@ -170,11 +170,23 @@ export class LateRealmMonsterEntity implements CombatTarget {
   }
 
   applyStun(durationSec: number): boolean {
-    if (!this.isAlive()) return false;
-    const dur = Math.max(0.6, Math.min(3.5, durationSec));
-    this.stunRemainingSec = Math.max(this.stunRemainingSec, dur);
+    if (!this.isAlive() || durationSec <= 0) return false;
+    const currentDur = this.stunRemainingSec > 0 ? this.stunRemainingSec : 0.8;
+    const remaining =
+      this.aiState === 'Stagger' ? Math.max(0, currentDur - this.stateTimeSec) : 0;
+    this.stunRemainingSec = Math.max(remaining, durationSec);
+    if (this.aiState === 'Attack' && this.activeAttack) {
+      this.attackCooldowns.set(
+        this.activeAttack.id,
+        Math.max(this.attackCooldowns.get(this.activeAttack.id) ?? 0, this.activeAttack.cooldownSec),
+      );
+      this.globalCooldownSec = Math.max(this.globalCooldownSec, 1.0);
+    } else {
+      this.globalCooldownSec = Math.max(this.globalCooldownSec, 0.9);
+    }
     this.activeAttack = null;
     this.attackSubPhase = 'idle';
+    this.attackHitDealt = false;
     this.telegraphProgress = 0;
     this.transitionTo('Stagger');
     return true;
@@ -324,8 +336,10 @@ export class LateRealmMonsterEntity implements CombatTarget {
         break;
       }
       case 'Stagger': {
-        if (this.stateTimeSec >= Math.max(0.5, this.stunRemainingSec)) {
+        const stunDur = this.stunRemainingSec > 0 ? this.stunRemainingSec : 0.8;
+        if (this.stateTimeSec >= stunDur) {
           this.stunRemainingSec = 0;
+          this.globalCooldownSec = Math.max(this.globalCooldownSec, 0.85);
           this.transitionTo('Chase');
         }
         break;

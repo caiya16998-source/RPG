@@ -462,6 +462,7 @@ export class S01MonsterEntity implements CombatTarget {
     if (this.aiState !== 'Stagger') {
       if (this.aiState === 'Attack') {
         if (this.tuning.lightHitInterruptsAttack && this.attackSubPhase !== 'active') {
+          this.attackCooldownSec = Math.max(this.attackCooldownSec, this.tuning.attackCooldownSec);
           this.cancelActiveAttack();
           this.transitionTo('HitReact');
         }
@@ -474,11 +475,11 @@ export class S01MonsterEntity implements CombatTarget {
 
   applyStun(durationSec: number): boolean {
     if (!this.isAlive() || durationSec <= 0) return false;
+    const currentDur = this.stunOverrideSec > 0 ? this.stunOverrideSec : this.tuning.staggerSec;
     const remaining =
-      this.aiState === 'Stagger'
-        ? Math.max(0, Math.max(this.tuning.staggerSec, this.stunOverrideSec) - this.stateElapsedSec)
-        : 0;
+      this.aiState === 'Stagger' ? Math.max(0, currentDur - this.stateElapsedSec) : 0;
     this.stunOverrideSec = Math.max(remaining, durationSec);
+    this.attackCooldownSec = Math.max(this.attackCooldownSec, this.tuning.attackCooldownSec);
     this.cancelActiveAttack();
     this.transitionTo('Stagger');
     this.updateVisualPose(0);
@@ -578,9 +579,10 @@ export class S01MonsterEntity implements CombatTarget {
         }
         break;
       case 'Stagger': {
-        const stunDur = Math.max(this.tuning.staggerSec, this.stunOverrideSec);
+        const stunDur = this.stunOverrideSec > 0 ? this.stunOverrideSec : this.tuning.staggerSec;
         if (this.stateElapsedSec >= stunDur) {
           this.stunOverrideSec = 0;
+          this.attackCooldownSec = Math.max(this.attackCooldownSec, 0.85);
           this.resumeAfterStun(distToPlayer, distFromPatrolCenter, maxChaseDist);
         }
         break;

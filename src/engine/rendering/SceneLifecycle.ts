@@ -18,6 +18,7 @@ import type { QualityTier, RealmConfig, RealmId } from '../../data/types.ts';
 import { BossDynamicBounds } from '../../game/camera/BossDynamicBounds.ts';
 import { CameraCollision } from '../../game/camera/CameraCollision.ts';
 import { ThirdPersonCamera } from '../../game/camera/ThirdPersonCamera.ts';
+import { CombatAudioManager } from '../../game/combat/CombatAudio.ts';
 import { CombatController, type SkillExecutionSpec } from '../../game/combat/CombatController.ts';
 import { CombatInput } from '../../game/combat/CombatInput.ts';
 import { getTargetBodyRadius } from '../../game/combat/CombatSoftLock.ts';
@@ -66,7 +67,8 @@ import { HeroProfileStore } from '../../game/rpg/HeroProfileStore.ts';
 import type { HeroProfileSnapshot, SkillId } from '../../game/rpg/HeroProfileTypes.ts';
 import { LocalSaveManager } from '../../game/save/LocalSaveManager.ts';
 import type { AssetManager, ReleaseScopeStats } from '../AssetManager.ts';
-import { RealmBgmPlayer } from '../audio/RealmBgmPlayer.ts';
+import type { AudioVolumeSettings } from '../audio/AudioBusSystem.ts';
+import { GlobalAudioSystem } from '../audio/GlobalAudioSystem.ts';
 import { CollisionWorld } from '../collision/CollisionWorld.ts';
 import type { DynamicActorCollider, MovementResolution, SurfaceType } from '../collision/types.ts';
 import { CameraManager, type CameraPreset } from './CameraManager.ts';
@@ -201,8 +203,7 @@ export class SceneLifecycle {
   private readonly assetManager: AssetManager;
   private readonly saveManager: LocalSaveManager;
   private readonly heroProfile: HeroProfileStore;
-  private readonly bgmPlayer = new RealmBgmPlayer();
-  private audioMuted = false;
+  private readonly audioSystem = new GlobalAudioSystem();
   private unsubscribeHeroProfile: (() => void) | null = null;
   private handlingHeroDeath = false;
 
@@ -501,7 +502,11 @@ export class SceneLifecycle {
         this.handleHeroDeathAndRespawn();
       },
     });
-    this.combatController.audio.setMuted(this.audioMuted);
+    if (this.combatController.audio instanceof CombatAudioManager) {
+      this.audioSystem.attachCombatAudio(this.combatController.audio);
+    } else {
+      this.combatController.audio.setMuted(this.audioSystem.isMuted());
+    }
     const initialRpgSnap = this.heroProfile.getSnapshot();
     this.combatController.setHeroStats(
       {
@@ -614,8 +619,8 @@ export class SceneLifecycle {
     this.gameRenderer.precompile(this.sceneManager.scene, this.cameraManager.camera);
     this.loadTimeMs = Math.round(performance.now() - t0);
     this.state = 'running';
-    this.bgmPlayer.setPaused(false);
-    this.bgmPlayer.playForRealm(realmConfig.id);
+    this.audioSystem.setPaused(false);
+    this.audioSystem.playForRealm(realmConfig.id);
     this.renderLoop.start();
     this.emitTelemetry();
   }
@@ -625,7 +630,7 @@ export class SceneLifecycle {
     this.state = 'paused';
     this.playerInput.clearAll();
     this.combatController?.resetStateOnly();
-    this.bgmPlayer.setPaused(true);
+    this.audioSystem.setPaused(true);
     this.renderLoop.pause();
     this.emitTelemetry();
   }
@@ -633,7 +638,7 @@ export class SceneLifecycle {
   resume(): void {
     if (this.state !== 'paused') return;
     this.state = 'running';
-    this.bgmPlayer.setPaused(false);
+    this.audioSystem.setPaused(false);
     this.renderLoop.resume();
     this.emitTelemetry();
   }
@@ -767,6 +772,7 @@ export class SceneLifecycle {
     this.heroProfile.respawnHeroFullHp(checkpoint.name);
     this.combatController?.resetHeroHp();
     this.combatController?.resetStateOnly();
+    this.audioSystem.onHeroRespawn();
 
     const ground = this.collisionWorld.sampleGround(
       checkpoint.position.x,
@@ -834,6 +840,8 @@ export class SceneLifecycle {
         { x: this.explorerPos.x, y: this.explorerPos.y + 1.9, z: this.explorerPos.z },
         1.0,
       );
+    } else if (!res.ok && res.reason && this.combatController) {
+      this.combatController.notifyEventMessage(res.reason);
     }
     this.emitTelemetry();
     return res.ok;
@@ -849,6 +857,8 @@ export class SceneLifecycle {
         { x: this.explorerPos.x, y: this.explorerPos.y + 1.9, z: this.explorerPos.z },
         1.0,
       );
+    } else if (!res.ok && res.reason && this.combatController) {
+      this.combatController.notifyEventMessage(res.reason);
     }
     this.emitTelemetry();
     return res.ok;
@@ -975,18 +985,27 @@ export class SceneLifecycle {
   }
 
   unlockAudio(): void {
-    this.combatController?.audio.unlock();
-    this.bgmPlayer.unlock();
+    this.audioSystem.unlock();
   }
 
   setAudioMuted(muted: boolean): void {
-    this.audioMuted = muted;
-    this.combatController?.audio.setMuted(muted);
-    this.bgmPlayer.setMuted(muted);
+    this.audioSystem.setMuted(muted);
   }
 
   isAudioMuted(): boolean {
-    return this.audioMuted;
+    return this.audioSystem.isMuted();
+  }
+
+  setAudioVolumes(patch: Partial<AudioVolumeSettings>): void {
+    this.audioSystem.setVolumes(patch);
+  }
+
+  getAudioVolumes(): Readonly<AudioVolumeSettings> {
+    return this.audioSystem.getVolumes();
+  }
+
+  getAudioSystem(): GlobalAudioSystem {
+    return this.audioSystem;
   }
 
   projectWorldPoint(x: number, y: number, z: number): { x: number; y: number; visible: boolean } {
@@ -1163,7 +1182,7 @@ export class SceneLifecycle {
     assets: ReleaseScopeStats;
   } | null {
     this.loadSeq += 1;
-    this.bgmPlayer.stop();
+    this.audioSystem.stopRealmAudio();
     this.cameraManager.applyQuality(this.qualityManager.getInfo());
     if (!this.activeRealm && !this.lightingManager && !this.environmentManager) {
       return null;
@@ -1210,6 +1229,7 @@ export class SceneLifecycle {
     this.lateRealmEnemyManager = null;
     this.unsubscribeHeroProfile?.();
     this.unsubscribeHeroProfile = null;
+    this.audioSystem.attachCombatAudio(null);
     this.combatController?.dispose();
     this.combatController = null;
     this.combatInput.reset();
@@ -1249,7 +1269,7 @@ export class SceneLifecycle {
     this.unsubscribeQuality = null;
 
     const report = this.unloadCurrentRealm();
-    this.bgmPlayer.dispose();
+    this.audioSystem.dispose();
     this.qualityManager.dispose();
     this.gameRenderer.dispose();
     this.telemetryListeners.clear();
@@ -1545,6 +1565,14 @@ export class SceneLifecycle {
     // 严格以真实存活状态与非 Awakening 判定 BOSS 战斗镜头（不使用包含 Awakening / 死亡消散的宽泛 isBossActive()）
     const hasActiveBossCombat =
       boss !== null && boss.isAlive() && boss.getAIState() !== 'Awakening';
+    const isBossTelegraphing =
+      hasActiveBossCombat && boss.getAttackSubPhase() === 'telegraph';
+    this.audioSystem.update(dtSec, {
+      hasActiveNormalCombat: !isHeroDead && hasActiveNormalCombat,
+      hasActiveBossCombat: !isHeroDead && hasActiveBossCombat,
+      isBossTelegraphing: !isHeroDead && isBossTelegraphing,
+      isFinisherActive: !isHeroDead && this.activeFinisherCinematic !== null,
+    });
 
     // 5. 更新第三人称跟随相机（含闪避响应、战斗镜头辅助、防穿模避障与动态三球避让）、动态阴影与环境
     this.combatCameraScratch.isDodging = playerIsDodging;
@@ -2324,13 +2352,13 @@ export class SceneLifecycle {
     this.combatController.feedback.spawnBossWaterRipple(anchorPos, 5.2, 0.7);
     this.combatController.audio.play('heavy_charge');
     this.combatController.notifyEventMessage(
-      `释放终结技「${spec.name}」· 5 秒星辉绝斩开启，敌群时间冻结！`,
+      `释放终结技「${spec.name}」· 4 秒星辉绝斩开启，敌群时间冻结！`,
     );
 
     this.activeFinisherCinematic = {
       spec,
       elapsedSec: 0,
-      durationSec: 5.0,
+      durationSec: 4.0,
       beatIndex: 0,
       anchorPos,
       heroOriginPos: { ...this.explorerPos },
@@ -2345,8 +2373,8 @@ export class SceneLifecycle {
 
     fin.elapsedSec = Math.min(fin.durationSec, fin.elapsedSec + dtSec);
 
-    // 10 段华丽星辉连招节拍（持续 5.0 秒，最后 5.0s 爆出总伤害）
-    const beatTimes = [0.22, 0.65, 1.08, 1.5, 1.92, 2.34, 2.76, 3.18, 3.65, 4.18] as const;
+    // 10 段华丽星辉连招节拍（持续 4.0 秒，最后 4.0s 爆出总伤害并附带 1 秒眩晕）
+    const beatTimes = [0.18, 0.52, 0.86, 1.2, 1.54, 1.88, 2.22, 2.56, 2.92, 3.34] as const;
     const beatAnims: readonly CombatAnimationState[] = [
       'Attack_1',
       'Attack_2',
@@ -2398,18 +2426,35 @@ export class SceneLifecycle {
           y: fin.anchorPos.y + 1.15 + (idx % 3) * 0.28,
           z: fin.anchorPos.z + (Math.cos(idx * 2.1) * 0.45),
         },
-        isHeavyBeat,
+        {
+          directionX: fin.anchorPos.x - nextPos.x,
+          directionZ: fin.anchorPos.z - nextPos.z,
+          type: 'finisher',
+          intensity: isHeavyBeat ? 1.25 : 0.92,
+        },
       );
       if (isHeavyBeat) {
         this.combatController.feedback.spawnBossWaterRipple(fin.anchorPos, 4.4 + idx * 0.18, 0.55);
-        this.combatController.audio.play('heavy_release', { isHeavy: true });
+        this.combatController.audio.play('heavy_release', {
+          isHeavy: true,
+          isFinisher: true,
+          priority: 'critical',
+        });
       } else {
-        this.combatController.audio.play('sword_light', { comboStep: (idx % 3) + 1, isHeavy: false });
+        this.combatController.audio.play('sword_light', {
+          comboStep: (idx % 3) + 1,
+          isHeavy: false,
+          isFinisher: true,
+        });
       }
-      this.combatController.audio.play('sword_hit', { comboStep: 3, isHeavy: isHeavyBeat });
+      this.combatController.audio.play('sword_hit', {
+        comboStep: 3,
+        isHeavy: isHeavyBeat,
+        isFinisher: true,
+        priority: isHeavyBeat ? 'critical' : 'high',
+      });
 
-      // 镜头打击微震（营造强烈连击爽感）
-      this.thirdPersonCamera.rotateBy((idx % 2 === 0 ? 1 : -1) * (isHeavyBeat ? 0.055 : 0.028), 0);
+      // CF-01A：已移除错误使用 rotateBy 模拟震屏的做法（避免永久偏移 desiredYaw 并误触手动旋转冷却）；独立震屏通道留待 CF-01B 接入。
 
       // 连击期间仅显示连斩段数，最后 5 秒终结时才一次性弹出巨额伤害值
       this.combatController.feedback.addPopup(
@@ -2426,16 +2471,16 @@ export class SceneLifecycle {
 
     // 持续驱动华丽连招骨骼挥砍姿态
     const activeBeatIdx = Math.max(0, Math.min(beatAnims.length - 1, fin.beatIndex - 1));
-    const localProgress = (fin.elapsedSec * 2.3) % 1;
+    const localProgress = (fin.elapsedSec * 2.5) % 1;
     this.combatController.setCinematicAnimationOverride({
-      state: fin.elapsedSec >= 4.4 ? 'HeavyAttack' : beatAnims[activeBeatIdx],
+      state: fin.elapsedSec >= 3.52 ? 'HeavyAttack' : beatAnims[activeBeatIdx],
       progress: localProgress,
       phase: localProgress < 0.25 ? 'windup' : localProgress < 0.72 ? 'active' : 'recovery',
       phaseProgress: localProgress,
-      heavyChargeRatio: fin.elapsedSec >= 4.2 ? (fin.elapsedSec - 4.2) / 0.8 : 0,
+      heavyChargeRatio: fin.elapsedSec >= 3.36 ? (fin.elapsedSec - 3.36) / 0.64 : 0,
     });
 
-    // 第 5.0 秒：释放终结星辉裁决斩，结算巨额必定暴击伤害并恢复全部怪物活动
+    // 第 4.0 秒：释放终结星辉裁决斩，结算巨额必定暴击伤害、施加 1 秒眩晕并恢复全部怪物活动
     if (fin.elapsedSec >= fin.durationSec && !fin.finalBurstDealt) {
       fin.finalBurstDealt = true;
 
@@ -2471,14 +2516,24 @@ export class SceneLifecycle {
       this.combatController.feedback.spawnSwordSlash('HeavyAttack', finalHeroPos, finalFaceYaw);
       this.combatController.feedback.spawnSwordSlash('Attack_3', finalHeroPos, finalFaceYaw + Math.PI * 0.5);
       this.combatController.feedback.spawnBossWaterRipple(fin.anchorPos, 7.6, 0.78);
-      this.combatController.audio.play('heavy_release', { isHeavy: true });
-      this.combatController.audio.play('sword_hit', { comboStep: 3, isHeavy: true });
+      this.combatController.audio.play('heavy_release', {
+        isHeavy: true,
+        isFinisher: true,
+        priority: 'critical',
+      });
+      this.combatController.audio.play('sword_hit', {
+        comboStep: 3,
+        isHeavy: true,
+        isFinisher: true,
+        priority: 'critical',
+      });
 
       const finalSpec: SkillExecutionSpec = {
         ...fin.spec,
         range: Math.max(fin.spec.range + 4.5, 10.5),
         arcDegrees: 360,
         guaranteedCrit: true,
+        stunSec: fin.spec.stunSec && fin.spec.stunSec > 0 ? fin.spec.stunSec : 1.0,
       };
       this.combatController.executeSkill(
         finalSpec,
@@ -2633,6 +2688,7 @@ export class SceneLifecycle {
       };
 
       // 主角被击败后，所有存活怪物脱战归位，所有 BOSS 血量立即回满并重置战斗阶段
+      this.audioSystem.onHeroDeath();
       this.resetAllEnemiesAndBossesForHeroDefeat();
       this.combatController?.notifyEventMessage(
         `你已被击败，点击复活返回最近检查点「${nearestCheckpoint.name}」`,

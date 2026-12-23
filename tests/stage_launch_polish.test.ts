@@ -80,13 +80,14 @@ describe('Launch Polish 11项核心验收回归测试', () => {
     }
   });
 
-  it('4. 技能 2 突刺已去除眩晕，技能 3 坚毅为 90% 减伤且每级减少 3 秒冷却', () => {
+  it('4. 技能 2 突刺冷却 20 秒且初始眩晕 1.5 秒（每级 +0.1 秒），技能 3 坚毅为 50% 减伤且每级减少 3 秒冷却', () => {
     const thrust = HERO_SKILLS.find((s) => s.id === 'skill_azure_thrust')!;
     const fortitude = HERO_SKILLS.find((s) => s.id === 'skill_fortitude')!;
     expect(thrust.name).toBe('突刺');
-    expect(thrust.baseStunSec ?? 0).toBe(0);
-    expect(thrust.stunSecPerRank ?? 0).toBe(0);
-    expect(fortitude.buffValue).toBeCloseTo(0.9, 4);
+    expect(thrust.cooldownSec).toBe(20);
+    expect(thrust.baseStunSec).toBeCloseTo(1.5, 4);
+    expect(thrust.stunSecPerRank).toBeCloseTo(0.1, 4);
+    expect(fortitude.buffValue).toBeCloseTo(0.5, 4);
     expect(fortitude.cooldownReductionPerRankSec).toBe(3);
   });
 
@@ -339,13 +340,13 @@ describe('Launch Polish 11项核心验收回归测试', () => {
     expect(S05_ROSTER.length).toBe(34);
   });
 
-  it('10. 攻击/防御 +30% 增益药水售价均为 150 金币，使用后提供倒计时与属性增益', () => {
-    const atkPotion = POTION_BY_ID['potion_atk_boost'];
-    const defPotion = POTION_BY_ID['potion_def_boost'];
-    expect(atkPotion.buyPrice).toBe(150);
-    expect(atkPotion.value).toBeCloseTo(0.3, 4);
-    expect(defPotion.buyPrice).toBe(150);
-    expect(defPotion.value).toBeCloseTo(0.3, 4);
+  it('10. 药水仅保留回复 HP 类，苍穹圣辉神药等全部药水均可购买并通过快捷喝药无缝使用', () => {
+    const supremePotion = POTION_BY_ID['potion_hp_supreme'];
+    expect(supremePotion).toBeDefined();
+    expect(supremePotion.effect).toBe('heal');
+    expect(supremePotion.value).toBe(1150);
+    expect(POTION_BY_ID['potion_atk_boost']).toBeUndefined();
+    expect(POTION_BY_ID['potion_def_boost']).toBeUndefined();
 
     const save = new LocalSaveManager(createMemoryStorage());
     const profile = new HeroProfileStore(save);
@@ -356,21 +357,31 @@ describe('Launch Polish 11项核心验收回归测试', () => {
       entityName: '深湖巨鳄',
       tier: 'boss',
     });
-    expect(profile.buyPotion('potion_atk_boost', 1).ok).toBe(true);
-    expect(profile.buyPotion('potion_def_boost', 1).ok).toBe(true);
-    expect(profile.usePotion('potion_atk_boost').ok).toBe(true);
-    for (let i = 0; i < 30; i += 1) {
-      profile.tickTimers(0.1);
+    profile.settleKillReward({
+      entityId: 'waterfall_water_wyrm',
+      speciesOrBossId: 'waterfall_water_wyrm',
+      realmId: 'whisper_meadow',
+      entityName: '沧渊水蛟',
+      tier: 'boss',
+    });
+    // 清空初始小药水，仅购买苍穹圣辉神药验证快捷喝药无缝识别
+    const initCount = profile.getSnapshot().potions['potion_hp_small'] ?? 0;
+    for (let i = 0; i < initCount; i += 1) {
+      profile.syncCurrentHp(Math.max(1, profile.getSnapshot().maxHp - 20));
+      profile.usePotion('potion_hp_small');
+      for (let t = 0; t < 160; t += 1) {
+        profile.tickTimers(0.1);
+      }
     }
-    expect(profile.usePotion('potion_def_boost').ok).toBe(true);
-
-    const buffs = profile.getSnapshot().activeBuffs;
-    expect(buffs.length).toBe(2);
-    expect(buffs.find((b) => b.kind === 'attack_boost')?.remainingSec).toBeCloseTo(27.0, 1);
-    expect(buffs.find((b) => b.kind === 'defense_boost')?.remainingSec).toBeCloseTo(30.0, 1);
+    expect(profile.buyPotion('potion_hp_supreme', 1).ok).toBe(true);
+    profile.syncCurrentHp(Math.max(1, profile.getSnapshot().maxHp - 100));
+    const quickRes = profile.useBestHealPotion();
+    expect(quickRes.ok).toBe(true);
+    expect(quickRes.healedAmount).toBeGreaterThan(0);
+    expect(profile.getSnapshot().potions['potion_hp_supreme'] ?? 0).toBe(0);
   });
 
-  it('11. 普通与精英怪物不再掉落装备且金币提升 150%、经验值提升 100%', () => {
+  it('11. 普通与精英怪物不再掉落装备且权威金币/V1 成长经验表结算一致', () => {
     for (const [key, spec] of Object.entries(RPG_ENEMY_REWARD_TABLE)) {
       if (spec.isBoss) {
         expect(spec.drops.length).toBe(2);
@@ -378,15 +389,15 @@ describe('Launch Polish 11项核心验收回归测试', () => {
         expect(spec.drops, `Non-boss ${key} should not drop equipment`).toEqual([]);
       }
     }
-    // 校验典型怪物金币(+150%)与经验(+100%)
-    expect(RPG_ENEMY_REWARD_TABLE['S01-MON-001'].goldReward).toBe(40);
-    expect(RPG_ENEMY_REWARD_TABLE['S01-MON-001'].xpReward).toBe(28);
-    expect(RPG_ENEMY_REWARD_TABLE['S01-ELITE-001'].goldReward).toBe(115);
-    expect(RPG_ENEMY_REWARD_TABLE['S01-ELITE-001'].xpReward).toBe(78);
-    expect(RPG_ENEMY_REWARD_TABLE['deep_lake_croc'].goldReward).toBe(450);
-    expect(RPG_ENEMY_REWARD_TABLE['deep_lake_croc'].xpReward).toBe(260);
-    expect(RPG_ENEMY_REWARD_TABLE['glacier_yeti_lord'].goldReward).toBe(2400);
-    expect(RPG_ENEMY_REWARD_TABLE['glacier_yeti_lord'].xpReward).toBe(3950);
+    // 校验典型怪物金币与 V1 成长曲线经验
+    expect(RPG_ENEMY_REWARD_TABLE['S01-MON-001'].goldReward).toBe(20);
+    expect(RPG_ENEMY_REWARD_TABLE['S01-MON-001'].xpReward).toBe(38);
+    expect(RPG_ENEMY_REWARD_TABLE['S01-ELITE-001'].goldReward).toBe(58);
+    expect(RPG_ENEMY_REWARD_TABLE['S01-ELITE-001'].xpReward).toBe(111);
+    expect(RPG_ENEMY_REWARD_TABLE['deep_lake_croc'].goldReward).toBe(225);
+    expect(RPG_ENEMY_REWARD_TABLE['deep_lake_croc'].xpReward).toBe(550);
+    expect(RPG_ENEMY_REWARD_TABLE['glacier_yeti_lord'].goldReward).toBe(1200);
+    expect(RPG_ENEMY_REWARD_TABLE['glacier_yeti_lord'].xpReward).toBe(13350);
 
     const save = new LocalSaveManager(createMemoryStorage());
     const profile = new HeroProfileStore(save);
@@ -399,8 +410,8 @@ describe('Launch Polish 11项核心验收回归测试', () => {
       rng: () => 0.0,
     });
     expect(eliteReward.droppedItemIds).toEqual([]);
-    expect(eliteReward.goldGained).toBe(115);
-    expect(eliteReward.xpGained).toBe(78);
+    expect(eliteReward.goldGained).toBe(58);
+    expect(eliteReward.xpGained).toBe(111);
   });
 
   it('12. 后期关卡（S02-S05）BOSS防御提升、阶段护甲减伤与环境伤害递增生效', () => {

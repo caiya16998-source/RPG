@@ -1,8 +1,14 @@
-import { getHeroLevelEntry, HERO_RULES, HERO_SKILLS } from '../../data/hero.data.ts';
+import {
+  getHeroLevelEntry,
+  HERO_RULES,
+  HERO_SKILLS,
+  HERO_XP_CURVE_VERSION,
+} from '../../data/hero.data.ts';
 import {
   EQUIPMENT_BY_ID,
   LAKE_SHOP_ITEM_IDS,
   POTION_BY_ID,
+  POTION_CATALOG,
   REALM_SHOP_ITEM_IDS,
 } from '../../data/items.data.ts';
 import {
@@ -25,6 +31,7 @@ import type {
   SkillRuntimeStatus,
 } from './HeroProfileTypes.ts';
 import { computeHeroStats } from './HeroStatCalculator.ts';
+import { computeLegacyXpCurveMigration } from './XpCurveMigration.ts';
 
 const MAX_RECENT_TOASTS = 6;
 const SKILL_BY_ID = Object.fromEntries(HERO_SKILLS.map((s) => [s.id, s]));
@@ -87,6 +94,7 @@ export class HeroProfileStore {
   private totalKills = 0;
   private totalBossKills = 0;
   private nextInstanceSeq = 1;
+  private xpCurveVersion: number = HERO_XP_CURVE_VERSION;
   private nextToastId = 1;
   private recentToasts: RpgToastEvent[] = [];
   private cachedSnapshot: HeroProfileSnapshot | null = null;
@@ -825,68 +833,51 @@ export class HeroProfileStore {
     }
 
     const stats = this.getComputedStats();
-    if (def.effect === 'heal') {
-      if (this.currentHp >= stats.total.maxHp) {
-        return { ok: false, reason: '当前生命值已满', potionId, healedAmount: 0 };
-      }
-      const prevHp = this.currentHp;
-      this.currentHp = Math.min(stats.total.maxHp, this.currentHp + def.value);
-      const healedAmount = this.currentHp - prevHp;
-      this.potions[potionId] = count - 1;
-      if (this.potions[potionId] <= 0) delete this.potions[potionId];
-      this.potionCooldownRemainingSec = RPG_COMBAT_RULES.potionCooldownSec;
-      this.pushToast('potion', `饮用 ${def.name}`, `恢复 +${healedAmount} 生命值`);
-      this.persist();
-      this.emit();
-      return { ok: true, potionId, healedAmount };
+    if (def.effect !== 'heal') {
+      return { ok: false, reason: '该药水已停用，仅支持生命恢复药水', potionId, healedAmount: 0 };
     }
-
-    // attack_boost / defense_boost
-    const buff: ActiveBuffState = {
-      kind: def.effect,
-      name: def.name,
-      multiplierBonus: def.value,
-      remainingSec: def.durationSec,
-      durationSec: def.durationSec,
-    };
-    this.activeBuffs = [
-      ...this.activeBuffs.filter((b) => b.kind !== buff.kind),
-      buff,
-    ];
+    if (this.currentHp >= stats.total.maxHp) {
+      return { ok: false, reason: '当前生命值已满', potionId, healedAmount: 0 };
+    }
+    const prevHp = this.currentHp;
+    this.currentHp = Math.min(stats.total.maxHp, this.currentHp + def.value);
+    const healedAmount = this.currentHp - prevHp;
     this.potions[potionId] = count - 1;
     if (this.potions[potionId] <= 0) delete this.potions[potionId];
     this.potionCooldownRemainingSec = RPG_COMBAT_RULES.potionCooldownSec;
-    this.pushToast(
-      'potion',
-      `饮用 ${def.name}`,
-      `${def.effect === 'attack_boost' ? `攻击力 +${Math.round(def.value * 100)}%` : `防御力 +${Math.round(def.value * 100)}%`}（持续 ${def.durationSec}s）`,
-    );
+    this.pushToast('potion', `饮用 ${def.name}`, `恢复 +${healedAmount} 生命值`);
     this.persist();
     this.emit();
-    return { ok: true, potionId, healedAmount: 0, appliedBuff: buff };
+    return { ok: true, potionId, healedAmount };
   }
 
-  /** 一键使用背包里最合适的一瓶生命药水（快捷键 F / 手机快捷回血） */
+  /** 一键使用背包里最合适的一瓶生命药水（快捷键 F / 手机快捷回血，自动覆盖全部回复药水） */
   useBestHealPotion(): PotionUseResult {
-    const healOrder = [
-      'potion_hp_supreme',
-      'potion_hp_grand',
-      'potion_hp_large',
-      'potion_hp_medium',
-      'potion_hp_small',
-    ];
+    const healOrder = POTION_CATALOG.filter((p) => p.effect === 'heal')
+      .slice()
+      .sort((a, b) => b.value - a.value)
+      .map((p) => p.id);
+    const fallbackId = healOrder[healOrder.length - 1] ?? 'potion_hp_small';
+    const available = healOrder.filter((id) => (this.potions[id] ?? 0) > 0);
+    if (available.length === 0) {
+      return { ok: false, reason: '背包内暂无生命药水，请前往商店补给', potionId: fallbackId, healedAmount: 0 };
+    }
+    if (this.potionCooldownRemainingSec > 0.001) {
+      return {
+        ok: false,
+        reason: `药水冷却中（${this.potionCooldownRemainingSec.toFixed(1)}s）`,
+        potionId: available[0],
+        healedAmount: 0,
+      };
+    }
+
     const stats = this.getComputedStats();
     const missingHp = Math.max(0, stats.total.maxHp - this.currentHp);
     if (missingHp <= 0) {
-      return { ok: false, reason: '当前生命值已满', potionId: 'potion_hp_small', healedAmount: 0 };
+      return { ok: false, reason: '当前生命值已满', potionId: available[0], healedAmount: 0 };
     }
 
-    // 优先挑选不严重溢出且能尽量回满的血瓶
-    const available = healOrder.filter((id) => (this.potions[id] ?? 0) > 0);
-    if (available.length === 0) {
-      return { ok: false, reason: '背包内暂无生命药水，请前往商店补给', potionId: 'potion_hp_small', healedAmount: 0 };
-    }
-
+    // 优先挑选不严重溢出且能尽量回满的血瓶；若仅持有高阶神药（如苍穹圣辉神药）也能无缝使用
     let chosen = available[available.length - 1];
     for (let i = available.length - 1; i >= 0; i -= 1) {
       const id = available[i];
@@ -997,6 +988,7 @@ export class HeroProfileStore {
       totalKills: this.totalKills,
       totalBossKills: this.totalBossKills,
       nextInstanceSeq: this.nextInstanceSeq,
+      xpCurveVersion: this.xpCurveVersion,
     };
   }
 
@@ -1053,10 +1045,53 @@ export class HeroProfileStore {
       this.equipmentBag.length + 1,
       Math.floor(data.nextInstanceSeq || 1),
     );
+    this.xpCurveVersion =
+      typeof data.xpCurveVersion === 'number' && Number.isFinite(data.xpCurveVersion)
+        ? Math.floor(data.xpCurveVersion)
+        : 0;
 
     const computed = this.getComputedStats();
     const rawHp = typeof data.currentHp === 'number' && Number.isFinite(data.currentHp) ? data.currentHp : computed.total.maxHp;
     this.currentHp = rawHp <= 0 ? computed.total.maxHp : Math.min(computed.total.maxHp, Math.round(rawHp));
+
+    // 老存档一次性经验曲线自动补正（严格幂等，仅触发一次）
+    const migration = computeLegacyXpCurveMigration(
+      data,
+      this.saveManager?.getSnapshot() ?? null,
+    );
+    if (migration.applied) {
+      this.xpCurveVersion = migration.targetCurveVersion;
+      if (migration.hadProgress) {
+        this.level = migration.levelAfter;
+        this.xp = migration.xpAfter;
+        this.skillPoints += migration.skillPointsGained;
+        const newlyUnlocked = this.initDefaultSkillsForLevel(this.level);
+        if (migration.levelsGained > 0) {
+          this.currentHp = this.getComputedStats().total.maxHp;
+        }
+        if (migration.xpBackfilled > 0 || migration.levelsGained > 0) {
+          const unlockNames = newlyUnlocked
+            .map((id) => SKILL_BY_ID[id]?.name)
+            .filter(Boolean)
+            .join('、');
+          const xpText =
+            migration.xpBackfilled > 0
+              ? `补发 +${migration.xpBackfilled.toLocaleString('en-US')} 经验`
+              : '已按新成长表同步等级';
+          const levelText =
+            migration.levelsGained > 0
+              ? `等级提升至 Lv.${this.level}（+${migration.skillPointsGained} 技能点）`
+              : `当前 Lv.${this.level}`;
+          this.pushToast(
+            migration.levelsGained > 0 ? 'level_up' : 'info',
+            '经验曲线已优化 · 老存档补正完成',
+            `${xpText}，${levelText}${unlockNames ? `，解锁技能：${unlockNames}` : ''}`,
+          );
+        }
+      }
+      this.persist();
+    }
+
     this.cachedSnapshot = null;
   }
 
@@ -1102,6 +1137,7 @@ export class HeroProfileStore {
     this.totalKills = 0;
     this.totalBossKills = 0;
     this.nextInstanceSeq = 1;
+    this.xpCurveVersion = HERO_XP_CURVE_VERSION;
     this.recentToasts = [];
     this.currentHp = getHeroLevelEntry(HERO_RULES.startingLevel).baseStats.maxHp;
     this.cachedSnapshot = null;

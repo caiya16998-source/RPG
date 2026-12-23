@@ -147,8 +147,20 @@ export class S04BossManager {
     combatController: CombatController,
   ): void {
     if (this.disposed || !this.boss) return;
+    const prevState = this.boss.getAIState();
+    const prevPhase = this.boss.getPhase();
     this.boss.stepAI({ dtSec, elapsedSec, playerPos, playerFacingYaw, collisionWorld, combatController });
-    this.modelHandle?.applyPose(this.boss.getVisualPose(), dtSec);
+    const nextState = this.boss.getAIState();
+    const nextPhase = this.boss.getPhase();
+    const rx =
+      nextState === 'Dead' ||
+      nextState === 'Dormant' ||
+      nextState === 'PhaseTransition' ||
+      prevPhase !== nextPhase ||
+      prevState === 'PhaseTransition'
+        ? (combatController.hitReactions.resetTarget(this.boss.id), null)
+        : combatController.hitReactions.updateTarget(this.boss.id, dtSec);
+    this.modelHandle?.applyPose(this.boss.getVisualPose(), dtSec, rx);
   }
 
   resolvePlayerBodySeparation(
@@ -177,7 +189,8 @@ export class S04BossManager {
   handlePlayerDeathRespawn(collisionWorld?: CollisionWorld | null): void {
     if (this.disposed || !this.boss || this.permanentlyDefeated) return;
     this.boss.resetFullHpAndPhase(collisionWorld);
-    this.modelHandle?.applyPose(this.boss.getVisualPose(), 0);
+    this.combatController?.hitReactions.resetTarget(this.boss.id);
+    this.modelHandle?.applyPose(this.boss.getVisualPose(), 0, null);
   }
 
   applyQuality(info: QualityRuntimeInfo): void { this.modelHandle?.applyQuality(info); }

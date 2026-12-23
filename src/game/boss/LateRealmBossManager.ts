@@ -162,7 +162,8 @@ export class LateRealmBossManager {
   handlePlayerDeathRespawn(collisionWorld?: CollisionWorld | null): void {
     if (this.disposed || !this.boss || this.permanentlyDefeated) return;
     this.boss.resetFullHpAndPhase(collisionWorld);
-    this.modelHandle?.applyPose(this.boss.getVisualPose(), 0);
+    this.combatController?.hitReactions.resetTarget(this.boss.id);
+    this.modelHandle?.applyPose(this.boss.getVisualPose(), 0, null);
   }
 
   update(
@@ -174,6 +175,7 @@ export class LateRealmBossManager {
     combatController: CombatController,
   ): void {
     if (this.disposed || !this.boss) return;
+    const prevState = this.boss.getAIState();
     this.boss.stepAI({
       dtSec,
       elapsedSec,
@@ -182,7 +184,15 @@ export class LateRealmBossManager {
       collisionWorld,
       combatController,
     });
-    this.modelHandle?.applyPose(this.boss.getVisualPose(), dtSec);
+    const nextState = this.boss.getAIState();
+    const rx =
+      nextState === 'Dead' ||
+      nextState === 'Dormant' ||
+      nextState === 'PhaseTransition' ||
+      prevState === 'PhaseTransition'
+        ? (combatController.hitReactions.resetTarget(this.boss.id), null)
+        : combatController.hitReactions.updateTarget(this.boss.id, dtSec);
+    this.modelHandle?.applyPose(this.boss.getVisualPose(), dtSec, rx);
   }
 
   resolvePlayerBodySeparation(

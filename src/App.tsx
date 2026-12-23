@@ -240,7 +240,23 @@ function FoundationShell() {
 
   const handleUpdateSettings = (patch: Partial<GameUserSettings>) => {
     setUserSettings((prev) => {
-      const next: GameUserSettings = { ...prev, ...patch };
+      const nextAudioMuted =
+        typeof patch.audioMuted === 'boolean'
+          ? patch.audioMuted
+          : typeof patch.audioVolumes?.muted === 'boolean'
+            ? patch.audioVolumes.muted
+            : prev.audioMuted;
+      const nextAudioVolumes = patch.audioVolumes
+        ? { ...prev.audioVolumes, ...patch.audioVolumes, muted: nextAudioMuted }
+        : prev.audioVolumes
+          ? { ...prev.audioVolumes, muted: nextAudioMuted }
+          : undefined;
+      const next: GameUserSettings = {
+        ...prev,
+        ...patch,
+        audioMuted: nextAudioMuted,
+        ...(nextAudioVolumes ? { audioVolumes: nextAudioVolumes } : {}),
+      };
       saveGameUserSettings(next);
       return next;
     });
@@ -398,6 +414,7 @@ function FoundationShell() {
             heroProfile={heroProfileRef.current}
             realmId={activeWorldRealmId}
             initialAudioMuted={userSettings.audioMuted}
+            initialAudioVolumes={userSettings.audioVolumes}
             initialQualityTier={userSettings.qualityTier}
             forceLandscapeRotated={landscape.isForceRotated}
             isTouchDevice={landscape.isTouchDevice}

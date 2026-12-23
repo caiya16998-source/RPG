@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { AssetManager, LoadedModelAsset } from '../../engine/AssetManager.ts';
 import type { QualityRuntimeInfo } from '../../engine/rendering/QualityManager.ts';
+import type { MonsterHitReactionSnapshot } from '../combat/MonsterHitReaction.ts';
 
 export const DEEP_LAKE_CROC_ASSET_KEY = 'boss_deep_lake_croc';
 export const DEEP_LAKE_CROC_PROCEDURAL_KEY = 'procedural_deep_lake_croc';
@@ -47,7 +48,11 @@ export interface DeepLakeCrocModelHandle {
   readonly isTemporaryProceduralAsset: boolean;
   readonly triangleCount: number;
   readonly boneCount: number;
-  applyPose(pose: CrocAnimationPose, dtSec?: number): void;
+  applyPose(
+    pose: CrocAnimationPose,
+    dtSec?: number,
+    hitReaction?: MonsterHitReactionSnapshot | null,
+  ): void;
   setVisible(visible: boolean): void;
   applyQuality(info: QualityRuntimeInfo): void;
   dispose(): void;
@@ -541,8 +546,12 @@ export function createDeepLakeCrocModelHandle(
   root.userData.isTemporaryProceduralAsset = loaded.source === 'procedural';
   root.userData.replaceableByGlb = DEEP_LAKE_CROC_GLB_PATH;
 
+  // 独立局部加性受击节点（兼容程序化 SkinnedMesh 与未来 GLB AnimationMixer，不污染 root 世界位姿）
+  const hitReactPivot = new THREE.Group();
+  hitReactPivot.name = 'deep_lake_croc_hit_react_pivot';
   const modelNode = loaded.scene;
-  root.add(modelNode);
+  hitReactPivot.add(modelNode);
+  root.add(hitReactPivot);
 
   let skinnedMesh: THREE.SkinnedMesh | null = null;
   let sharedMaterial: THREE.MeshStandardMaterial | null = null;
@@ -605,7 +614,11 @@ export function createDeepLakeCrocModelHandle(
     triangleCount,
     boneCount: bones.length,
 
-    applyPose(pose: CrocAnimationPose, dtSec = 0): void {
+    applyPose(
+      pose: CrocAnimationPose,
+      dtSec = 0,
+      hitReaction?: MonsterHitReactionSnapshot | null,
+    ): void {
       if (disposed) return;
 
       root.visible = pose.visible;
@@ -614,6 +627,25 @@ export function createDeepLakeCrocModelHandle(
       root.position.set(pose.posX, pose.posY + pose.bodyRiseOffset, pose.posZ);
       root.rotation.set(pose.pitch, pose.yaw, pose.roll, 'YXZ');
       root.scale.setScalar(Math.max(0.01, pose.scale));
+
+      // 计算当前帧局部加性受击视觉反馈（严格从零基线重算，绝不跨帧累积）
+      let rPitch = 0;
+      let rRoll = 0;
+      let rSquashY = 1;
+      let rStretchXZ = 1;
+      if (hitReaction && hitReaction.active) {
+        const c = Math.cos(pose.yaw);
+        const s = Math.sin(pose.yaw);
+        const localPitch = hitReaction.tiltPitchRad * c - hitReaction.tiltRollRad * s;
+        const localRoll = hitReaction.tiltPitchRad * s + hitReaction.tiltRollRad * c;
+        rPitch = localPitch * 0.9;
+        rRoll = localRoll * 1.0;
+        rSquashY = 1 + (hitReaction.squashY - 1) * 0.9;
+        rStretchXZ = 1 + (hitReaction.stretchXZ - 1) * 0.9;
+      }
+      hitReactPivot.position.set(0, 0, 0);
+      hitReactPivot.rotation.set(rPitch, 0, rRoll);
+      hitReactPivot.scale.set(rStretchXZ, rSquashY, rStretchXZ);
 
       if (mixer && dtSec > 0) {
         mixer.update(dtSec);
@@ -640,7 +672,7 @@ export function createDeepLakeCrocModelHandle(
         bones[BONE_INDEX.torso].position.y += Math.abs(stride) * 0.04;
         bones[BONE_INDEX.torso].position.z += bodyFwd;
         bones[BONE_INDEX.torso].rotation.y += sway + torsoYaw;
-        bones[BONE_INDEX.torso].rotation.z += sway * 0.45;
+        bones[BONE_INDEX.torso].rotation.z += sway * 0.45 + rRoll * 0.55;
 
         // 胸腔蓄力/怒吼抬升或聚水俯压
         bones[BONE_INDEX.chest].rotation.x += -pose.chestLiftRad;
@@ -676,19 +708,25 @@ export function createDeepLakeCrocModelHandle(
       }
 
       if (sharedMaterial) {
-        // 优先级：受击高亮 > 招式蓄力警示 > 狂暴湖蓝能量微光
-        if (pose.hitFlashIntensity > 0.02) {
-          _emissiveTarget.setHex(0xffe09a);
-          sharedMaterial.emissive.copy(_emissiveTarget);
-          sharedMaterial.emissiveIntensity = Math.min(0.65, pose.hitFlashIntensity * 0.65);
-        } else if (pose.telegraphIntensity > 0.02) {
+        // 优先级保护：招式蓄力预警 > 狂暴阶段光（保留色相仅允许极轻微受击提亮）> 普通受击闪光
+        if (pose.telegraphIntensity > 0.02) {
           _emissiveTarget.setHex(pose.telegraphTintHex || 0xf59e0b);
           sharedMaterial.emissive.copy(_emissiveTarget);
-          sharedMaterial.emissiveIntensity = Math.min(0.55, pose.telegraphIntensity * 0.5);
+          sharedMaterial.emissiveIntensity = Math.min(
+            0.62,
+            pose.telegraphIntensity * 0.5 + pose.hitFlashIntensity * 0.12,
+          );
         } else if (pose.enrageIntensity > 0.02) {
           _emissiveTarget.setHex(0x0ea5e9);
           sharedMaterial.emissive.copy(_emissiveTarget);
-          sharedMaterial.emissiveIntensity = Math.min(0.42, pose.enrageIntensity * 0.36);
+          sharedMaterial.emissiveIntensity = Math.min(
+            0.52,
+            pose.enrageIntensity * 0.36 + pose.hitFlashIntensity * 0.16,
+          );
+        } else if (pose.hitFlashIntensity > 0.02) {
+          _emissiveTarget.setHex(0xffe09a);
+          sharedMaterial.emissive.copy(_emissiveTarget);
+          sharedMaterial.emissiveIntensity = Math.min(0.65, pose.hitFlashIntensity * 0.65);
         } else {
           sharedMaterial.emissive.setHex(0x000000);
           sharedMaterial.emissiveIntensity = 0;

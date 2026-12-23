@@ -336,6 +336,10 @@ export class LakeBubbleSprite implements CombatTarget {
     // 已取消怪物失衡状态：仅在非眩晕时播放短暂受击硬直
     if (this.aiState !== 'Stagger') {
       if (this.aiState === 'Attack' && this.attackSubPhase !== 'active') {
+        this.attackCooldownSec = Math.max(
+          this.attackCooldownSec,
+          LAKE_BUBBLE_SPRITE_AI_CONFIG.attackCooldownSec,
+        );
         this.cancelActiveAttack();
         this.transitionTo('HitReact');
       } else if (this.aiState !== 'Attack') {
@@ -347,11 +351,12 @@ export class LakeBubbleSprite implements CombatTarget {
 
   applyStun(durationSec: number): boolean {
     if (!this.isAlive() || durationSec <= 0) return false;
+    const cfg = LAKE_BUBBLE_SPRITE_AI_CONFIG;
+    const currentDur = this.stunOverrideSec > 0 ? this.stunOverrideSec : cfg.staggerSec;
     const remaining =
-      this.aiState === 'Stagger'
-        ? Math.max(0, Math.max(LAKE_BUBBLE_SPRITE_AI_CONFIG.staggerSec, this.stunOverrideSec) - this.stateElapsedSec)
-        : 0;
+      this.aiState === 'Stagger' ? Math.max(0, currentDur - this.stateElapsedSec) : 0;
     this.stunOverrideSec = Math.max(remaining, durationSec);
+    this.attackCooldownSec = Math.max(this.attackCooldownSec, cfg.attackCooldownSec);
     this.cancelActiveAttack();
     this.transitionTo('Stagger');
     this.updateVisualPose(0);
@@ -458,9 +463,10 @@ export class LakeBubbleSprite implements CombatTarget {
         }
         break;
       case 'Stagger': {
-        const stunDur = Math.max(cfg.staggerSec, this.stunOverrideSec);
+        const stunDur = this.stunOverrideSec > 0 ? this.stunOverrideSec : cfg.staggerSec;
         if (this.stateElapsedSec >= stunDur) {
           this.stunOverrideSec = 0;
+          this.attackCooldownSec = Math.max(this.attackCooldownSec, 0.85);
           this.resumeAfterStun(distToPlayer, distFromPatrolCenter, maxChaseDist);
         }
         break;

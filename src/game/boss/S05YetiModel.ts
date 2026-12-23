@@ -3,6 +3,7 @@ import type { S05BossAttackId } from '../../data/s05Enemies.data.ts';
 import type { AssetManager, LoadedModelAsset } from '../../engine/AssetManager.ts';
 import type { QualityRuntimeInfo } from '../../engine/rendering/QualityManager.ts';
 import type { BossAIState, BossAttackSubPhase } from './BossTypes.ts';
+import type { MonsterHitReactionSnapshot } from '../combat/MonsterHitReaction.ts';
 
 export const S05_YETI_ASSET_KEY = 'boss_glacier_yeti_lord' as const;
 export const S05_YETI_PROCEDURAL_KEY = 'procedural_glacier_yeti_lord' as const;
@@ -28,7 +29,11 @@ export interface YetiAnimationPose {
 export interface S05YetiModelHandle {
   readonly root: THREE.Group;
   readonly triangleCount: number;
-  applyPose(pose: YetiAnimationPose, dtSec: number): void;
+  applyPose(
+    pose: YetiAnimationPose,
+    dtSec: number,
+    hitReaction?: MonsterHitReactionSnapshot | null,
+  ): void;
   applyQuality(info: QualityRuntimeInfo): void;
   dispose(): void;
 }
@@ -272,7 +277,11 @@ export function createS05YetiModelHandle(loaded: LoadedModelAsset): S05YetiModel
     if (m.isMesh) allMeshes.push(m);
   });
 
-  const applyPose = (pose: YetiAnimationPose, _dtSec: number): void => {
+  const applyPose = (
+    pose: YetiAnimationPose,
+    _dtSec: number,
+    hitReaction?: MonsterHitReactionSnapshot | null,
+  ): void => {
     root.visible = pose.visible;
     if (!pose.visible) return;
 
@@ -350,9 +359,26 @@ export function createS05YetiModelHandle(loaded: LoadedModelAsset): S05YetiModel
       root.scale.setScalar(1);
     }
 
+    // 局部加性受击反馈（冰川巨灵王偏沉重胸腔震颤与压缩回弹）
+    let rPitch = 0;
+    let rRoll = 0;
+    let rSquashY = 1;
+    let rStretchXZ = 1;
+    if (hitReaction && hitReaction.active && pose.aiState !== 'Dead' && pose.aiState !== 'Dormant') {
+      const c = Math.cos(pose.yaw);
+      const s = Math.sin(pose.yaw);
+      const localPitch = hitReaction.tiltPitchRad * c - hitReaction.tiltRollRad * s;
+      const localRoll = hitReaction.tiltPitchRad * s + hitReaction.tiltRollRad * c;
+      rPitch = localPitch * 0.78;
+      rRoll = localRoll * 0.68;
+      rSquashY = 1 + (hitReaction.squashY - 1) * 0.88;
+      rStretchXZ = 1 + (hitReaction.stretchXZ - 1) * 0.88;
+    }
+
     if (bodyGroup) {
       bodyGroup.position.y = bodyY;
-      bodyGroup.rotation.x = bodyPitch;
+      bodyGroup.rotation.set(bodyPitch + rPitch, 0, rRoll);
+      bodyGroup.scale.set(rStretchXZ, rSquashY, rStretchXZ);
     }
     if (armL) armL.rotation.x = armLRotX;
     if (armR) armR.rotation.x = armRRotX;

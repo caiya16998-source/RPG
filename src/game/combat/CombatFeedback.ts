@@ -45,6 +45,94 @@ interface PooledVfxSlot {
   linearScale?: boolean;
   /** 预警脉冲频率（rad/s，>0 时在蓄力后段加强呼吸闪烁警示） */
   pulseSpeed?: number;
+  /** 施法者实体 ID（用于眩晕打断时精准清除对应怪物或 BOSS 的地面预警圈） */
+  ownerId?: string;
+  /** 实例片元模式（-1=新月弧带，3=锐利星芒/方向火花；缺省视为 -1） */
+  shapeMode?: -1 | 3;
+  /** 星芒火花主轴拉伸系数（>1 更细长锐利） */
+  sparkStretch?: number;
+  /** 星芒火花副十字轴权重 0..1 */
+  sparkCross?: number;
+  /** 星芒火花斜向星芒权重 0..1 */
+  sparkDiag?: number;
+}
+
+export type HitSparkType =
+  | 'light'
+  | 'heavy'
+  | 'shield_bash'
+  | 'thrust'
+  | 'finisher'
+  | 'crit';
+
+export interface HitImpactOptions {
+  /** 视觉火花主方向 X（无需预归一化；零向量/NaN/Infinity 自动安全回退） */
+  directionX?: number;
+  /** 视觉火花主方向 Z（无需预归一化；零向量/NaN/Infinity 自动安全回退） */
+  directionZ?: number;
+  /** 火花视觉分级类型 */
+  type?: HitSparkType;
+  /** 强度缩放（自动钳制在 [0.4, 1.5]） */
+  intensity?: number;
+}
+
+export interface NormalizedSparkDirection {
+  x: number;
+  z: number;
+  angle: number;
+  usedFallback: boolean;
+}
+
+/**
+ * 安全归一化火花视觉方向向量（纯数学，无物理法线语义）：
+ * 零向量、NaN、Infinity 或缺失输入时安全回退到 fallbackAngle。
+ */
+export function normalizeSparkDirection(
+  dx: number | undefined,
+  dz: number | undefined,
+  fallbackAngle: number,
+): NormalizedSparkDirection {
+  const safeFallback = Number.isFinite(fallbackAngle) ? fallbackAngle : 0;
+  if (
+    typeof dx === 'number' &&
+    typeof dz === 'number' &&
+    Number.isFinite(dx) &&
+    Number.isFinite(dz)
+  ) {
+    const lenSq = dx * dx + dz * dz;
+    if (lenSq > 1e-8 && Number.isFinite(lenSq)) {
+      const invLen = 1 / Math.sqrt(lenSq);
+      const nx = dx * invLen;
+      const nz = dz * invLen;
+      return {
+        x: nx,
+        z: nz,
+        angle: Math.atan2(nz, nx),
+        usedFallback: false,
+      };
+    }
+  }
+  return {
+    x: Math.cos(safeFallback),
+    z: Math.sin(safeFallback),
+    angle: safeFallback,
+    usedFallback: true,
+  };
+}
+
+export interface ActiveVfxSlotSnapshot {
+  kind: CombatVfxKind;
+  shapeMode: -1 | 3;
+  age: number;
+  duration: number;
+  velX: number;
+  velY: number;
+  velZ: number;
+  colorHex: number;
+  peakIntensity: number;
+  sparkStretch: number;
+  sparkCross: number;
+  sparkDiag: number;
 }
 
 const _dummyObj = new THREE.Object3D();
@@ -183,7 +271,7 @@ export class CombatFeedback {
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
-    mat.customProgramCacheKey = () => 'combat_feedback_unified_v1';
+    mat.customProgramCacheKey = () => 'combat_feedback_unified_v2';
     mat.onBeforeCompile = (shader) => {
       shader.vertexShader = shader.vertexShader
         .replace(
@@ -262,7 +350,7 @@ if (cfMode < -0.5) {
     float brightRim = smoothstep(0.955, 0.986, cfDist) * (1.0 - smoothstep(0.992, 1.008, cfDist));
     float innerGlow = (1.0 - smoothstep(innerNorm - 0.06, innerNorm + 0.06, cfDist)) * step(max(0.0, innerNorm - 0.10), cfDist) * 0.35;
     lum = bandMask * (0.42 + 0.68 * brightRim + 0.25 * pulseBoost) + innerGlow * (0.5 + 0.5 * pulseBoost);
-  } else {
+  } else if (cfMode < 2.5) {
     // 2 = 深湖水浪 ±1.15m 窄核心危险亮带（严格对应 [innerNorm, outerNorm]，亮芯位于 coreNorm）
     float widthHalf = max(0.025, (outerNorm - innerNorm) * 0.5);
     float inBand = smoothstep(innerNorm - 0.015, innerNorm + 0.015, cfDist) * (1.0 - smoothstep(outerNorm - 0.015, outerNorm + 0.015, cfDist));
@@ -274,6 +362,21 @@ if (cfMode < -0.5) {
       texMod = 0.88 + 0.12 * texture2D(map, vec2(0.5, clamp((cfDist - innerNorm) / max(0.04, outerNorm - innerNorm), 0.0, 1.0))).a;
     #endif
     lum = inBand * (0.28 * texMod + 0.92 * crestCore + 0.42 * edgeLines) * (0.9 + 0.25 * pulseBoost);
+  } else {
+    // 3 = 锐利星芒/方向性命中火花（CF-03-2 新增，复用同一 InstancedMesh，0 新增 Draw Call）
+    float ax = abs(vLocalXZ.x);
+    float ay = abs(vLocalXZ.y);
+    float d1 = abs(vLocalXZ.x * 0.70710678 + vLocalXZ.y * 0.70710678);
+    float d2 = abs(vLocalXZ.x * 0.70710678 - vLocalXZ.y * 0.70710678);
+    float streakScale = max(0.3, vStyle.y);
+    float crossWeight = clamp(vStyle.z, 0.0, 1.0);
+    float diagWeight = clamp(vExtra.y, 0.0, 1.0);
+    float core = exp(-cfDist * cfDist * 14.0);
+    float primarySpike = exp(-ay * 18.0 * streakScale - ax * 1.9);
+    float crossSpike = exp(-ax * 18.0 * streakScale - ay * 1.9) * crossWeight;
+    float diagSpark = (exp(-d1 * 20.0 - d2 * 4.5) + exp(-d2 * 20.0 - d1 * 4.5)) * diagWeight;
+    float edgeFade = 1.0 - smoothstep(0.75, 1.0, cfDist);
+    lum = (core * 1.15 + primarySpike * 0.95 + crossSpike * 0.8 + diagSpark * 0.55) * edgeFade * (0.9 + 0.3 * vExtra.w);
   }
 
   float finalAlpha = clamp(lum * alphaMul, 0.0, 1.0);
@@ -390,6 +493,29 @@ if (cfMode < -0.5) {
     return this.totalSpawnedVfx;
   }
 
+  getActiveSlotSnapshots(): ActiveVfxSlotSnapshot[] {
+    const out: ActiveVfxSlotSnapshot[] = [];
+    for (let i = 0; i < this.slots.length; i += 1) {
+      const s = this.slots[i];
+      if (!s.active) continue;
+      out.push({
+        kind: s.kind,
+        shapeMode: s.shapeMode ?? -1,
+        age: s.age,
+        duration: s.duration,
+        velX: s.velX,
+        velY: s.velY,
+        velZ: s.velZ,
+        colorHex: s.colorHex,
+        peakIntensity: s.peakIntensity,
+        sparkStretch: s.sparkStretch ?? 1,
+        sparkCross: s.sparkCross ?? 0,
+        sparkDiag: s.sparkDiag ?? 0,
+      });
+    }
+    return out;
+  }
+
   /**
    * 立即取消指定类型的活跃特效槽位（如 BOSS 蓄力期间被失衡/转阶段/击败打断时立即隐藏预警圈）
    */
@@ -427,6 +553,33 @@ if (cfMode < -0.5) {
       this.activeIndicatorCount = indRemaining;
 
       if (remaining + indRemaining === 0) {
+        this.vfxMesh.count = 0;
+      }
+    }
+  }
+
+  /**
+   * 精准清除指定怪物/BOSS 生成的地面前摇预警环（用于眩晕打断技能前摇时立刻撤除预警 VFX）
+   */
+  cancelTelegraphsForOwner(ownerId: string): void {
+    if (!ownerId) return;
+    let changed = false;
+    for (let i = 0; i < this.slots.length; i += 1) {
+      const slot = this.slots[i];
+      if (slot.active && slot.kind === 'enemy_telegraph' && slot.ownerId === ownerId) {
+        slot.active = false;
+        slot.age = 0;
+        slot.ownerId = undefined;
+        changed = true;
+      }
+    }
+    if (changed) {
+      let remaining = 0;
+      for (let i = 0; i < this.slots.length; i += 1) {
+        if (this.slots[i].active) remaining += 1;
+      }
+      this.activeSlotCount = remaining;
+      if (remaining + this.activeIndicatorCount === 0) {
         this.vfxMesh.count = 0;
       }
     }
@@ -635,45 +788,346 @@ if (cfMode < -0.5) {
   }
 
   /**
-   * 剑刃命中星芒火花：
-   * - 普攻命中：2 片交叉明快星光（短促清晰，不遮挡视野）
-   * - 重击命中：4 片暖金放射冲击火花（层次与爆发感明显强于普攻）
+   * 方向性分级命中火花（PHASE CF-03-2）：
+   * - 完全兼容旧签名 spawnHitImpact(point, isHeavy)
+   * - 支持 6 种分级视觉类型：light / heavy / shield_bash / thrust / finisher / crit
+   * - 复用同一 InstancedMesh（cfMode = 3 星芒火花 + cfMode = -1 盾击弧），零新增 Draw Call
+   * - 单目标槽位严格受控（light=2, heavy/shield_bash/thrust/finisher=3, crit=4）
    */
-  spawnHitImpact(point: { x: number; y: number; z: number }, isHeavy: boolean): void {
-    const base = isHeavy ? 1.18 : 0.72;
-    const count = isHeavy ? 4 : 2;
-    const baseAngle = (this.nextPopupId * 1.13) % (Math.PI * 2);
+  spawnHitImpact(
+    point: { x: number; y: number; z: number },
+    isHeavyOrOptions: boolean | HitImpactOptions = false,
+  ): void {
+    const fallbackAngle = (this.nextPopupId * 1.13) % (Math.PI * 2);
+    const isLegacyBool = typeof isHeavyOrOptions === 'boolean';
+    const sparkType: HitSparkType = isLegacyBool
+      ? isHeavyOrOptions
+        ? 'heavy'
+        : 'light'
+      : isHeavyOrOptions.type ?? 'light';
+    const rawIntensity = isLegacyBool ? 1 : isHeavyOrOptions.intensity;
+    const intensity =
+      typeof rawIntensity === 'number' && Number.isFinite(rawIntensity)
+        ? Math.min(1.5, Math.max(0.4, rawIntensity))
+        : 1;
+    const dir = normalizeSparkDirection(
+      isLegacyBool ? undefined : isHeavyOrOptions.directionX,
+      isLegacyBool ? undefined : isHeavyOrOptions.directionZ,
+      fallbackAngle,
+    );
 
-    for (let i = 0; i < count; i += 1) {
-      const a = baseAngle + (i / count) * Math.PI * 2;
-      const spread = isHeavy ? 1.25 : 0.65;
+    const px = Number.isFinite(point.x) ? point.x : 0;
+    const py = Number.isFinite(point.y) ? point.y : 0;
+    const pz = Number.isFinite(point.z) ? point.z : 0;
+    const baseAngle = dir.angle;
+
+    if (sparkType === 'light') {
+      // 普通剑击：2 个明快短促的方向性火花单元（浅金 + 冷白）
+      for (let i = 0; i < 2; i += 1) {
+        const a = baseAngle + (i === 0 ? -0.38 : 0.38);
+        const speed = (i === 0 ? 1.15 : 1.32) * intensity;
+        this.allocateSlot({
+          kind: 'hit_spark',
+          shapeMode: 3,
+          sparkStretch: 1.25,
+          sparkCross: 0.42,
+          sparkDiag: 0,
+          duration: 0.16,
+          posX: px,
+          posY: py,
+          posZ: pz,
+          velX: Math.cos(a) * speed,
+          velY: 0.28 + i * 0.28,
+          velZ: Math.sin(a) * speed,
+          rotX: i === 0 ? 0.24 : 1.15,
+          rotY: -a,
+          rotZ: 0,
+          spinY: 0.35 * (i === 0 ? 1 : -1),
+          startScaleX: 0.26 * intensity,
+          startScaleY: 1,
+          startScaleZ: 0.22 * intensity,
+          endScaleX: 0.92 * intensity,
+          endScaleY: 1,
+          endScaleZ: 0.72 * intensity,
+          colorHex: i === 0 ? 0xfef08a : 0xf0f9ff,
+          peakIntensity: Math.min(1, 0.82 * intensity),
+        });
+      }
+      return;
+    }
+
+    if (sparkType === 'shield_bash') {
+      // 盾击冲击：1 道蓝白前向扇形冲击波 + 2 道银白侧翼溅射（与剑刃火花明显区分）
       this.allocateSlot({
         kind: 'hit_spark',
-        duration: isHeavy ? 0.26 : 0.17,
-        posX: point.x,
-        posY: point.y,
-        posZ: point.z,
-        velX: Math.cos(a) * spread,
-        velY: 0.35 + (i % 2) * 0.45,
-        velZ: Math.sin(a) * spread,
-        rotX: Math.PI * 0.5 + (i % 2 === 0 ? 0.35 : -0.35),
-        rotY: a,
-        rotZ: i * 0.7,
-        spinY: isHeavy ? 1.2 : 0.7,
-        startScaleX: base * 0.32,
+        shapeMode: -1,
+        duration: 0.24,
+        posX: px + dir.x * 0.16,
+        posY: py,
+        posZ: pz + dir.z * 0.16,
+        velX: dir.x * 1.15 * intensity,
+        velY: 0.12,
+        velZ: dir.z * 1.15 * intensity,
+        rotX: 0.18,
+        rotY: Math.atan2(dir.x, dir.z),
+        rotZ: 0,
+        spinY: 0,
+        startScaleX: 0.42 * intensity,
         startScaleY: 1,
-        startScaleZ: base * 0.32,
-        endScaleX: base * (isHeavy ? 1.48 : 1.12),
+        startScaleZ: 0.42 * intensity,
+        endScaleX: 1.55 * intensity,
         endScaleY: 1,
-        endScaleZ: base * (isHeavy ? 1.48 : 1.12),
-        colorHex: isHeavy
-          ? i % 2 === 0
-            ? 0xf59e0b
-            : 0xfef08a
-          : i === 0
-            ? 0xfef08a
-            : 0xbae6fd,
-        peakIntensity: isHeavy ? 0.9 : 0.76,
+        endScaleZ: 1.55 * intensity,
+        colorHex: 0x7dd3fc,
+        peakIntensity: Math.min(1, 0.9 * intensity),
+      });
+      for (let i = 0; i < 2; i += 1) {
+        const a = baseAngle + (i === 0 ? -0.92 : 0.92);
+        const speed = 1.65 * intensity;
+        this.allocateSlot({
+          kind: 'hit_spark',
+          shapeMode: 3,
+          sparkStretch: 1.1,
+          sparkCross: 0.55,
+          sparkDiag: 0.15,
+          duration: 0.21,
+          posX: px,
+          posY: py + (i === 0 ? 0.08 : -0.04),
+          posZ: pz,
+          velX: Math.cos(a) * speed,
+          velY: 0.25 + i * 0.22,
+          velZ: Math.sin(a) * speed,
+          rotX: 0.35 + i * 0.45,
+          rotY: -a,
+          rotZ: 0,
+          spinY: 0.4 * (i === 0 ? 1 : -1),
+          startScaleX: 0.3 * intensity,
+          startScaleY: 1,
+          startScaleZ: 0.28 * intensity,
+          endScaleX: 1.05 * intensity,
+          endScaleY: 1,
+          endScaleZ: 0.88 * intensity,
+          colorHex: i === 0 ? 0xe0f2fe : 0xf8fafc,
+          peakIntensity: Math.min(1, 0.88 * intensity),
+        });
+      }
+      return;
+    }
+
+    if (sparkType === 'thrust') {
+      // 突刺穿透冲击：3 道严格沿攻击轴心集中的锐利穿透火花（拒绝 360° 炸开）
+      for (let i = 0; i < 3; i += 1) {
+        const offsetAng = i === 0 ? 0 : i === 1 ? -0.14 : 0.14;
+        const a = baseAngle + offsetAng;
+        const speed = (i === 0 ? 3.2 : 2.55) * intensity;
+        this.allocateSlot({
+          kind: 'hit_spark',
+          shapeMode: 3,
+          sparkStretch: 2.15,
+          sparkCross: i === 0 ? 0.18 : 0.08,
+          sparkDiag: 0,
+          duration: i === 0 ? 0.22 : 0.18,
+          posX: px + dir.x * (i * 0.12),
+          posY: py + (i === 1 ? 0.08 : i === 2 ? -0.06 : 0),
+          posZ: pz + dir.z * (i * 0.12),
+          velX: Math.cos(a) * speed,
+          velY: 0.06,
+          velZ: Math.sin(a) * speed,
+          rotX: i === 0 ? 0.22 : 1.05,
+          rotY: -a,
+          rotZ: 0,
+          spinY: 0,
+          startScaleX: (i === 0 ? 0.42 : 0.28) * intensity,
+          startScaleY: 1,
+          startScaleZ: (i === 0 ? 0.24 : 0.18) * intensity,
+          endScaleX: (i === 0 ? 1.85 : 1.38) * intensity,
+          endScaleY: 1,
+          endScaleZ: (i === 0 ? 0.72 : 0.48) * intensity,
+          colorHex: i === 0 ? 0xffffff : i === 1 ? 0x38bdf8 : 0xbae6fd,
+          peakIntensity: Math.min(1, (i === 0 ? 0.98 : 0.88) * intensity),
+        });
+      }
+      return;
+    }
+
+    if (sparkType === 'finisher') {
+      // 星辉终结技：1 枚星芒核心 + 2 道星金/苍蓝方向飞溅（随 intensity 区分普通拍/强化拍）
+      this.allocateSlot({
+        kind: 'hit_spark',
+        shapeMode: 3,
+        sparkStretch: 1.05,
+        sparkCross: 0.92,
+        sparkDiag: 0.72,
+        duration: intensity > 1.05 ? 0.26 : 0.18,
+        posX: px,
+        posY: py,
+        posZ: pz,
+        velX: dir.x * 0.45 * intensity,
+        velY: 0.35,
+        velZ: dir.z * 0.45 * intensity,
+        rotX: 0.95,
+        rotY: -baseAngle,
+        rotZ: 0.25,
+        spinY: 1.35,
+        startScaleX: 0.38 * intensity,
+        startScaleY: 1,
+        startScaleZ: 0.38 * intensity,
+        endScaleX: 1.62 * intensity,
+        endScaleY: 1,
+        endScaleZ: 1.62 * intensity,
+        colorHex: intensity > 1.05 ? 0xfde047 : 0xffffff,
+        peakIntensity: Math.min(1, 0.96 * Math.min(1.05, intensity)),
+      });
+      for (let i = 0; i < 2; i += 1) {
+        const a = baseAngle + (i === 0 ? -0.58 : 0.58);
+        const speed = 1.9 * intensity;
+        this.allocateSlot({
+          kind: 'hit_spark',
+          shapeMode: 3,
+          sparkStretch: 1.45,
+          sparkCross: 0.38,
+          sparkDiag: 0.3,
+          duration: intensity > 1.05 ? 0.24 : 0.17,
+          posX: px,
+          posY: py + (i === 0 ? 0.1 : -0.05),
+          posZ: pz,
+          velX: Math.cos(a) * speed,
+          velY: 0.35 + i * 0.35,
+          velZ: Math.sin(a) * speed,
+          rotX: i === 0 ? 0.28 : 1.12,
+          rotY: -a,
+          rotZ: 0,
+          spinY: 0.65 * (i === 0 ? 1 : -1),
+          startScaleX: 0.32 * intensity,
+          startScaleY: 1,
+          startScaleZ: 0.26 * intensity,
+          endScaleX: 1.28 * intensity,
+          endScaleY: 1,
+          endScaleZ: 0.95 * intensity,
+          colorHex: i === 0 ? 0x7dd3fc : 0xfef08a,
+          peakIntensity: Math.min(1, 0.92 * Math.min(1.08, intensity)),
+        });
+      }
+      return;
+    }
+
+    if (sparkType === 'crit') {
+      // 暴击专属预留接口（供 CF-03-3 复用）：1 枚八芒金星 + 3 道锐利方向飞溅（共 4 槽位）
+      this.allocateSlot({
+        kind: 'hit_spark',
+        shapeMode: 3,
+        sparkStretch: 1.0,
+        sparkCross: 0.96,
+        sparkDiag: 0.88,
+        duration: 0.26,
+        posX: px,
+        posY: py,
+        posZ: pz,
+        velX: dir.x * 0.35,
+        velY: 0.28,
+        velZ: dir.z * 0.35,
+        rotX: 1.05,
+        rotY: -baseAngle,
+        rotZ: 0,
+        spinY: 1.1,
+        startScaleX: 0.45 * intensity,
+        startScaleY: 1,
+        startScaleZ: 0.45 * intensity,
+        endScaleX: 1.85 * intensity,
+        endScaleY: 1,
+        endScaleZ: 1.85 * intensity,
+        colorHex: 0xffffff,
+        peakIntensity: 1,
+      });
+      for (let i = 0; i < 3; i += 1) {
+        const offsetAng = i === 0 ? 0 : i === 1 ? -0.62 : 0.62;
+        const a = baseAngle + offsetAng;
+        const speed = (i === 0 ? 2.45 : 1.95) * intensity;
+        this.allocateSlot({
+          kind: 'hit_spark',
+          shapeMode: 3,
+          sparkStretch: 1.55,
+          sparkCross: 0.3,
+          sparkDiag: 0.18,
+          duration: 0.24,
+          posX: px,
+          posY: py + (i % 2) * 0.08,
+          posZ: pz,
+          velX: Math.cos(a) * speed,
+          velY: 0.35 + (i % 2) * 0.3,
+          velZ: Math.sin(a) * speed,
+          rotX: i === 0 ? 0.22 : 1.08,
+          rotY: -a,
+          rotZ: 0,
+          spinY: 0.5 * (i - 1),
+          startScaleX: 0.32 * intensity,
+          startScaleY: 1,
+          startScaleZ: 0.26 * intensity,
+          endScaleX: 1.38 * intensity,
+          endScaleY: 1,
+          endScaleZ: 0.92 * intensity,
+          colorHex: i === 1 ? 0xf59e0b : 0xfde047,
+          peakIntensity: 0.98,
+        });
+      }
+      return;
+    }
+
+    // heavy（强力剑击视觉等级）：1 枚暖金星芯 + 2 道宽幅方向火花（共 3 槽位）
+    this.allocateSlot({
+      kind: 'hit_spark',
+      shapeMode: 3,
+      sparkStretch: 1.12,
+      sparkCross: 0.72,
+      sparkDiag: 0.28,
+      duration: 0.24,
+      posX: px,
+      posY: py,
+      posZ: pz,
+      velX: dir.x * 0.65 * intensity,
+      velY: 0.32,
+      velZ: dir.z * 0.65 * intensity,
+      rotX: 0.95,
+      rotY: -baseAngle,
+      rotZ: 0,
+      spinY: 0.85,
+      startScaleX: 0.36 * intensity,
+      startScaleY: 1,
+      startScaleZ: 0.36 * intensity,
+      endScaleX: 1.48 * intensity,
+      endScaleY: 1,
+      endScaleZ: 1.48 * intensity,
+      colorHex: 0xffffff,
+      peakIntensity: Math.min(1, 0.94 * intensity),
+    });
+    for (let i = 0; i < 2; i += 1) {
+      const a = baseAngle + (i === 0 ? -0.66 : 0.66);
+      const speed = (i === 0 ? 1.75 : 2.05) * intensity;
+      this.allocateSlot({
+        kind: 'hit_spark',
+        shapeMode: 3,
+        sparkStretch: 1.38,
+        sparkCross: 0.36,
+        sparkDiag: 0,
+        duration: 0.23,
+        posX: px,
+        posY: py + (i === 0 ? 0.1 : -0.04),
+        posZ: pz,
+        velX: Math.cos(a) * speed,
+        velY: 0.35 + i * 0.32,
+        velZ: Math.sin(a) * speed,
+        rotX: i === 0 ? 0.26 : 1.12,
+        rotY: -a,
+        rotZ: 0,
+        spinY: 0.6 * (i === 0 ? 1 : -1),
+        startScaleX: 0.32 * intensity,
+        startScaleY: 1,
+        startScaleZ: 0.26 * intensity,
+        endScaleX: 1.32 * intensity,
+        endScaleY: 1,
+        endScaleZ: 0.96 * intensity,
+        colorHex: i === 0 ? 0xf59e0b : 0xfef08a,
+        peakIntensity: Math.min(1, 0.92 * intensity),
       });
     }
   }
@@ -782,6 +1236,7 @@ if (cfMode < -0.5) {
     origin: { x: number; y: number; z: number },
     radius: number,
     durationSec = 0.55,
+    ownerId?: string,
   ): void {
     const safeRadius = Math.max(0.8, radius);
     for (let i = 0; i < 2; i += 1) {
@@ -806,6 +1261,7 @@ if (cfMode < -0.5) {
         endScaleZ: safeRadius * 1.06,
         colorHex: i === 0 ? 0xfb7185 : 0xfbbf24,
         peakIntensity: 0.78,
+        ownerId,
       });
     }
   }
@@ -1290,14 +1746,49 @@ if (cfMode < -0.5) {
       this.popups.shift();
     }
     const id = this.nextPopupId++;
-    // 轻微确定性错位，确保快速三段连击伤害数字不重叠覆盖
-    const lane = ((id - 1) % 3) - 1; // -1, 0, +1
+
+    // 统计同目标/密集 AOE 附近的活跃飘字数量（零额外对象分配），
+    // 将连续命中与聚集目标均匀分散到最多 5 条对称横向泳道并适当错开纵向高度。
+    let nearbyCount = 0;
+    for (let i = 0; i < this.popups.length; i += 1) {
+      const existing = this.popups[i];
+      const dx = existing.worldX - worldPos.x;
+      const dz = existing.worldZ - worldPos.z;
+      if (dx * dx + dz * dz < 1.21) {
+        nearbyCount += 1;
+      }
+    }
+
+    const laneIdx = nearbyCount % 5;
+    const rowIdx = Math.min(2, Math.floor(nearbyCount / 5));
+    const offsetX =
+      laneIdx === 0
+        ? 0
+        : laneIdx === 1
+          ? -0.24
+          : laneIdx === 2
+            ? 0.24
+            : laneIdx === 3
+              ? -0.46
+              : 0.46;
+    const laneOffsetY =
+      laneIdx === 0
+        ? 0
+        : laneIdx === 1
+          ? 0.14
+          : laneIdx === 2
+            ? 0.26
+            : laneIdx === 3
+              ? 0.18
+              : 0.32;
+    const kindLiftY = kind === 'crit' ? 0.1 : kind === 'heavy' ? 0.05 : 0;
+
     this.popups.push({
       id,
       text,
       kind,
-      worldX: worldPos.x + lane * 0.22,
-      worldY: worldPos.y + Math.abs(lane) * 0.08,
+      worldX: worldPos.x + offsetX,
+      worldY: worldPos.y + laneOffsetY + rowIdx * 0.24 + kindLiftY,
       worldZ: worldPos.z,
       ageSec: 0,
       durationSec,
@@ -1395,11 +1886,29 @@ if (cfMode < -0.5) {
       _dummyObj.updateMatrix();
       this.vfxMesh.setMatrixAt(writeIdx, _dummyObj.matrix);
 
-      _tmpColor.setHex(slot.colorHex).multiplyScalar(slot.peakIntensity * Math.max(0, alphaCurve));
-      this.vfxMesh.setColorAt(writeIdx, _tmpColor);
-
-      this.instanceStyleAttr.setXYZW(writeIdx, -1, 0, Math.PI, 1);
-      this.instanceExtraAttr.setXYZW(writeIdx, t, 0, 1, 0);
+      if ((slot.shapeMode ?? -1) === 3) {
+        _tmpColor.setHex(slot.colorHex);
+        this.vfxMesh.setColorAt(writeIdx, _tmpColor);
+        this.instanceStyleAttr.setXYZW(
+          writeIdx,
+          3,
+          slot.sparkStretch ?? 1,
+          slot.sparkCross ?? 0.5,
+          slot.peakIntensity * Math.max(0, alphaCurve),
+        );
+        this.instanceExtraAttr.setXYZW(
+          writeIdx,
+          t,
+          slot.sparkDiag ?? 0,
+          1,
+          1 - t,
+        );
+      } else {
+        _tmpColor.setHex(slot.colorHex).multiplyScalar(slot.peakIntensity * Math.max(0, alphaCurve));
+        this.vfxMesh.setColorAt(writeIdx, _tmpColor);
+        this.instanceStyleAttr.setXYZW(writeIdx, -1, 0, Math.PI, 1);
+        this.instanceExtraAttr.setXYZW(writeIdx, t, 0, 1, 0);
+      }
       writeIdx += 1;
       slotWriteCount += 1;
     }
@@ -1480,15 +1989,49 @@ if (cfMode < -0.5) {
     target.pulseSpeed = spec.pulseSpeed;
   }
 
-  private allocateSlot(spec: Omit<PooledVfxSlot, 'active' | 'age'>): void {
-    let target = this.slots.find((s) => !s.active);
-    if (!target) {
-      // 池满时复用最旧槽位，绝不扩容或新建对象
-      target = this.slots.reduce(
-        (oldest, cur) => (cur.age > oldest.age ? cur : oldest),
-        this.slots[0],
-      );
+  private allocateSlot(spec: Omit<PooledVfxSlot, 'active' | 'age'>): boolean {
+    let target: PooledVfxSlot | null = null;
+    for (let i = 0; i < this.slots.length; i += 1) {
+      if (!this.slots[i].active) {
+        target = this.slots[i];
+        break;
+      }
     }
+
+    if (!target) {
+      // 池满时（严格保持 72 上限、永不碰触 BOSS indicatorSlots）：
+      // 保护未结束的 enemy_telegraph，优先淘汰剩余寿命最短的普通装饰特效。
+      const incomingIsSpark = spec.kind === 'hit_spark';
+      const incomingIsTelegraph = spec.kind === 'enemy_telegraph';
+      let bestRemaining = Infinity;
+      let bestAge = -1;
+
+      for (let i = 0; i < this.slots.length; i += 1) {
+        const cur = this.slots[i];
+        if (!incomingIsTelegraph && cur.kind === 'enemy_telegraph' && cur.age < cur.duration) {
+          continue;
+        }
+        const remaining = cur.duration - cur.age;
+        if (remaining < bestRemaining || (remaining === bestRemaining && cur.age > bestAge)) {
+          bestRemaining = remaining;
+          bestAge = cur.age;
+          target = cur;
+        }
+      }
+
+      // 若全部 72 槽位均被未结束的 enemy_telegraph 占用，宁可跳过低优先级火花也绝不挤掉预警
+      if (!target) {
+        if (incomingIsSpark) return false;
+        if (!incomingIsTelegraph) return false;
+        target = this.slots[0];
+        for (let i = 1; i < this.slots.length; i += 1) {
+          if (this.slots[i].age > target.age) {
+            target = this.slots[i];
+          }
+        }
+      }
+    }
+
     this.totalSpawnedVfx += 1;
     target.active = true;
     target.age = 0;
@@ -1514,5 +2057,11 @@ if (cfMode < -0.5) {
     target.peakIntensity = spec.peakIntensity;
     target.linearScale = Boolean(spec.linearScale);
     target.pulseSpeed = spec.pulseSpeed ?? 0;
+    target.ownerId = spec.ownerId;
+    target.shapeMode = spec.shapeMode ?? -1;
+    target.sparkStretch = spec.sparkStretch ?? 1;
+    target.sparkCross = spec.sparkCross ?? 0;
+    target.sparkDiag = spec.sparkDiag ?? 0;
+    return true;
   }
 }

@@ -451,11 +451,25 @@ export class DeepLakeCrocodile implements CombatTarget {
     ) {
       return false;
     }
+    const cfg = DEEP_LAKE_CROC_CONFIG;
     const currentDur =
-      this.stunOverrideSec > 0 ? this.stunOverrideSec : DEEP_LAKE_CROC_CONFIG.staggerDurationSec;
+      this.stunOverrideSec > 0 ? this.stunOverrideSec : cfg.staggerDurationSec;
     const remaining =
       this.aiState === 'Stagger' ? Math.max(0, currentDur - this.stateElapsedSec) : 0;
     this.stunOverrideSec = Math.max(remaining, durationSec);
+
+    // 眩晕直接打断当前正在蓄力/释放的技能前摇：立即取消预警并使被打断技能进入冷却，避免眩晕结束瞬间继续或重放同一前摇
+    const interruptedId = this.aiState === 'Attack' ? this.activeAttackId : null;
+    if (interruptedId) {
+      const spec = cfg.attacks[interruptedId];
+      const cdScale = this.phase === 2 ? cfg.phase2CooldownMultiplier : 1;
+      this.attackCooldowns[interruptedId] = Math.max(
+        this.attackCooldowns[interruptedId],
+        spec.cooldownSec * cdScale,
+      );
+      const gap = this.phase === 2 ? cfg.phase2GlobalGapSec : cfg.globalAttackGapSec;
+      this.globalAttackCooldownSec = Math.max(this.globalAttackCooldownSec, Math.max(1.15, gap));
+    }
     this.lastAttackId = null;
     this.cancelActiveAttack();
     this.transitionTo('Stagger');
@@ -569,6 +583,7 @@ export class DeepLakeCrocodile implements CombatTarget {
         const stunDur = this.stunOverrideSec > 0 ? this.stunOverrideSec : cfg.staggerDurationSec;
         if (this.stateElapsedSec >= stunDur) {
           this.stunOverrideSec = 0;
+          this.globalAttackCooldownSec = Math.max(this.globalAttackCooldownSec, 0.95);
           this.resumeAfterStun(distToPlayer, distFromArena, playerDistFromArena);
         }
         break;
@@ -641,7 +656,7 @@ export class DeepLakeCrocodile implements CombatTarget {
       telegraphRemainingSec,
       activeAttackRadius,
       isEnraged: this.phase === 2 && !isDefeated,
-      isStaggered: false,
+      isStaggered: !isDefeated && this.aiState === 'Stagger',
       isAwakening: this.aiState === 'Awakening',
       isPhaseTransitioning: this.aiState === 'PhaseTransition',
       isDefeated,
@@ -658,6 +673,7 @@ export class DeepLakeCrocodile implements CombatTarget {
     if (this.aiState === 'Dormant' || this.aiState === 'Dead') return;
     this.hp = this.maxHp;
     this.lastDamage = 0;
+    this.hitFlashSec = 0;
     this.phase = 1;
     this.phase2Triggered = false;
     this.lastAttackId = null;

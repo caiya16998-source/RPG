@@ -204,6 +204,8 @@ export class BossManager {
   ): void {
     if (this.disposed || !this.boss) return;
 
+    const prevState = this.boss.getAIState();
+    const prevPhase = this.boss.getPhase();
     this.boss.stepAI({
       dtSec,
       elapsedSec,
@@ -212,8 +214,18 @@ export class BossManager {
       collisionWorld,
       combatController,
     });
+    const nextState = this.boss.getAIState();
+    const nextPhase = this.boss.getPhase();
+    const rx =
+      nextState === 'Dead' ||
+      nextState === 'Dormant' ||
+      nextState === 'PhaseTransition' ||
+      prevPhase !== nextPhase ||
+      prevState === 'PhaseTransition'
+        ? (combatController.hitReactions.resetTarget(this.boss.id), null)
+        : combatController.hitReactions.updateTarget(this.boss.id, dtSec);
 
-    this.modelHandle?.applyPose(this.boss.getVisualPose() as CrocAnimationPose, dtSec);
+    this.modelHandle?.applyPose(this.boss.getVisualPose() as CrocAnimationPose, dtSec, rx);
   }
 
   /**
@@ -253,7 +265,8 @@ export class BossManager {
   handlePlayerDeathRespawn(collisionWorld?: CollisionWorld | null): void {
     if (this.disposed || !this.boss || this.permanentlyDefeated) return;
     this.boss.resetFullHpAndPhase(collisionWorld);
-    this.modelHandle?.applyPose(this.boss.getVisualPose() as CrocAnimationPose, 0);
+    this.combatController?.hitReactions.resetTarget(this.boss.id);
+    this.modelHandle?.applyPose(this.boss.getVisualPose() as CrocAnimationPose, 0, null);
   }
 
   applyQuality(info: QualityRuntimeInfo): void {

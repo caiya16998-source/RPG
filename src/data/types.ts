@@ -77,15 +77,79 @@ export interface RealmConfig {
   theme: RealmVisualTheme;
 }
 
+export type HeroArmorTier =
+  | 'cloth'
+  | 'cloth_leather'
+  | 'light_leather'
+  | 'reinforced_leather'
+  | 'chainmail_fur'
+  | 'chainmail_plate'
+  | 'ornate_sea_plate'
+  | 'sanctuary_plate'
+  | 'winged_paladin_plate'
+  | 'supreme_temple_plate';
+
+export type HeroHeadgearStyle =
+  | 'none'
+  | 'headband_ribbons'
+  | 'vine_circlet_gem'
+  | 'ranger_plumed_hat'
+  | 'fur_ice_hood'
+  | 'knight_open_helm'
+  | 'sea_crest_helm'
+  | 'sunburst_sanctuary_helm'
+  | 'winged_paladin_helm'
+  | 'supreme_wing_crown_helm';
+
+export type HeroCapeStyle =
+  | 'none'
+  | 'collar_shawl'
+  | 'leaf_mantle'
+  | 'asymmetric_shoulder'
+  | 'fur_full_cloak'
+  | 'knight_emblem_cape'
+  | 'wave_emblem_cape'
+  | 'starry_emblem_cape'
+  | 'winged_royal_cape'
+  | 'supreme_double_cape';
+
+export type HeroCapeEmblem =
+  | 'none'
+  | 'frost_snowflake'
+  | 'golden_wave_pearl'
+  | 'sun_crescent_stars'
+  | 'azure_wings_star'
+  | 'golden_temple_wings';
+
 export interface RegionCostumeConfig {
   id: string;
   realmId: RealmId;
+  tierIndex: number;
+  sceneCode: 'S01' | 'S02' | 'S03' | 'S04' | 'S05' | 'S06' | 'S07' | 'S08' | 'S09' | 'S10';
   name: string;
+  stageTag: string;
+  armorTier: HeroArmorTier;
+  armorLabel: string;
+  armorDescription: string;
+  headgearStyle: HeroHeadgearStyle;
+  headgearLabel: string;
+  capeStyle: HeroCapeStyle;
+  capeEmblem: HeroCapeEmblem;
+  capeLabel: string;
+  swordName: string;
+  swordDescription: string;
+  shieldName: string;
+  shieldDescription: string;
   tunicColor: string;
+  secondaryColor: string;
   capeColor: string;
+  capeLiningColor: string;
   trimColor: string;
+  metalColor: string;
+  accentGemColor: string;
   bootsColor: string;
   hatAccentColor: string;
+  turnaroundUrl: string;
   glbAssetKey: string;
 }
 

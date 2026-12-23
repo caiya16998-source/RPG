@@ -2,13 +2,21 @@ import * as THREE from 'three';
 import type { SurfaceType, TerrainSampler } from '../../engine/collision/types.ts';
 import {
   AZURE_SEA_BOSS_ARENA,
+  AZURE_SEA_BRIDGES,
   AZURE_SEA_ISLANDS,
   AZURE_SEA_SEA_LEVEL,
   AZURE_SEA_STELE_POS,
+  AZURE_SEA_WATERWAY_SANDBARS,
   islandNormDist,
   queryAzureSeaCave,
   smoothstep,
+  type BridgeSpec,
 } from './AzureSeaRoute.ts';
+
+const ALL_SANDBAR_CAUSEWAYS: readonly BridgeSpec[] = [
+  ...AZURE_SEA_WATERWAY_SANDBARS,
+  ...AZURE_SEA_BRIDGES.filter((b) => b.kind === 'sandbar'),
+];
 import type { AzureSeaTextureBundle } from './AzureSeaTextures.ts';
 
 /** 扩展海床与群岛地形网格（620m × 620m，完整包裹 440m×440m 可玩海域与巨型海洋生物深水区） */
@@ -77,6 +85,39 @@ export function sampleAzureSeaTerrainHeight(x: number, z: number): {
     if (strength > dominantStrength) {
       dominantStrength = strength;
       dominantBiome = isl.biome;
+    }
+  }
+
+  // 浅水沙洲水道海床抬升：让所有连接岛屿的沙洲水路下方拥有真实、宽阔且缓坡衔接的沙滩基底，
+  // 彻底消除“隐形悬空甲板 + 水边高台阶阻挡”现象，支持任意方向顺畅上下水路。
+  for (const sb of ALL_SANDBAR_CAUSEWAYS) {
+    const vx = sb.x1 - sb.x0;
+    const vz = sb.z1 - sb.z0;
+    const len = Math.hypot(vx, vz) || 1;
+    const ux = vx / len;
+    const uz = vz / len;
+    const dx = x - sb.x0;
+    const dz = z - sb.z0;
+    const proj = dx * ux + dz * uz;
+    const endDist = proj < 0 ? -proj : proj > len ? proj - len : 0;
+    const endOuter = 7.5;
+    if (endDist > endOuter) continue;
+
+    const lateral = Math.abs(-dx * uz + dz * ux);
+    const coreHalfW = sb.width * 0.5 + 1.0;
+    const outerHalfW = sb.width * 0.5 + 10.5;
+    if (lateral > outerHalfW) continue;
+
+    const tc = Math.max(0, Math.min(1, proj / len));
+    const sandTopY = sb.y0 + (sb.y1 - sb.y0) * tc + Math.sin(tc * Math.PI) * sb.archLift - 0.05;
+    const wLat = 1 - smoothstep(coreHalfW, outerHalfW, lateral);
+    const wEnd = 1 - smoothstep(1.8, endOuter, endDist);
+    const weight = wLat * wEnd;
+    if (weight > 0.001 && sandTopY > h) {
+      h = h * (1 - weight) + sandTopY * weight;
+      if (weight > 0.45) {
+        dominantBiome = 'bay';
+      }
     }
   }
 

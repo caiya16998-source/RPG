@@ -52,7 +52,7 @@ function lerpAngle(current: number, target: number, alpha: number): number {
 /**
  * 场景 06–09 统一三阶段首领实体：
  * - 支持 6 招式（扇形 / 直线 / 扩散环 / 落点阵 / 大范围回旋斩）
- * - 无失衡状态（isStaggered 恒为 false）
+ * - 无累积伤害失衡机制（仅眩晕技能可进入 Stagger，isStaggered 与真实 AI 状态同步）
  * - 主角逃离追击范围或被击败后立即回满血量并重置阶段
  */
 export class LateRealmBoss implements CombatTarget {
@@ -170,14 +170,32 @@ export class LateRealmBoss implements CombatTarget {
     return true;
   }
 
+  private lastCombatFeedback: { cancelTelegraphsForOwner(ownerId: string): void } | null = null;
+
   applyStun(durationSec: number): boolean {
-    if (!this.isAlive() || this.aiState === 'Awakening' || this.aiState === 'PhaseTransition') {
+    if (!this.isAlive() || durationSec <= 0 || this.aiState === 'Awakening' || this.aiState === 'PhaseTransition') {
       return false;
     }
-    this.stunOverrideSec = Math.max(0.8, Math.min(2.6, durationSec));
+    const currentDur = this.stunOverrideSec > 0 ? this.stunOverrideSec : 1.2;
+    const remaining =
+      this.aiState === 'Stagger' ? Math.max(0, currentDur - this.stateTimeSec) : 0;
+    this.stunOverrideSec = Math.max(remaining, durationSec);
+
+    const interrupted = this.aiState === 'Attack' ? this.activeAttack : null;
+    if (interrupted) {
+      const cdMult = this.phase === 3 ? 0.82 : this.phase === 2 ? 0.91 : 1.0;
+      const existing = this.cooldowns.get(interrupted.id) ?? 0;
+      this.cooldowns.set(interrupted.id, Math.max(existing, interrupted.cooldownSec * cdMult));
+      this.lastAttackId = interrupted.id;
+      this.globalGapSec = Math.max(this.globalGapSec, 1.15);
+    }
     this.activeAttack = null;
     this.attackSubPhase = 'idle';
     this.telegraphProgress = 0;
+    this.telegraphTotalSec = 0;
+    this.attackHitDealt = false;
+    this.zoneCenters = [];
+    this.lastCombatFeedback?.cancelTelegraphsForOwner(this.id);
     this.transitionTo('Stagger');
     return true;
   }
@@ -233,6 +251,7 @@ export class LateRealmBoss implements CombatTarget {
     if (this.aiState === 'Dormant' || this.aiState === 'Dead') return;
     this.hp = this.maxHp;
     this.lastDamage = 0;
+    this.hitFlash = 0;
     this.phase = 1;
     this.phase2Triggered = false;
     this.phase3Triggered = false;
@@ -372,6 +391,7 @@ export class LateRealmBoss implements CombatTarget {
         const dur = this.stunOverrideSec > 0 ? this.stunOverrideSec : 1.2;
         if (this.stateTimeSec >= dur) {
           this.stunOverrideSec = 0;
+          this.globalGapSec = Math.max(this.globalGapSec, 0.95);
           this.transitionTo('Chase');
         }
         break;
@@ -440,6 +460,8 @@ export class LateRealmBoss implements CombatTarget {
     this.attackHitDealt = false;
     this.zoneCenters = [];
 
+    this.lastCombatFeedback = ctx.combatController.feedback;
+
     if (spec.shape === 'zones') {
       const count = this.phase === 3 ? 5 : 3;
       this.zoneCenters.push({ x: ctx.playerPos.x, z: ctx.playerPos.z });
@@ -456,6 +478,7 @@ export class LateRealmBoss implements CombatTarget {
           { x: z.x, y: this.arenaCenter.y + 0.08, z: z.z },
           spec.radius,
           this.telegraphTotalSec,
+          this.id,
         );
       }
     } else {
@@ -463,6 +486,7 @@ export class LateRealmBoss implements CombatTarget {
         { x: this.position.x, y: this.position.y + 0.08, z: this.position.z },
         Math.min(10.5, spec.radius),
         this.telegraphTotalSec,
+        this.id,
       );
     }
     this.transitionTo('Attack');
@@ -671,7 +695,7 @@ export class LateRealmBoss implements CombatTarget {
       telegraphRemainingSec,
       activeAttackRadius: this.activeAttack?.radius ?? 0,
       isEnraged: this.phase >= 2,
-      isStaggered: false,
+      isStaggered: !permanentlyDefeated && this.aiState === 'Stagger',
       isAwakening: this.aiState === 'Awakening',
       isPhaseTransitioning: this.aiState === 'PhaseTransition',
       isDefeated: this.aiState === 'Dead' || permanentlyDefeated,

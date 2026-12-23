@@ -95,8 +95,10 @@ export class PlayerController {
       grounded: step.grounded,
       horizontalSpeed: step.horizontalSpeed,
       verticalVelocity: step.velocity.y,
-      isDodging: step.isDodging || step.isSkillCharging,
-      dodgeProgress: step.isSkillCharging ? step.skillChargeProgress : step.dodgeProgress,
+      isDodging: step.isDodging,
+      dodgeProgress: step.dodgeProgress,
+      isSkillCharging: step.isSkillCharging,
+      skillChargeProgress: step.skillChargeProgress,
       jumpsUsed: step.jumpsUsed,
       justJumped: step.justJumped,
       justLanded: step.justLanded,
@@ -116,6 +118,7 @@ export class PlayerController {
       maxJumps: step.maxJumps,
       canDoubleJump: step.canDoubleJump,
       isDodging: step.isDodging,
+      isSkillCharging: step.isSkillCharging,
       dodgeCooldownRemaining: step.dodgeCooldownRemaining,
       animationState: animState,
       surfaceType: step.surfaceType,
@@ -126,6 +129,10 @@ export class PlayerController {
     };
 
     return this.lastSnapshot;
+  }
+
+  triggerSkillAnimation(skillId: string): void {
+    this.animation.triggerSkillAnimation(skillId);
   }
 
   setRealmCostume(realmId: RealmId): void {

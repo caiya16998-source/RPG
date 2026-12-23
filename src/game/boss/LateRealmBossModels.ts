@@ -2,7 +2,26 @@ import * as THREE from 'three';
 import type { LateBossConfig } from '../../data/s06_09Enemies.data.ts';
 import type { QualityRuntimeInfo } from '../../engine/rendering/QualityManager.ts';
 import type { BossAIState, BossAttackSubPhase } from './BossTypes.ts';
+import type { MonsterHitReactionSnapshot } from '../combat/MonsterHitReaction.ts';
 import { buildLateBossRig, type BuiltLateBossRig } from './models/lateBossBuilders.ts';
+
+interface LateBossReactionTuning {
+  readonly pitchMult: number;
+  readonly rollMult: number;
+  readonly squashMult: number;
+}
+
+const LATE_BOSS_REACTION_TUNING: Readonly<Record<string, LateBossReactionTuning>> = {
+  everwinter_monarch: { pitchMult: 0.78, rollMult: 0.68, squashMult: 0.72 },
+  ocean_emperor: { pitchMult: 0.72, rollMult: 0.7, squashMult: 0.78 },
+  star_eclipse_blade: { pitchMult: 1.02, rollMult: 0.96, squashMult: 0.82 },
+  thunder_mountain_king: { pitchMult: 0.58, rollMult: 0.52, squashMult: 0.68 },
+};
+const DEFAULT_LATE_BOSS_TUNING: LateBossReactionTuning = {
+  pitchMult: 0.72,
+  rollMult: 0.68,
+  squashMult: 0.74,
+};
 
 export interface LateBossVisualPose {
   readonly visible: boolean;
@@ -39,11 +58,13 @@ export class LateRealmBossModelHandle {
   private readonly phase3GlowColor = new THREE.Color();
   private readonly baseEnergyOpacity: number;
 
+  private readonly reactionTuning: LateBossReactionTuning;
   private phase2Blend = 0;
   private phase3Blend = 0;
 
   constructor(config: LateBossConfig) {
     this.root.name = `boss_model_${config.id}`;
+    this.reactionTuning = LATE_BOSS_REACTION_TUNING[config.id] ?? DEFAULT_LATE_BOSS_TUNING;
     this.rig = buildLateBossRig(config.id);
     this.baseGlowColor.setHex(this.rig.baseGlowHex);
     this.phase2GlowColor.setHex(this.rig.phase2GlowHex);
@@ -72,7 +93,11 @@ export class LateRealmBossModelHandle {
     });
   }
 
-  applyPose(pose: LateBossVisualPose, dtSec: number): void {
+  applyPose(
+    pose: LateBossVisualPose,
+    dtSec: number,
+    hitReaction?: MonsterHitReactionSnapshot | null,
+  ): void {
     this.root.visible = pose.visible;
     if (!pose.visible) return;
 
@@ -199,8 +224,25 @@ export class LateRealmBossModelHandle {
       headRotX = 0.22;
     }
 
+    // 局部加性受击反馈（按四大首领各自重量感调校，从当前帧姿态重新叠加、绝不累积）
+    let rPitch = 0;
+    let rRoll = 0;
+    let rSquashY = 1;
+    let rStretchXZ = 1;
+    if (hitReaction && hitReaction.active && pose.aiState !== 'Dead' && pose.aiState !== 'Dormant') {
+      const c = Math.cos(pose.yaw);
+      const s = Math.sin(pose.yaw);
+      const localPitch = hitReaction.tiltPitchRad * c - hitReaction.tiltRollRad * s;
+      const localRoll = hitReaction.tiltPitchRad * s + hitReaction.tiltRollRad * c;
+      rPitch = localPitch * this.reactionTuning.pitchMult;
+      rRoll = localRoll * this.reactionTuning.rollMult;
+      rSquashY = 1 + (hitReaction.squashY - 1) * this.reactionTuning.squashMult;
+      rStretchXZ = 1 + (hitReaction.stretchXZ - 1) * this.reactionTuning.squashMult;
+    }
+
     this.rig.torsoPivot.position.y = torsoY;
-    this.rig.torsoPivot.rotation.set(torsoRotX, 0, torsoRotZ);
+    this.rig.torsoPivot.rotation.set(torsoRotX + rPitch, 0, torsoRotZ + rRoll);
+    this.rig.torsoPivot.scale.set(rStretchXZ, rSquashY, rStretchXZ);
     this.rig.headGroup.rotation.x = headRotX;
     this.rig.leftLegPivot.rotation.x = leftLegX;
     this.rig.rightLegPivot.rotation.x = rightLegX;
@@ -208,19 +250,26 @@ export class LateRealmBossModelHandle {
     this.rig.leftArmPivot.rotation.set(leftArmX, 0, leftArmZ);
     this.rig.capeGroup.rotation.x = capeRotX;
 
-    // Tint matte & armor on telegraph & hitFlash (keeping baked vertex colors authentic at neutral white)
+    // Tint matte & armor on telegraph & hitFlash (protecting warnColor telegraph hue from being clobbered)
     const { matte, armor, trim, glow, energy, all } = this.rig.materials;
     armor.color.copy(this.whiteColor);
     matte.color.copy(this.whiteColor);
-    if (pose.telegraphProgress > 0.01 && pose.aiState === 'Attack') {
+    const isTelegraphing = pose.telegraphProgress > 0.01 && pose.aiState === 'Attack';
+    if (isTelegraphing) {
       const w = Math.min(0.55, pose.telegraphProgress * 0.55);
       armor.color.lerp(this.warnColor, w);
       matte.color.lerp(this.warnColor, w * 0.8);
     }
     if (pose.hitFlash > 0.01) {
       const f = Math.min(0.88, pose.hitFlash);
-      armor.color.lerp(this.flashColor, f).multiplyScalar(1 + f * 0.75);
-      matte.color.lerp(this.flashColor, f).multiplyScalar(1 + f * 0.75);
+      if (isTelegraphing) {
+        // 蓄力预警期间仅允许轻量亮度脉冲，绝不把橙红预警色冲洗为纯白
+        armor.color.multiplyScalar(1 + f * 0.22);
+        matte.color.multiplyScalar(1 + f * 0.22);
+      } else {
+        armor.color.lerp(this.flashColor, f).multiplyScalar(1 + f * 0.75);
+        matte.color.lerp(this.flashColor, f).multiplyScalar(1 + f * 0.75);
+      }
     }
 
     // Phase-evolving glow & energy radiance

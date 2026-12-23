@@ -3,6 +3,13 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { REGION_COSTUMES } from '../../data/hero.data.ts';
 import type { QualityPreset, RealmId, RegionCostumeConfig } from '../../data/types.ts';
 import type { AssetManager, LoadedModelAsset } from '../../engine/AssetManager.ts';
+import {
+  applyHeroCostumeVisuals,
+  createChainmailBumpTexture,
+  disposeHeroCostumeMounts,
+  type HeroBaseMaterials,
+  type HeroCostumeMounts,
+} from './HeroCostumeBuilder.ts';
 import type { HeroRigJoints, HeroWeaponSockets } from './types.ts';
 
 export interface PlayerModelHandle {
@@ -22,6 +29,7 @@ export interface PlayerModelHandle {
 interface HeroTextureSet {
   faceMap: THREE.Texture;
   clothBump: THREE.Texture;
+  chainmailBump: THREE.Texture;
   groundShadowMap: THREE.Texture;
   dispose(): void;
 }
@@ -243,6 +251,9 @@ function createHeroTextures(): HeroTextureSet {
   clothBump.wrapS = THREE.RepeatWrapping;
   clothBump.wrapT = THREE.RepeatWrapping;
   clothBump.repeat.set(3, 3);
+  clothBump.userData.sharedTexture = true;
+
+  const chainmailBump = createChainmailBumpTexture();
 
   const groundShadowMap = createCanvasTextureOrFallback(
     64,
@@ -262,163 +273,22 @@ function createHeroTextures(): HeroTextureSet {
   return {
     faceMap,
     clothBump,
+    chainmailBump,
     groundShadowMap,
     dispose() {
       faceMap.dispose();
       clothBump.dispose();
+      chainmailBump.dispose();
       groundShadowMap.dispose();
     },
   };
 }
 
 /**
- * 独立单手剑模型（单 Mesh 单材质顶点色合批，保留精钢双刃 + 鎏金护手 + 魔晶石 + 皮革剑柄轮廓与挂点）
- */
-function buildHeroSwordMesh(costume: RegionCostumeConfig): THREE.Mesh {
-  const parts: THREE.BufferGeometry[] = [];
-  const mainBlade = new THREE.BoxGeometry(0.088, 0.66, 0.028);
-  mainBlade.translate(0, 0.46, 0);
-  parts.push(normalizeGeo(mainBlade, false, 0, '#E2ECF5'));
-  mainBlade.dispose();
-
-  const bladeTip = new THREE.ConeGeometry(0.062, 0.16, 4);
-  bladeTip.rotateY(Math.PI / 4);
-  bladeTip.scale(1.0, 1.0, 0.38);
-  bladeTip.translate(0, 0.87, 0);
-  parts.push(normalizeGeo(bladeTip, false, 0, '#E2ECF5'));
-  bladeTip.dispose();
-
-  const guardBar = new THREE.BoxGeometry(0.28, 0.055, 0.068);
-  guardBar.translate(0, 0.12, 0);
-  parts.push(normalizeGeo(guardBar, false, 0, costume.trimColor));
-  guardBar.dispose();
-
-  for (const gx of [-0.145, 0.145]) {
-    const cap = new THREE.SphereGeometry(0.036, 8, 6);
-    cap.translate(gx, 0.125, 0);
-    parts.push(normalizeGeo(cap, false, 0, costume.trimColor));
-    cap.dispose();
-  }
-
-  const pommel = new THREE.OctahedronGeometry(0.044, 0);
-  pommel.translate(0, -0.14, 0);
-  parts.push(normalizeGeo(pommel, false, 0, costume.trimColor));
-  pommel.dispose();
-
-  const gripRaw = new THREE.CylinderGeometry(0.028, 0.026, 0.22, 8);
-  gripRaw.translate(0, -0.01, 0);
-  parts.push(normalizeGeo(gripRaw, false, 0, costume.bootsColor));
-  gripRaw.dispose();
-
-  const gemRaw = new THREE.OctahedronGeometry(0.038, 0);
-  gemRaw.translate(0, 0.12, 0.038);
-  parts.push(normalizeGeo(gemRaw, false, 0, '#38BDF8'));
-  gemRaw.dispose();
-
-  const combined = mergeNormalizedParts(parts, false);
-  const swordMat = new THREE.MeshStandardMaterial({
-    color: '#FFFFFF',
-    vertexColors: true,
-    roughness: 0.32,
-    metalness: 0.68,
-  });
-  const sword = new THREE.Mesh(combined, swordMat);
-  sword.name = 'hero_sword';
-  sword.castShadow = true;
-  return sword;
-}
-
-/**
- * 独立童话鸢形盾牌模型（单 Mesh 单材质顶点色合批，保留曲面盾体 + 鎏金盾缘星徽 + 宝石 + 背面握把，并支持区域换装变色）
- */
-function buildHeroShieldMesh(costume: RegionCostumeConfig): {
-  mesh: THREE.Mesh;
-  setBodyColor: (hex: string) => void;
-} {
-  const shape = new THREE.Shape();
-  shape.moveTo(0, 0.27);
-  shape.quadraticCurveTo(0.22, 0.26, 0.23, 0.1);
-  shape.quadraticCurveTo(0.22, -0.14, 0, -0.29);
-  shape.quadraticCurveTo(-0.22, -0.14, -0.23, 0.1);
-  shape.quadraticCurveTo(-0.22, 0.26, 0, 0.27);
-
-  const bodyRaw = new THREE.ExtrudeGeometry(shape, {
-    depth: 0.036,
-    bevelEnabled: true,
-    bevelThickness: 0.018,
-    bevelSize: 0.018,
-    bevelSegments: 2,
-    curveSegments: 10,
-  });
-  bodyRaw.center();
-  const bodyGeo = normalizeGeo(bodyRaw, false, 0, costume.tunicColor);
-  const bodyVertCount = (bodyGeo.attributes.position as THREE.BufferAttribute).count;
-  bodyRaw.dispose();
-
-  const parts: THREE.BufferGeometry[] = [bodyGeo];
-
-  const rim = new THREE.TorusGeometry(0.22, 0.024, 7, 18);
-  rim.scale(1.06, 1.24, 0.85);
-  rim.translate(0, -0.01, 0.022);
-  parts.push(normalizeGeo(rim, false, 0, costume.trimColor));
-  rim.dispose();
-
-  const crestV = new THREE.BoxGeometry(0.036, 0.24, 0.024);
-  crestV.translate(0, 0.02, 0.036);
-  parts.push(normalizeGeo(crestV, false, 0, costume.trimColor));
-  crestV.dispose();
-
-  const crestH = new THREE.BoxGeometry(0.18, 0.036, 0.024);
-  crestH.translate(0, 0.05, 0.036);
-  parts.push(normalizeGeo(crestH, false, 0, costume.trimColor));
-  crestH.dispose();
-
-  const boss = new THREE.SphereGeometry(0.052, 10, 8);
-  boss.scale(1, 1, 0.65);
-  boss.translate(0, 0.05, 0.044);
-  parts.push(normalizeGeo(boss, false, 0, costume.trimColor));
-  boss.dispose();
-
-  const strapRaw = new THREE.BoxGeometry(0.16, 0.045, 0.045);
-  strapRaw.translate(0, 0, -0.045);
-  parts.push(normalizeGeo(strapRaw, false, 0, costume.bootsColor));
-  strapRaw.dispose();
-
-  const gemRaw = new THREE.OctahedronGeometry(0.036, 0);
-  gemRaw.translate(0, 0.05, 0.068);
-  parts.push(normalizeGeo(gemRaw, false, 0, '#38BDF8'));
-  gemRaw.dispose();
-
-  const combined = mergeNormalizedParts(parts, false);
-  const shieldMat = new THREE.MeshStandardMaterial({
-    color: '#FFFFFF',
-    vertexColors: true,
-    roughness: 0.44,
-    metalness: 0.42,
-  });
-  const shield = new THREE.Mesh(combined, shieldMat);
-  shield.name = 'hero_shield';
-  shield.castShadow = true;
-  shield.receiveShadow = true;
-
-  const setBodyColor = (hex: string) => {
-    const colorAttr = combined.attributes.color as THREE.BufferAttribute | undefined;
-    if (!colorAttr) return;
-    _vcTmp.set(hex);
-    for (let i = 0; i < bodyVertCount; i += 1) {
-      colorAttr.setXYZ(i, _vcTmp.r, _vcTmp.g, _vcTmp.b);
-    }
-    colorAttr.needsUpdate = true;
-  };
-
-  return { mesh: shield, setBodyColor };
-}
-
-/**
  * 构建基于真实 THREE.Bone + THREE.Skeleton + THREE.SkinnedMesh 的精致 Q 版童话少年：
- * - 头身比约 1:2.65，总高约 1.62m，靴底精准贴齐 y = 0；
- * - 整个角色本体为 1 个多材质组 SkinnedMesh + 1 把独立单手剑 + 1 面独立盾牌 + 1 个贴地接触阴影，
- *   兼顾商业级美术轮廓、区域自动换装与极低 Draw Call 开销；
+ * - 头身比约 1:2.65，总高约 1.62m（戴至尊高冠盔不超过 1.90m），靴底精准贴齐 y = 0；
+ * - 基础身体为 1 个多材质组 SkinnedMesh，搭配挂接在真实骨骼上的十境进阶模块（头饰/头盔、胸甲/肩甲/裙甲/护臂/护胫、披风与徽章、专属剑盾），
+ *   进入不同区域时直接切换完整 3D 进阶外观（无换装特效、零显存泄漏）；
  * - 明确标注为临时程序化骨骼角色，可通过 AssetManager / manifest.json 无缝替换为正式单文件 GLB。
  */
 function buildProceduralHeroBoyGroup(
@@ -429,21 +299,14 @@ function buildProceduralHeroBoyGroup(
   joints: HeroRigJoints;
   weaponSockets: HeroWeaponSockets;
   skeleton: THREE.Skeleton;
-  materials: {
-    tunicMat: THREE.MeshStandardMaterial;
-    capeMat: THREE.MeshStandardMaterial;
-    trimMat: THREE.MeshStandardMaterial;
-    bootsMat: THREE.MeshStandardMaterial;
-    accentMat: THREE.MeshStandardMaterial;
-    setShieldBodyColor: (hex: string) => void;
-  };
+  mounts: HeroCostumeMounts;
+  baseMaterials: HeroBaseMaterials;
 } {
   const root = new THREE.Group();
   root.name = 'temporary_procedural_hero_boy';
   root.userData.isTemporaryProcedural = true;
   root.userData.replaceableByGlb = '/assets/models/hero/hero_boy_sword_shield.glb';
 
-  // 角色共享 PBR 材质：静态肤/发/衬衫/短裤合批为单个顶点色柔光材质（减省 6 Draw Calls），5 套区域换装色与面部贴图独立保留
   const staticMatteMat = new THREE.MeshStandardMaterial({
     color: '#FFFFFF',
     vertexColors: true,
@@ -451,8 +314,6 @@ function buildProceduralHeroBoyGroup(
     metalness: 0.02,
     envMapIntensity: 0.48,
   });
-  // PHASE B-02-B-VISUAL-FIX：降低冷蓝天空 PMREM 对肤色的冲淡反射，叠加基于面部贴图的微暖次表面弹光，
-  // 使日光与背阴面均呈现健康微暖白皙肤色，同时保持眼瞳/眉睫深邃清晰
   const faceMat = new THREE.MeshStandardMaterial({
     color: '#FFFFFF',
     map: textures.faceMap,
@@ -469,14 +330,6 @@ function buildProceduralHeroBoyGroup(
     bumpScale: 0.015,
     roughness: 0.76,
     metalness: 0.04,
-  });
-  const capeMat = new THREE.MeshStandardMaterial({
-    color: costume.capeColor,
-    bumpMap: textures.clothBump,
-    bumpScale: 0.014,
-    roughness: 0.74,
-    metalness: 0.04,
-    side: THREE.DoubleSide,
   });
   const trimMat = new THREE.MeshStandardMaterial({
     color: costume.trimColor,
@@ -604,33 +457,31 @@ function buildProceduralHeroBoyGroup(
 
   hips.updateMatrixWorld(true);
 
-  // --- 2. 按材质分桶收集各骨骼绑定几何体（静态柔光部位共用顶点色桶，区域换装部位独立保留） ---
+  // --- 2. 按材质分桶收集基础骨骼绑定几何体（头饰、肩甲、披风与剑盾均通过独立骨骼挂点实现十境进阶） ---
   const MAT = {
     tunic: 0,
     shirt: 1,
     pants: 2,
-    cape: 3,
-    trim: 4,
-    boots: 5,
-    accent: 6,
-    skin: 7,
-    face: 8,
-    hair: 9,
+    trim: 3,
+    boots: 4,
+    accent: 5,
+    skin: 6,
+    face: 7,
+    hair: 8,
   } as const;
   const STATIC_MATTE_COLORS: Readonly<Record<number, string>> = {
     [MAT.shirt]: '#F6F4EC',
-    [MAT.pants]: '#384B66',
+    [MAT.pants]: '#4A3A2E',
     [MAT.skin]: '#F6C8A6',
     [MAT.hair]: '#6C4328',
   };
   const bodyMaterials: THREE.Material[] = [
     tunicMat, // 0
     staticMatteMat, // 1 (合并 shirt / pants / skin / hair 顶点色)
-    capeMat, // 2
-    trimMat, // 3
-    bootsMat, // 4
-    accentMat, // 5
-    faceMat, // 6
+    trimMat, // 2
+    bootsMat, // 3
+    accentMat, // 4
+    faceMat, // 5
   ];
   const matToBucketIndex = (matIdx: number): number => {
     switch (matIdx) {
@@ -641,17 +492,15 @@ function buildProceduralHeroBoyGroup(
       case MAT.skin:
       case MAT.hair:
         return 1;
-      case MAT.cape:
-        return 2;
       case MAT.trim:
-        return 3;
+        return 2;
       case MAT.boots:
-        return 4;
+        return 3;
       case MAT.accent:
-        return 5;
+        return 4;
       case MAT.face:
       default:
-        return 6;
+        return 5;
     }
   };
   const buckets: THREE.BufferGeometry[][] = bodyMaterials.map(() => []);
@@ -703,35 +552,14 @@ function buildProceduralHeroBoyGroup(
   pouch.translate(-0.21, -0.15, 0.08);
   addPartToBone(pouch, BONE.chest, MAT.boots);
 
-  // 鎏金带扣、护肩饰片与披风胸扣
+  // 鎏金带扣与领口装饰扣（护肩与披风改由 HeroCostumeBuilder 挂接骨骼动态装配）
   const buckle = new THREE.BoxGeometry(0.085, 0.072, 0.04);
   buckle.translate(0, -0.12, 0.205);
   addPartToBone(buckle, BONE.chest, MAT.trim);
 
-  for (const sx of [0.24, -0.24]) {
-    const pad = new THREE.SphereGeometry(0.09, 10, 8);
-    pad.scale(1.15, 0.65, 1.0);
-    pad.translate(sx, 0.19, 0);
-    addPartToBone(pad, BONE.chest, MAT.trim);
-  }
-
-  const clasp = new THREE.OctahedronGeometry(0.042, 0);
-  clasp.translate(0, 0.19, 0.19);
+  const clasp = new THREE.OctahedronGeometry(0.036, 0);
+  clasp.translate(0, 0.19, 0.185);
   addPartToBone(clasp, BONE.chest, MAT.trim);
-
-  // 童话旅人披风（独立 capePivot 骨骼驱动，随跑跳闪避飘扬）
-  const capeGeo = new THREE.PlaneGeometry(0.46, 0.54, 4, 4);
-  const capePos = capeGeo.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < capePos.count; i += 1) {
-    const x = capePos.getX(i);
-    const y = capePos.getY(i);
-    const t = (0.27 - y) / 0.54;
-    const widen = 0.72 + t * 0.58;
-    const curveBack = -t * t * 0.16 - Math.abs(x) * 0.18;
-    capePos.setXYZ(i, x * widen, y - 0.27, curveBack);
-  }
-  capeGeo.computeVertexNormals();
-  addPartToBone(capeGeo, BONE.capePivot, MAT.cape);
 
   // 颈部、圆润 Q 版脸庞（UV u=0.5 居中朝向 +Z）与可爱圆耳
   const neck = new THREE.CylinderGeometry(0.075, 0.09, 0.11, 10);
@@ -788,19 +616,6 @@ function buildProceduralHeroBoyGroup(
     spike.translate(bx, by, bz);
     addPartToBone(spike, BONE.head, MAT.hair);
   }
-
-  // 旅人发带与羽饰（随区域主题自动换色）
-  const band = new THREE.TorusGeometry(0.292, 0.026, 7, 22);
-  band.rotateX(Math.PI / 2 - 0.22);
-  band.translate(0, 0.415, -0.008);
-  addPartToBone(band, BONE.head, MAT.accent);
-
-  const feather = new THREE.ConeGeometry(0.035, 0.18, 6);
-  feather.scale(0.5, 1.0, 1.0);
-  feather.rotateZ(-0.48);
-  feather.rotateX(-0.22);
-  feather.translate(0.28, 0.51, -0.06);
-  addPartToBone(feather, BONE.head, MAT.accent);
 
   // 左右上臂、袖口与旅人护手
   for (const [shIdx, elIdx] of [
@@ -868,17 +683,59 @@ function buildProceduralHeroBoyGroup(
   skinnedBody.bind(skeleton);
   root.add(skinnedBody);
 
-  // --- 3. 独立单手剑与盾牌挂接至左右手骨骼挂点（单材质顶点色合批、自然姿态、杜绝穿模） ---
-  const swordObject = buildHeroSwordMesh(costume);
-  swordObject.rotation.set(Math.PI * 0.42, 0.08, -0.18);
-  swordObject.position.set(-0.02, -0.01, 0.05);
-  handSocketR.add(swordObject);
+  // --- 3. 十境进阶模块化骨骼挂点（头饰/胸甲战裙/双肩甲/双护臂/双护胫/披风徽章/剑盾） ---
+  const createMount = (name: string, parent: THREE.Object3D): THREE.Group => {
+    const g = new THREE.Group();
+    g.name = name;
+    parent.add(g);
+    return g;
+  };
 
-  const shieldBuilt = buildHeroShieldMesh(costume);
-  const shieldObject = shieldBuilt.mesh;
-  shieldObject.position.set(0.08, 0.03, 0.02);
-  shieldObject.rotation.set(0.08, Math.PI * 0.44, -0.06);
-  handSocketL.add(shieldObject);
+  const headMount = createMount('hero_costume_head_mount', head);
+  const chestMount = createMount('hero_costume_chest_mount', chest);
+  const shoulderLMount = createMount('hero_costume_shoulder_L_mount', shoulderL);
+  const shoulderRMount = createMount('hero_costume_shoulder_R_mount', shoulderR);
+  const forearmLMount = createMount('hero_costume_forearm_L_mount', elbowL);
+  const forearmRMount = createMount('hero_costume_forearm_R_mount', elbowR);
+  const shinLMount = createMount('hero_costume_shin_L_mount', kneeL);
+  const shinRMount = createMount('hero_costume_shin_R_mount', kneeR);
+  const capeMount = createMount('hero_costume_cape_mount', capePivot);
+
+  const swordGroup = new THREE.Group();
+  swordGroup.name = 'hero_sword';
+  swordGroup.rotation.set(Math.PI * 0.42, 0.08, -0.18);
+  swordGroup.position.set(-0.02, -0.01, 0.05);
+  handSocketR.add(swordGroup);
+
+  const shieldGroup = new THREE.Group();
+  shieldGroup.name = 'hero_shield';
+  shieldGroup.position.set(0.08, 0.03, 0.02);
+  shieldGroup.rotation.set(0.08, Math.PI * 0.44, -0.06);
+  handSocketL.add(shieldGroup);
+
+  const mounts: HeroCostumeMounts = {
+    headMount,
+    chestMount,
+    shoulderLMount,
+    shoulderRMount,
+    forearmLMount,
+    forearmRMount,
+    shinLMount,
+    shinRMount,
+    capeMount,
+    swordGroup,
+    shieldGroup,
+  };
+  const baseMaterials: HeroBaseMaterials = {
+    tunicMat,
+    trimMat,
+    bootsMat,
+    accentMat,
+    clothBump: textures.clothBump,
+    chainmailBump: textures.chainmailBump,
+  };
+
+  applyHeroCostumeVisuals(costume, mounts, baseMaterials);
 
   // --- 4. 贴地接触柔影（紧贴脚下地面，跳跃时动态缩小，彻底消除浮空错觉） ---
   const shadowGeo = new THREE.PlaneGeometry(1.02, 1.02);
@@ -920,17 +777,11 @@ function buildProceduralHeroBoyGroup(
     weaponSockets: {
       rightHandSwordSocket: handSocketR,
       leftHandShieldSocket: handSocketL,
-      swordObject,
-      shieldObject,
+      swordObject: swordGroup,
+      shieldObject: shieldGroup,
     },
-    materials: {
-      tunicMat,
-      capeMat,
-      trimMat,
-      bootsMat,
-      accentMat,
-      setShieldBodyColor: shieldBuilt.setBodyColor,
-    },
+    mounts,
+    baseMaterials,
   };
 }
 
@@ -986,14 +837,8 @@ export async function loadPlayerModel(
   let weaponSockets: HeroWeaponSockets;
   let skeleton: THREE.Skeleton | null = null;
   let extraTextures: HeroTextureSet | null = null;
-  let costumeMaterials: {
-    tunicMat: THREE.MeshStandardMaterial;
-    capeMat: THREE.MeshStandardMaterial;
-    trimMat: THREE.MeshStandardMaterial;
-    bootsMat: THREE.MeshStandardMaterial;
-    accentMat: THREE.MeshStandardMaterial;
-    setShieldBodyColor: (hex: string) => void;
-  } | null = null;
+  let costumeMounts: HeroCostumeMounts | null = null;
+  let costumeBaseMaterials: HeroBaseMaterials | null = null;
 
   if (loaded.source === 'procedural') {
     extraTextures = createHeroTextures();
@@ -1002,7 +847,8 @@ export async function loadPlayerModel(
     joints = built.joints;
     weaponSockets = built.weaponSockets;
     skeleton = built.skeleton;
-    costumeMaterials = built.materials;
+    costumeMounts = built.mounts;
+    costumeBaseMaterials = built.baseMaterials;
   } else {
     wrapper.add(loaded.scene);
     const hips = findJointByPatterns(loaded.scene, ['hips', 'pelvis'], loaded.scene);
@@ -1065,8 +911,12 @@ export async function loadPlayerModel(
   }
 
   let activeCostume = costume;
+  let lastQualityPreset = initialQuality;
+  let lastSoftGl = isSoftwareGl;
 
   const applyQuality = (preset: QualityPreset, softGl: boolean) => {
+    lastQualityPreset = preset;
+    lastSoftGl = softGl;
     const enableShadows = !softGl && preset.shadowMapSize > 0;
     wrapper.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
@@ -1094,16 +944,16 @@ export async function loadPlayerModel(
     setCostume(nextRealmId: RealmId) {
       const next = REGION_COSTUMES[nextRealmId] ?? REGION_COSTUMES.lake_secret;
       activeCostume = next;
-      if (costumeMaterials) {
-        costumeMaterials.tunicMat.color.set(next.tunicColor);
-        costumeMaterials.capeMat.color.set(next.capeColor);
-        costumeMaterials.trimMat.color.set(next.trimColor);
-        costumeMaterials.bootsMat.color.set(next.bootsColor);
-        costumeMaterials.accentMat.color.set(next.hatAccentColor);
-        costumeMaterials.setShieldBodyColor(next.tunicColor);
+      if (costumeMounts && costumeBaseMaterials) {
+        applyHeroCostumeVisuals(next, costumeMounts, costumeBaseMaterials);
+        applyQuality(lastQualityPreset, lastSoftGl);
       }
     },
     dispose() {
+      if (costumeMounts) {
+        disposeHeroCostumeMounts(costumeMounts);
+        costumeMounts = null;
+      }
       skeleton?.dispose();
       extraTextures?.dispose();
       extraTextures = null;

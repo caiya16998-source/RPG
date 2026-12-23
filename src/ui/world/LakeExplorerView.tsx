@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState, type CSSProperties } from 'react';
 import {
   ArrowLeft,
   ArrowUp,
@@ -22,6 +22,7 @@ import {
   Wind,
   X,
 } from 'lucide-react';
+import { POTION_CATALOG } from '../../data/items.data.ts';
 import { QUALITY_ORDER, QUALITY_PRESETS } from '../../data/quality.data.ts';
 import { REALM_BY_ID } from '../../data/realms.data.ts';
 import {
@@ -31,6 +32,7 @@ import {
 } from '../../data/sceneViewTypes.ts';
 import type { QualityTier } from '../../data/types.ts';
 import type { AssetManager, ReleaseScopeStats } from '../../engine/AssetManager.ts';
+import type { AudioVolumeSettings } from '../../engine/audio/AudioBusSystem.ts';
 import {
   SceneLifecycle,
   type RealmSceneBuildContext,
@@ -49,6 +51,8 @@ import type { HeroProfileStore } from '../../game/rpg/HeroProfileStore.ts';
 import type { LocalSaveManager } from '../../game/save/LocalSaveManager.ts';
 import { PotionIconBadge, SkillIconBadge } from '../rpg/RpgItemIcons.tsx';
 import type { RpgDrawerTab } from '../rpg/RpgManagementDrawer.tsx';
+
+const HEAL_POTION_DEFS = POTION_CATALOG.filter((p) => p.effect === 'heal');
 
 const RpgManagementDrawer = lazy(() =>
   import('../rpg/RpgManagementDrawer.tsx').then((m) => ({ default: m.RpgManagementDrawer })),
@@ -105,10 +109,15 @@ interface LakeExplorerViewProps {
   heroProfile?: HeroProfileStore;
   realmId?: SceneViewId;
   initialAudioMuted?: boolean;
+  initialAudioVolumes?: Partial<AudioVolumeSettings>;
   initialQualityTier?: 'auto' | QualityTier;
   forceLandscapeRotated?: boolean;
   isTouchDevice?: boolean;
-  onSettingsChange?: (patch: { audioMuted?: boolean; qualityTier?: 'auto' | QualityTier }) => void;
+  onSettingsChange?: (patch: {
+    audioMuted?: boolean;
+    audioVolumes?: AudioVolumeSettings;
+    qualityTier?: 'auto' | QualityTier;
+  }) => void;
   onExit: (report: { scene: SceneDisposeStats; assets: ReleaseScopeStats } | null) => void;
   onSwitchRealm?: (targetRealmId: SceneViewId) => void;
 }
@@ -136,6 +145,7 @@ export function LakeExplorerView({
   heroProfile,
   realmId = 'lake_secret',
   initialAudioMuted = false,
+  initialAudioVolumes,
   initialQualityTier = 'auto',
   forceLandscapeRotated = false,
   isTouchDevice = false,
@@ -246,7 +256,9 @@ export function LakeExplorerView({
         heroProfileRef.current,
       );
       lifecycleRef.current = lifecycle;
-      if (initialAudioMuted) {
+      if (initialAudioVolumes) {
+        lifecycle.setAudioVolumes({ ...initialAudioVolumes, muted: initialAudioMuted });
+      } else if (initialAudioMuted) {
         lifecycle.setAudioMuted(true);
       }
       if (initialQualityTier && initialQualityTier !== 'auto') {
@@ -545,11 +557,13 @@ export function LakeExplorerView({
   const critHitsMax = rpgSnap?.critHitsMax ?? 25;
   const critGaugeReady = rpgSnap ? rpgSnap.critGauge >= rpgSnap.critGaugeMax : false;
   const totalHealPotions = rpgSnap
-    ? (rpgSnap.potions['potion_hp_small'] ?? 0) +
-      (rpgSnap.potions['potion_hp_medium'] ?? 0) +
-      (rpgSnap.potions['potion_hp_large'] ?? 0) +
-      (rpgSnap.potions['potion_hp_grand'] ?? 0)
+    ? HEAL_POTION_DEFS.reduce((sum, p) => sum + (rpgSnap.potions[p.id] ?? 0), 0)
     : 0;
+  const ownedHealPotionSummary = rpgSnap
+    ? HEAL_POTION_DEFS.filter((p) => (rpgSnap.potions[p.id] ?? 0) > 0)
+        .map((p) => `${p.name}×${rpgSnap.potions[p.id]}`)
+        .join(' / ')
+    : '';
   const recentFreshToasts = rpgSnap
     ? rpgSnap.recentToasts.filter((t) => Date.now() - t.createdAt < 5500).slice(0, 2)
     : [];
@@ -687,37 +701,39 @@ export function LakeExplorerView({
               popup.worldZ,
             );
             if (!proj || !proj.visible) return null;
-            const lifeProgress = Math.min(
-              1,
-              popup.ageSec / Math.max(0.01, popup.durationSec),
-            );
-            const remainingSec = Math.max(0, popup.durationSec - popup.ageSec);
-            const risePx = lifeProgress * 34;
-            const opacity = remainingSec < 0.25 ? remainingSec / 0.25 : 1;
+            const durationSec = Math.max(0.1, popup.durationSec);
             const styleClass =
               popup.kind === 'crit'
-                ? 'text-amber-200 text-lg font-black'
+                ? 'text-yellow-300 text-base sm:text-lg font-black cf-popup-kind-crit'
                 : popup.kind === 'skill'
-                  ? 'text-cyan-200 text-base font-extrabold'
+                  ? 'text-cyan-200 text-sm sm:text-base font-extrabold cf-popup-kind-skill'
                   : popup.kind === 'heal'
-                    ? 'text-emerald-300 text-sm font-extrabold'
+                    ? 'text-emerald-300 text-[13px] sm:text-sm font-extrabold cf-popup-kind-heal'
                     : popup.kind === 'heavy'
-                      ? 'text-amber-300 text-base font-extrabold'
+                      ? 'text-amber-300 text-sm sm:text-base font-extrabold cf-popup-kind-heavy'
                       : popup.kind === 'blocked'
-                        ? 'text-sky-200 text-sm font-bold'
+                        ? 'text-sky-200 text-[13px] sm:text-sm font-bold cf-popup-kind-blocked'
                         : popup.kind === 'player_hit'
-                          ? 'text-rose-300 text-sm font-bold'
-                          : 'text-white text-sm font-bold';
+                          ? 'text-rose-300 text-[13px] sm:text-sm font-bold cf-popup-kind-player_hit'
+                          : 'text-white text-[13px] sm:text-sm font-bold cf-popup-kind-normal';
             return (
               <div
                 key={popup.id}
                 style={{
-                  transform: `translate3d(${proj.x}px, ${proj.y - risePx}px, 0) translate(-50%, -100%)`,
-                  opacity,
+                  transform: `translate3d(${proj.x}px, ${proj.y}px, 0) translate(-50%, -100%)`,
                 }}
-                className={`absolute top-0 left-0 whitespace-nowrap drop-shadow-[0_2px_2px_rgba(15,23,42,0.95)] tabular-nums ${styleClass}`}
+                className="pointer-events-none absolute top-0 left-0 whitespace-nowrap tabular-nums"
               >
-                {popup.text}
+                <span
+                  style={
+                    {
+                      '--cf-popup-dur': `${durationSec}s`,
+                    } as CSSProperties
+                  }
+                  className={`cf-popup-anim ${styleClass}`}
+                >
+                  {popup.text}
+                </span>
               </div>
             );
           })}
@@ -816,7 +832,7 @@ export function LakeExplorerView({
         </div>
       )}
 
-      {/* 5 秒星辉暴击终结华丽连招横幅（置于顶部透明区） */}
+      {/* 4 秒星辉暴击终结华丽连招横幅（置于顶部透明区） */}
       {!initError && finisherSnap?.active && (
         <div
           role="status"
@@ -855,6 +871,57 @@ export function LakeExplorerView({
           </div>
         </div>
       )}
+
+      {/* PHASE CF-03-4：全局连击动作次数 HUD（纯视觉、零加成、右侧中部偏上安全区、单节点淡出隐藏） */}
+      {!initError && (() => {
+        const comboSnap = combatSnap?.combo;
+        const comboCount = comboSnap?.count ?? 0;
+        const comboActive = Boolean(comboSnap?.isActive) && comboCount > 0;
+        const ratioPct = comboActive
+          ? Math.round(Math.max(0, Math.min(1, comboSnap?.remainingRatio ?? 0)) * 100)
+          : 0;
+        const tierToneClass =
+          comboCount >= 10
+            ? 'text-yellow-300 text-xl sm:text-[26px] [text-shadow:0_2px_6px_rgba(15,23,42,0.95),0_0_10px_rgba(250,204,21,0.45)]'
+            : comboCount >= 5
+              ? 'text-yellow-200 text-lg sm:text-2xl [text-shadow:0_2px_5px_rgba(15,23,42,0.95),0_0_6px_rgba(251,191,36,0.35)]'
+              : comboCount >= 3
+                ? 'text-sky-100 text-lg sm:text-xl [text-shadow:0_2px_4px_rgba(15,23,42,0.95)]'
+                : 'text-white text-base sm:text-lg [text-shadow:0_2px_4px_rgba(15,23,42,0.92)]';
+        const barToneClass =
+          comboCount >= 5
+            ? 'bg-gradient-to-r from-amber-400 via-yellow-200 to-white'
+            : 'bg-gradient-to-r from-sky-300 to-cyan-100';
+        const shouldPop = comboCount >= 3;
+        return (
+          <div
+            aria-label="全局连击计数"
+            aria-hidden={!comboActive}
+            data-combo-active={comboActive ? 'true' : 'false'}
+            className={`pointer-events-none fixed sm:absolute top-[24%] sm:top-[22%] right-[max(0.75rem,env(safe-area-inset-right))] z-20 flex flex-col items-end transition-opacity duration-200 motion-reduce:transition-none ${
+              comboActive ? 'visible opacity-100' : 'invisible opacity-0'
+            }`}
+          >
+            <div
+              key={comboActive ? comboCount : 0}
+              className={`flex items-baseline gap-1 font-black tracking-wide whitespace-nowrap tabular-nums transition-transform duration-150 ease-out motion-reduce:transition-none motion-reduce:starting:scale-100 ${
+                shouldPop ? 'starting:scale-115' : ''
+              } ${tierToneClass}`}
+            >
+              <span className="text-[11px] sm:text-xs font-extrabold tracking-widest opacity-90">
+                COMBO
+              </span>
+              <span>×{comboActive ? comboCount : 0}</span>
+            </div>
+            <div className="mt-0.5 h-1 w-20 sm:w-24 overflow-hidden rounded-full bg-slate-900/35">
+              <div
+                style={{ width: `${ratioPct}%` }}
+                className={`h-full transition-[width] duration-100 ease-linear motion-reduce:transition-none ${barToneClass}`}
+              />
+            </div>
+          </div>
+        );
+      })()}
 
       {/* 顶部透明双区布局：左上精简角色属性（等级/HP/暴击/XP） + 最上方透明系统功能与提示 */}
       <div className="pointer-events-none absolute top-[max(0.625rem,env(safe-area-inset-top))] left-[max(0.75rem,env(safe-area-inset-left))] right-[max(0.75rem,env(safe-area-inset-right))] z-20 flex items-start justify-between gap-2">
@@ -1965,7 +2032,7 @@ export function LakeExplorerView({
                 ? `${Math.ceil(skill.cooldownRemainingSec)}s`
                 : `${skill.cooldownRemainingSec.toFixed(1)}s`;
             const tooltip = isFinisher
-              ? `[${idx + 1}] ${skill.name}（暴击条 ${critHits}/${critHitsMax} · 倍率 ${Math.round(skill.damageMultiplier * 100)}% 必暴击）`
+              ? `[${idx + 1}] ${skill.name}（暴击条 ${critHits}/${critHitsMax} · 4s 绝斩 · 倍率 ${Math.round(skill.damageMultiplier * 100)}% 必暴击${skill.stunSec > 0 ? ` · 眩晕 ${skill.stunSec.toFixed(2).replace(/\.00$/, '')}s` : ''}）`
               : skill.kind === 'buff_skill'
                 ? `[${idx + 1}] ${skill.name}（Lv.${skill.rank} · ${skill.id === 'skill_fortitude' ? `减伤 ${Math.round(skill.buffValue * 100)}%` : `伤害 +${Math.round(skill.buffValue * 100)}%`} · 持续 ${skill.buffDurationSec}s · 冷却 ${skill.cooldownSec}s）`
                 : `[${idx + 1}] ${skill.name}（Lv.${skill.rank} · 倍率 ${Math.round(skill.damageMultiplier * 100)}%${skill.stunSec > 0 ? ` · 眩晕 ${skill.stunSec.toFixed(2).replace(/\.00$/, '')}s` : ''} · 冷却 ${skill.cooldownSec}s）`;
@@ -2034,7 +2101,7 @@ export function LakeExplorerView({
               lifecycleRef.current?.unlockAudio();
               lifecycleRef.current?.useQuickHealPotion();
             }}
-            title={`[F] 快捷生命药水（剩余 ${totalHealPotions} 瓶）`}
+            title={`[F] 快捷生命药水（剩余 ${totalHealPotions} 瓶${ownedHealPotionSummary ? `：${ownedHealPotionSummary}` : ''}）`}
             aria-label={`快捷生命药水，剩余 ${totalHealPotions} 瓶`}
             className="relative flex h-9 w-9 items-center justify-center rounded-lg border border-emerald-200/55 bg-white/14 backdrop-blur-[2px] hover:border-emerald-200 hover:bg-white/24 disabled:border-white/15 disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed transition-all"
           >

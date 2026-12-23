@@ -260,12 +260,15 @@ describe('RPG-01 ~ RPG-08：01–05 统一战斗、成长、技能加点、装�
     // 冷却期间禁止重复释放
     expect(profile.commitSkillCast('skill_shield_bash').ok).toBe(false);
 
-    // 2) 施放技能 2 突刺：名称为「突刺」，已去除眩晕效果
+    // 2) 施放技能 2 突刺：名称为「突刺」，冷却 20s，初始眩晕 1.5s（每级 +0.1s）
     lastAppliedStunSec = 0;
     const cast2 = profile.commitSkillCast('skill_azure_thrust');
     expect(cast2.ok).toBe(true);
     expect(cast2.name).toBe('突刺');
-    expect(cast2.stunSec).toBe(0);
+    expect(
+      profile.getSnapshot().skills.find((s) => s.id === 'skill_azure_thrust')?.cooldownRemainingSec,
+    ).toBeCloseTo(20, 1);
+    expect(cast2.stunSec).toBeCloseTo(1.5, 4);
     const hit2 = controller.executeSkill(
       {
         skillId: cast2.skillId,
@@ -282,7 +285,7 @@ describe('RPG-01 ~ RPG-08：01–05 统一战斗、成长、技能加点、装�
       collisionWorld,
     );
     expect(hit2.hitCount).toBe(1);
-    expect(lastAppliedStunSec).toBe(0);
+    expect(lastAppliedStunSec).toBeCloseTo(1.5, 4);
 
     // 3) 施放技能 3 坚毅：15s 内受到伤害减免 90%
     const hpBeforeNoFort = controller.getHeroHp();
@@ -352,16 +355,19 @@ describe('RPG-01 ~ RPG-08：01–05 统一战斗、成长、技能加点、装�
     const finCast = profile.commitSkillCast('skill_dreamlight_finisher');
     expect(finCast.ok).toBe(true);
     expect(finCast.guaranteedCrit).toBe(true);
+    expect(finCast.stunSec).toBeCloseTo(1.0, 4);
     expect(profile.getSnapshot().critGauge).toBe(0);
     expect(profile.getSnapshot().critHits).toBe(0);
 
     controller.resetAllTargets();
+    lastAppliedStunSec = 0;
     const finHit = controller.executeSkill(
       {
         skillId: finCast.skillId,
         name: finCast.name,
         kind: finCast.kind,
         damageMultiplier: finCast.damageMultiplier,
+        stunSec: finCast.stunSec,
         range: finCast.range,
         arcDegrees: finCast.arcDegrees,
         guaranteedCrit: finCast.guaranteedCrit,
@@ -373,6 +379,7 @@ describe('RPG-01 ~ RPG-08：01–05 统一战斗、成长、技能加点、装�
     expect(finHit.hitCount).toBe(1);
     expect(finHit.critCount).toBe(1);
     expect(finHit.totalDamage).toBeGreaterThan(hit1.totalDamage);
+    expect(lastAppliedStunSec).toBeCloseTo(1.0, 4);
     expect(profile.getSnapshot().critGauge).toBe(0);
     expect(profile.getSnapshot().critHits).toBe(0);
 
@@ -453,20 +460,22 @@ describe('RPG-01 ~ RPG-08：01–05 统一战斗、成长、技能加点、装�
     });
     expect(bossKill.droppedItemIds.length).toBe(2);
 
-    // 购买并饮用微光锋锐药水（150G，攻击 +30% 持续 30s），验证到期自动恢复
+    // 购买并饮用苍穹圣辉神药（380G，恢复 1150 HP），验证全部回复 HP 药水无缝衔接
     profile.grantXp(400);
-    expect(profile.buyPotion('potion_atk_boost', 1).ok).toBe(true);
-    const atkBeforeBuff = profile.getSnapshot().stats.total.attack;
-    const buffRes = profile.usePotion('potion_atk_boost');
-    expect(buffRes.ok).toBe(true);
-    expect(profile.getSnapshot().stats.total.attack).toBeGreaterThan(atkBeforeBuff);
-
-    // 推进 31 秒计时器，临时增益过期恢复原攻击力
-    for (let i = 0; i < 310; i += 1) {
-      profile.tickTimers(0.1);
-    }
-    expect(profile.getSnapshot().activeBuffs.length).toBe(0);
-    expect(profile.getSnapshot().stats.total.attack).toBe(atkBeforeBuff);
+    profile.settleKillReward({
+      entityId: 'test_supreme_gold_rpg',
+      speciesOrBossId: 'glacier_yeti_lord',
+      realmId: 'frost_mirror',
+      entityName: '寒渊冰魄雪怪王',
+      tier: 'boss',
+    });
+    expect(profile.buyPotion('potion_hp_supreme', 1).ok).toBe(true);
+    profile.syncCurrentHp(Math.max(1, profile.getSnapshot().maxHp - 90));
+    const hpBeforeHeal = profile.getSnapshot().currentHp;
+    const healRes = profile.usePotion('potion_hp_supreme');
+    expect(healRes.ok).toBe(true);
+    expect(healRes.healedAmount).toBeGreaterThan(0);
+    expect(profile.getSnapshot().currentHp).toBeGreaterThan(hpBeforeHeal);
   });
 
   it('RPG-07：Schema V2→V3 存档平滑迁移保留备份、原击杀名册，并实现跨场景角色成长永久持久化', () => {

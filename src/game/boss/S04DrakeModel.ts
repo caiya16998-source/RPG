@@ -3,6 +3,7 @@ import type { S04BossAttackId } from '../../data/s04Enemies.data.ts';
 import type { AssetManager, LoadedModelAsset } from '../../engine/AssetManager.ts';
 import type { QualityRuntimeInfo } from '../../engine/rendering/QualityManager.ts';
 import type { BossAIState, BossAttackSubPhase } from './BossTypes.ts';
+import type { MonsterHitReactionSnapshot } from '../combat/MonsterHitReaction.ts';
 
 export const S04_DRAKE_ASSET_KEY = 'boss_amber_rock_drake' as const;
 export const S04_DRAKE_PROCEDURAL_KEY = 'procedural_amber_rock_drake' as const;
@@ -28,7 +29,11 @@ export interface DrakeAnimationPose {
 export interface S04DrakeModelHandle {
   readonly root: THREE.Group;
   readonly triangleCount: number;
-  applyPose(pose: DrakeAnimationPose, dtSec: number): void;
+  applyPose(
+    pose: DrakeAnimationPose,
+    dtSec: number,
+    hitReaction?: MonsterHitReactionSnapshot | null,
+  ): void;
   applyQuality(info: QualityRuntimeInfo): void;
   dispose(): void;
 }
@@ -294,7 +299,11 @@ export function createS04DrakeModelHandle(loaded: LoadedModelAsset): S04DrakeMod
     if (m.isMesh) allMeshes.push(m);
   });
 
-  const applyPose = (pose: DrakeAnimationPose, _dtSec: number): void => {
+  const applyPose = (
+    pose: DrakeAnimationPose,
+    _dtSec: number,
+    hitReaction?: MonsterHitReactionSnapshot | null,
+  ): void => {
     root.visible = pose.visible;
     if (!pose.visible) return;
 
@@ -354,14 +363,33 @@ export function createS04DrakeModelHandle(loaded: LoadedModelAsset): S04DrakeMod
       root.scale.setScalar(1);
     }
 
+    // 局部加性受击反馈（琥珀岩龙具厚甲惯性，双翼伴随轻微受震收拢）
+    let rPitch = 0;
+    let rRoll = 0;
+    let rSquashY = 1;
+    let rStretchXZ = 1;
+    let wingRecoil = 0;
+    if (hitReaction && hitReaction.active && pose.aiState !== 'Dead' && pose.aiState !== 'Dormant') {
+      const c = Math.cos(pose.yaw);
+      const s = Math.sin(pose.yaw);
+      const localPitch = hitReaction.tiltPitchRad * c - hitReaction.tiltRollRad * s;
+      const localRoll = hitReaction.tiltPitchRad * s + hitReaction.tiltRollRad * c;
+      rPitch = localPitch * 0.82;
+      rRoll = localRoll * 0.75;
+      rSquashY = 1 + (hitReaction.squashY - 1) * 0.75;
+      rStretchXZ = 1 + (hitReaction.stretchXZ - 1) * 0.75;
+      wingRecoil = Math.min(0.14, Math.hypot(localPitch, localRoll) * 1.1);
+    }
+
     if (bodyGroup) {
       bodyGroup.position.y = bodyY;
-      bodyGroup.rotation.x = bodyPitch;
+      bodyGroup.rotation.set(bodyPitch + rPitch, 0, rRoll);
+      bodyGroup.scale.set(rStretchXZ, rSquashY, rStretchXZ);
     }
     if (neckGroup) neckGroup.rotation.x = neckPitch;
     if (jawGroup) jawGroup.rotation.x = jawOpen;
-    if (wingL) wingL.rotation.z = wingFlap;
-    if (wingR) wingR.rotation.z = -wingFlap;
+    if (wingL) wingL.rotation.z = wingFlap - wingRecoil;
+    if (wingR) wingR.rotation.z = -(wingFlap - wingRecoil);
     if (tailGroup) tailGroup.rotation.y = tailYaw;
     if (windCore) windCore.rotation.y = t * (isP3 ? 3.0 : 1.5);
   };

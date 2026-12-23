@@ -38,18 +38,21 @@ export interface RealmBgmPlayerOptions {
  * - 统一联动全局静音/暂停状态，且对无 Audio 构造器的无头测试环境完全安全。
  */
 export class RealmBgmPlayer {
-  private readonly volume: number;
+  private volume: number;
   private audio: HTMLAudioElement | null = null;
   private currentRealmId: RealmId | null = null;
   private muted = false;
   private paused = false;
   private pendingPlay = false;
   private errored = false;
+  private disposed = false;
   private onErrorHandler: (() => void) | null = null;
   private fadeTimer: ReturnType<typeof setInterval> | null = null;
+  private outgoingAudio: HTMLAudioElement | null = null;
+  private outgoingFadeTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(options: RealmBgmPlayerOptions = {}) {
-    this.volume = Math.max(0, Math.min(1, options.volume ?? 0.42));
+    this.volume = Math.max(0, Math.min(1, Number.isFinite(options.volume) ? (options.volume ?? 0.42) : 0.42));
   }
 
   getTrackUrl(realmId: RealmId): string | null {
@@ -64,10 +67,39 @@ export class RealmBgmPlayer {
     return this.muted;
   }
 
+  isPaused(): boolean {
+    return this.paused;
+  }
+
+  getEffectiveVolume(): number {
+    return this.volume;
+  }
+
+  isPlaying(): boolean {
+    return Boolean(this.audio && !this.audio.paused && !this.muted && !this.paused && !this.errored);
+  }
+
+  hasOutgoingFade(): boolean {
+    return this.outgoingAudio !== null;
+  }
+
+  /**
+   * 接受由 GlobalAudioSystem / AudioBusSystem 单源计算后的最终线性音量（Master * BGM * Duck）。
+   * 绝不在此处再次乘算 Master，避免双重缩放。
+   */
+  setEffectiveVolume(volume: number): void {
+    if (this.disposed || !Number.isFinite(volume)) return;
+    const clamped = Math.max(0, Math.min(1, volume));
+    this.volume = clamped;
+    if (!this.audio || this.fadeTimer !== null || this.errored) return;
+    this.audio.volume = this.muted || this.paused ? 0 : clamped;
+  }
+
   playForRealm(realmId: RealmId): void {
+    if (this.disposed) return;
     const url = this.getTrackUrl(realmId);
     if (!url) {
-      this.stop();
+      this.stop(true);
       return;
     }
 
@@ -78,7 +110,8 @@ export class RealmBgmPlayer {
       return;
     }
 
-    this.stop();
+    // 旧场景音乐优雅淡出并释放句柄，绝不长期叠加双轨
+    this.fadeOutCurrentAndDetach();
     this.currentRealmId = realmId;
 
     if (typeof Audio === 'undefined') {
@@ -109,7 +142,7 @@ export class RealmBgmPlayer {
   }
 
   unlock(): void {
-    if (!this.audio || this.errored || this.muted || this.paused) {
+    if (this.disposed || !this.audio || this.errored || this.muted || this.paused) {
       return;
     }
     if (this.pendingPlay || this.audio.paused) {
@@ -118,10 +151,10 @@ export class RealmBgmPlayer {
   }
 
   setMuted(muted: boolean): void {
-    this.muted = muted;
+    this.muted = Boolean(muted);
     if (!this.audio) return;
-    this.audio.muted = muted;
-    if (muted) {
+    this.audio.muted = this.muted;
+    if (this.muted) {
       this.pendingPlay = false;
       this.clearFadeTimer();
       this.audio.pause();
@@ -131,9 +164,9 @@ export class RealmBgmPlayer {
   }
 
   setPaused(paused: boolean): void {
-    this.paused = paused;
+    this.paused = Boolean(paused);
     if (!this.audio) return;
-    if (paused) {
+    if (this.paused) {
       this.clearFadeTimer();
       this.audio.pause();
     } else if (!this.muted && !this.errored) {
@@ -141,22 +174,20 @@ export class RealmBgmPlayer {
     }
   }
 
-  stop(): void {
+  stop(fadeOut = false): void {
     this.clearFadeTimer();
+    if (fadeOut && this.audio && !this.audio.paused && !this.muted && this.audio.volume > 0.02) {
+      this.fadeOutCurrentAndDetach();
+      this.currentRealmId = null;
+      this.pendingPlay = false;
+      this.errored = false;
+      return;
+    }
+    this.clearOutgoingAudio();
     if (this.audio) {
-      if (this.onErrorHandler) {
-        this.audio.removeEventListener('error', this.onErrorHandler);
-        this.onErrorHandler = null;
-      }
-      try {
-        this.audio.pause();
-        this.audio.currentTime = 0;
-        this.audio.src = '';
-        this.audio.load();
-      } catch {
-        // 忽略无头环境或已卸载音频节点的清理异常
-      }
+      this.releaseAudioElement(this.audio, this.onErrorHandler);
       this.audio = null;
+      this.onErrorHandler = null;
     }
     this.currentRealmId = null;
     this.pendingPlay = false;
@@ -164,7 +195,26 @@ export class RealmBgmPlayer {
   }
 
   dispose(): void {
-    this.stop();
+    if (this.disposed) return;
+    this.disposed = true;
+    this.stop(false);
+  }
+
+  private releaseAudioElement(
+    element: HTMLAudioElement,
+    errorHandler: (() => void) | null,
+  ): void {
+    if (errorHandler) {
+      element.removeEventListener('error', errorHandler);
+    }
+    try {
+      element.pause();
+      element.currentTime = 0;
+      element.src = '';
+      element.load();
+    } catch {
+      // 忽略无头环境或已卸载音频节点的清理异常
+    }
   }
 
   private clearFadeTimer(): void {
@@ -174,10 +224,67 @@ export class RealmBgmPlayer {
     }
   }
 
+  private clearOutgoingAudio(): void {
+    if (this.outgoingFadeTimer !== null) {
+      clearInterval(this.outgoingFadeTimer);
+      this.outgoingFadeTimer = null;
+    }
+    if (this.outgoingAudio) {
+      this.releaseAudioElement(this.outgoingAudio, null);
+      this.outgoingAudio = null;
+    }
+  }
+
+  private fadeOutCurrentAndDetach(): void {
+    this.clearFadeTimer();
+    this.clearOutgoingAudio();
+
+    const prev = this.audio;
+    const prevHandler = this.onErrorHandler;
+    this.audio = null;
+    this.onErrorHandler = null;
+    this.pendingPlay = false;
+    this.errored = false;
+
+    if (!prev) return;
+    if (prevHandler) {
+      prev.removeEventListener('error', prevHandler);
+    }
+
+    if (prev.paused || prev.muted || prev.volume <= 0.02 || this.disposed) {
+      this.releaseAudioElement(prev, null);
+      return;
+    }
+
+    const startVol = prev.volume;
+    const totalSteps = 6;
+    let step = 0;
+    this.outgoingAudio = prev;
+    this.outgoingFadeTimer = setInterval(() => {
+      step += 1;
+      if (this.outgoingAudio !== prev || this.disposed) {
+        if (this.outgoingFadeTimer !== null) {
+          clearInterval(this.outgoingFadeTimer);
+          this.outgoingFadeTimer = null;
+        }
+        return;
+      }
+      const ratio = Math.min(1, step / totalSteps);
+      prev.volume = Math.max(0, Number((startVol * (1 - ratio)).toFixed(3)));
+      if (step >= totalSteps) {
+        this.clearOutgoingAudio();
+      }
+    }, 45);
+  }
+
   private startFadeIn(): void {
     if (!this.audio) return;
     this.clearFadeTimer();
     const target = this.volume;
+    if (target <= 0.001) {
+      this.audio.volume = 0;
+      return;
+    }
     if (this.audio.volume >= target - 0.01) {
       this.audio.volume = target;
       return;
@@ -188,21 +295,25 @@ export class RealmBgmPlayer {
     const totalSteps = 10;
     this.fadeTimer = setInterval(() => {
       step += 1;
-      if (!this.audio || this.muted || this.paused || this.errored) {
+      if (!this.audio || this.muted || this.paused || this.errored || this.disposed) {
         this.clearFadeTimer();
         return;
       }
+      const currentTarget = this.volume;
       const ratio = Math.min(1, step / totalSteps);
-      this.audio.volume = Number((startVol + (target - startVol) * ratio).toFixed(3));
+      this.audio.volume = Math.max(
+        0,
+        Math.min(1, Number((startVol + (currentTarget - startVol) * ratio).toFixed(3))),
+      );
       if (step >= totalSteps) {
-        this.audio.volume = target;
+        this.audio.volume = currentTarget;
         this.clearFadeTimer();
       }
     }, 50);
   }
 
   private attemptPlay(): void {
-    if (!this.audio || this.errored || this.muted || this.paused) return;
+    if (!this.audio || this.errored || this.muted || this.paused || this.disposed) return;
     try {
       const result = this.audio.play();
       if (result && typeof result.then === 'function') {
@@ -212,7 +323,7 @@ export class RealmBgmPlayer {
             this.startFadeIn();
           })
           .catch(() => {
-            if (!this.errored && !this.muted && !this.paused) {
+            if (!this.errored && !this.muted && !this.paused && !this.disposed) {
               this.pendingPlay = true;
             }
           });
@@ -221,7 +332,7 @@ export class RealmBgmPlayer {
         this.startFadeIn();
       }
     } catch {
-      if (!this.errored && !this.muted && !this.paused) {
+      if (!this.errored && !this.muted && !this.paused && !this.disposed) {
         this.pendingPlay = true;
       }
     }

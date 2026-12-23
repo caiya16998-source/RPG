@@ -1,5 +1,9 @@
 import { HERO_LEVEL_TABLE, HERO_RULES } from '../../data/hero.data.ts';
 import type { AnimationTransitionRule, PlayerAnimationState } from '../player/types.ts';
+import type {
+  HitReactionType,
+  MonsterHitReactionSnapshot,
+} from './MonsterHitReaction.ts';
 
 export type CombatAnimationState =
   | 'Attack_1'
@@ -379,6 +383,12 @@ export interface TrainingDummySnapshot {
 
 export type CombatTargetSnapshot = TrainingDummySnapshot;
 
+export interface CombatComboSnapshot {
+  readonly count: number;
+  readonly remainingRatio: number;
+  readonly isActive: boolean;
+}
+
 export interface CombatRuntimeSnapshot {
   heroHp: number;
   heroMaxHp: number;
@@ -401,8 +411,26 @@ export interface CombatRuntimeSnapshot {
   activePlayerCc?: ActivePlayerCrowdControl | null;
   /** 受控结束后自动触发的免控保护剩余时长（秒），防止被 BOSS 无限连控 */
   ccImmunityRemainingSec?: number;
+  /** 全局连击动作次数快照（纯视觉反馈，无任何伤害或属性加成） */
+  combo?: CombatComboSnapshot;
   targets: readonly CombatTargetSnapshot[];
   popups: readonly FloatingCombatPopup[];
+}
+
+export type { HitReactionType, MonsterHitReactionSnapshot };
+
+export interface MonsterHitReactionDispatchEvent {
+  readonly targetId: string;
+  readonly hitType: HitReactionType;
+  readonly directionX: number;
+  readonly directionZ: number;
+  readonly intensity: number;
+  readonly scale: number;
+  readonly isBoss: boolean;
+  readonly isCrit: boolean;
+  readonly eventSeq: number;
+  readonly accepted: boolean;
+  readonly snapshot: MonsterHitReactionSnapshot;
 }
 
 /** RPG 战斗生命周期钩子（向后兼容历史无参构造） */
@@ -411,6 +439,7 @@ export interface FutureCombatLifecycleHooks {
   onHeroHpChanged?: (hp: number, maxHp: number) => void;
   onCritGaugeGain?: (amount: number) => void;
   onControlAuthorityChanged?: (hasControl: boolean) => void;
+  onMonsterHitReaction?: (event: MonsterHitReactionDispatchEvent) => void;
   /** 启用真实死亡（血量可归零触发复活）；默认 false 保持旧测试保底 1 HP 行为 */
   allowHeroDeath?: boolean;
   /** 启用暴击率随机判定；默认 false 保持旧单元测试伤害完全确定 */

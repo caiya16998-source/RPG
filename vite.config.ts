@@ -14,9 +14,9 @@ export default defineConfig(() => {
     plugins: [
       react(),
       tailwindcss(),
-      // Copies src/assets into dist/ so root-relative URLs like
-      // "/src/assets/images/..." (e.g. generate_image output) still resolve
-      // in production builds. Do not remove.
+      // Copies referenced files in src/assets into dist/ so root-relative URLs
+      // like "/src/assets/..." resolve in production builds without copying
+      // unreferenced duplicate/draft assets into dist/src/assets.
       {
         name: 'copy-unbundled-src-assets',
         apply: 'build',
@@ -27,8 +27,53 @@ export default defineConfig(() => {
           const distDir = path.resolve(rootDir, 'dist');
           const srcAssets = path.resolve(rootDir, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
-          if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
-            fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
+          if (!fs.existsSync(distDir) || !fs.existsSync(srcAssets)) {
+            return;
+          }
+
+          const collectFiles = (dir: string, skipDir?: string): string[] => {
+            const results: string[] = [];
+            for (const entry of fs.readdirSync(dir, {withFileTypes: true})) {
+              const fullPath = path.join(dir, entry.name);
+              if (skipDir && path.resolve(fullPath) === skipDir) {
+                continue;
+              }
+              if (entry.isDirectory()) {
+                results.push(...collectFiles(fullPath, skipDir));
+              } else if (entry.isFile()) {
+                results.push(fullPath);
+              }
+            }
+            return results;
+          };
+
+          const candidateAssets = collectFiles(srcAssets);
+          if (candidateAssets.length === 0) {
+            return;
+          }
+
+          const refTargets = [
+            path.resolve(rootDir, 'index.html'),
+            path.resolve(rootDir, 'public/manifest.json'),
+            path.resolve(rootDir, 'public/assets/manifest.json'),
+            ...collectFiles(path.resolve(rootDir, 'src'), srcAssets),
+          ].filter((p) => fs.existsSync(p) && /\.(tsx?|jsx?|css|html|json)$/i.test(p));
+
+          const combinedSource = refTargets
+            .map((p) => fs.readFileSync(p, 'utf8'))
+            .join('\n');
+
+          for (const assetFile of candidateAssets) {
+            const relFromRoot = path
+              .relative(rootDir, assetFile)
+              .split(path.sep)
+              .join('/');
+            if (combinedSource.includes(relFromRoot)) {
+              const relFromAssets = path.relative(srcAssets, assetFile);
+              const outPath = path.join(distAssets, relFromAssets);
+              fs.mkdirSync(path.dirname(outPath), {recursive: true});
+              fs.copyFileSync(assetFile, outPath);
+            }
           }
         },
       },

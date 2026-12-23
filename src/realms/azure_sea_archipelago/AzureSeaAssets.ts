@@ -13,6 +13,7 @@ import {
   AZURE_SEA_SPAWN,
   AZURE_SEA_STACKS,
   AZURE_SEA_STELE_POS,
+  AZURE_SEA_WATERWAY_SANDBARS,
   evalBridgeAt,
   evalPierAt,
   type BridgeSpec,
@@ -307,6 +308,9 @@ export function buildAzureSeaBridges(textures: AzureSeaTextureBundle): THREE.Gro
 
   for (const br of AZURE_SEA_BRIDGES) {
     buildOne(br);
+  }
+  for (const sb of AZURE_SEA_WATERWAY_SANDBARS) {
+    buildOne(sb);
   }
 
   const woodMat = new THREE.MeshStandardMaterial({ map: textures.woodDeckMap, color: 0xd9a86e, roughness: 0.78 });
@@ -642,8 +646,8 @@ export function buildAzureSeaInstancedFlora(): {
     for (const st of AZURE_SEA_COASTAL_STRUCTURES) {
       if (Math.hypot(x - st.x, z - st.z) < st.radius + 4.8) return true;
     }
-    // 避开全部 9 座桥梁与 2 座码头
-    for (const br of AZURE_SEA_BRIDGES) {
+    // 避开全部 9 座桥梁、3 条浅水沙洲水道与 2 座码头
+    for (const br of [...AZURE_SEA_BRIDGES, ...AZURE_SEA_WATERWAY_SANDBARS]) {
       const ev = evalBridgeAt(br, x, z);
       if (ev.onDeck) return true;
       const d0 = Math.hypot(x - br.x0, z - br.z0);

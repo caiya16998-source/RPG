@@ -1,23 +1,31 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DREAMLAND_REALMS } from '../src/data/realms.data.ts';
 import { EQUIPMENT_CATALOG, POTION_CATALOG } from '../src/data/items.data.ts';
+import { CHARACTER_ART_ASSETS } from '../src/docs/characterArtGallery.ts';
 import { buildDesignDocBundle } from '../src/docs/designDocGenerator.ts';
 
 describe('《幻境之旅》设计文档下载中心生成器', () => {
-  it('生成完整 6 章节、实时汇总指标与有效导出包', () => {
+  it('生成完整 6 章节、实时 S01–S10 汇总指标与有效导出包', () => {
     const bundle = buildDesignDocBundle();
 
     expect(bundle.chapters).toHaveLength(6);
     expect(bundle.stats.realmCount).toBe(DREAMLAND_REALMS.length);
     expect(bundle.stats.realmCount).toBe(10);
+    expect(bundle.stats.combatRealmCount).toBe(9);
     expect(bundle.stats.maxHeroLevel).toBe(50);
     expect(bundle.stats.skillCount).toBe(5);
     expect(bundle.stats.costumeCount).toBe(10);
     expect(bundle.stats.equipmentCount).toBe(EQUIPMENT_CATALOG.length);
     expect(bundle.stats.potionCount).toBe(POTION_CATALOG.length);
-    expect(bundle.stats.speciesCount).toBe(25);
-    expect(bundle.stats.bossCount).toBe(5);
-    expect(bundle.stats.placedEnemyCount).toBe(140);
+    expect(bundle.stats.potionCount).toBe(5);
+    expect(bundle.stats.speciesCount).toBe(53);
+    expect(bundle.stats.bossCount).toBe(9);
+    expect(bundle.stats.placedEnemyCount).toBe(296);
+    expect(bundle.stats.guardianStatueCount).toBe(4);
+    expect(bundle.stats.artAssetCount).toBe(137);
+    expect(bundle.stats.artCatalogEntryCount).toBe(67);
     expect(bundle.stats.qualityTierCount).toBe(4);
 
     for (const chapter of bundle.chapters) {
@@ -26,16 +34,32 @@ describe('《幻境之旅》设计文档下载中心生成器', () => {
       expect(chapter.markdown).not.toContain('NaN');
     }
 
+    // 核心玩法、战斗与系统校验
     expect(bundle.fullMarkdown).toContain('双环动作轮盘');
     expect(bundle.fullMarkdown).toContain('已移除独立重击');
     expect(bundle.fullMarkdown).toContain('星辉暴击终结');
     expect(bundle.fullMarkdown).toContain('--legacy-peer-deps');
-    expect(bundle.fullMarkdown).toContain('深湖巨鳄');
-    expect(bundle.fullMarkdown).toContain('瀑灵水蛟');
-    expect(bundle.fullMarkdown).toContain('古松守卫');
-    expect(bundle.fullMarkdown).toContain('琥珀岩龙');
-    expect(bundle.fullMarkdown).toContain('冰川巨灵王');
-    expect(bundle.fullMarkdown).toContain('天空神殿');
+    expect(bundle.fullMarkdown).toContain('AudioBusSystem');
+    expect(bundle.fullMarkdown).toContain('BgmDuckingController');
+    expect(bundle.fullMarkdown).not.toContain('攻/防 +30% 增益药水');
+    expect(bundle.fullMarkdown).not.toContain('减伤 90%');
+
+    // S01–S09 全部 9 位实战 BOSS 与 S10 4 尊守护神像/规划终极首领
+    for (const bossName of [
+      '深湖巨鳄',
+      '瀑灵水蛟',
+      '古松守卫',
+      '琥珀岩龙',
+      '冰川巨灵王',
+      '永冬巫王',
+      '沧海神皇',
+      '蚀星魔刃君',
+      '雷霆山丘之王',
+      '创世穹顶圣主',
+      '天空神殿',
+    ]) {
+      expect(bundle.fullMarkdown).toContain(bossName);
+    }
 
     expect(bundle.standaloneHtml).toContain('<!DOCTYPE html>');
     expect(bundle.standaloneHtml).toContain('《幻境之旅》完整游戏设计文档');
@@ -45,9 +69,30 @@ describe('《幻境之旅》设计文档下载中心生成器', () => {
       realms: unknown[];
       equipment: unknown[];
       bosses: unknown[];
+      enemyDefinitions: {
+        s06_09: Record<string, unknown>;
+      };
+      skyTempleGuardians: unknown[];
+      characterArtAssets: unknown[];
     };
     expect(parsed.realms).toHaveLength(10);
     expect(parsed.equipment).toHaveLength(EQUIPMENT_CATALOG.length);
-    expect(parsed.bosses).toHaveLength(5);
+    expect(parsed.bosses).toHaveLength(9);
+    expect(Object.keys(parsed.enemyDefinitions.s06_09)).toHaveLength(28);
+    expect(parsed.skyTempleGuardians).toHaveLength(4);
+    expect(parsed.characterArtAssets).toHaveLength(137);
+  });
+
+  it('完整保留全部 137 张主角、怪物、神像与 BOSS 原画/三视图/动作图资产及导出引用', () => {
+    const bundle = buildDesignDocBundle();
+    expect(CHARACTER_ART_ASSETS).toHaveLength(137);
+
+    for (const asset of CHARACTER_ART_ASSETS) {
+      const diskPath = path.resolve(process.cwd(), 'public', asset.url.replace(/^\//, ''));
+      expect(fs.existsSync(diskPath), `Missing artwork on disk: ${diskPath}`).toBe(true);
+      expect(bundle.fullMarkdown, `Missing ${asset.filename} in fullMarkdown`).toContain(asset.url);
+      expect(bundle.standaloneHtml, `Missing ${asset.filename} in standaloneHtml`).toContain(asset.url);
+      expect(bundle.structuredJson, `Missing ${asset.filename} in structuredJson`).toContain(asset.url);
+    }
   });
 });

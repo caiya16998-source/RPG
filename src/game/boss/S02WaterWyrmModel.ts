@@ -3,6 +3,7 @@ import type { S02BossAttackId } from '../../data/s02Enemies.data.ts';
 import type { AssetManager, LoadedModelAsset } from '../../engine/AssetManager.ts';
 import type { QualityRuntimeInfo } from '../../engine/rendering/QualityManager.ts';
 import type { BossAIState, BossAttackSubPhase } from './BossTypes.ts';
+import type { MonsterHitReactionSnapshot } from '../combat/MonsterHitReaction.ts';
 
 export const S02_WATER_WYRM_ASSET_KEY = 'boss_waterfall_water_wyrm' as const;
 export const S02_WATER_WYRM_PROCEDURAL_KEY = 'procedural_waterfall_water_wyrm' as const;
@@ -28,7 +29,11 @@ export interface WyrmAnimationPose {
 export interface S02WaterWyrmModelHandle {
   readonly root: THREE.Group;
   readonly triangleCount: number;
-  applyPose(pose: WyrmAnimationPose, dtSec: number): void;
+  applyPose(
+    pose: WyrmAnimationPose,
+    dtSec: number,
+    hitReaction?: MonsterHitReactionSnapshot | null,
+  ): void;
   applyQuality(info: QualityRuntimeInfo): void;
   dispose(): void;
 }
@@ -504,7 +509,11 @@ export function createS02WaterWyrmModelHandle(loaded: LoadedModelAsset): S02Wate
       : null;
   const baseBodyY = rig?.baseBodyY ?? 2.35;
 
-  const applyPose = (pose: WyrmAnimationPose, _dtSec: number): void => {
+  const applyPose = (
+    pose: WyrmAnimationPose,
+    _dtSec: number,
+    hitReaction?: MonsterHitReactionSnapshot | null,
+  ): void => {
     root.visible = pose.visible;
     if (!pose.visible) return;
 
@@ -631,9 +640,26 @@ export function createS02WaterWyrmModelHandle(loaded: LoadedModelAsset): S02Wate
       }
     }
 
+    // 局部加性受击反馈（从当前帧姿态重新叠加，绝不累积，水蛟附带轻柔颈部反仰）
+    let rPitch = 0;
+    let rRoll = 0;
+    let rSquashY = 1;
+    let rStretchXZ = 1;
+    if (hitReaction && hitReaction.active && pose.aiState !== 'Dead' && pose.aiState !== 'Dormant') {
+      const c = Math.cos(pose.yaw);
+      const sYaw = Math.sin(pose.yaw);
+      const localPitch = hitReaction.tiltPitchRad * c - hitReaction.tiltRollRad * sYaw;
+      const localRoll = hitReaction.tiltPitchRad * sYaw + hitReaction.tiltRollRad * c;
+      rPitch = localPitch * 1.05;
+      rRoll = localRoll * 0.85;
+      rSquashY = 1 + (hitReaction.squashY - 1) * 0.85;
+      rStretchXZ = 1 + (hitReaction.stretchXZ - 1) * 0.85;
+    }
+
     rig.bodyGroup.position.y = baseBodyY + bodyYOffset;
-    rig.bodyGroup.rotation.x = bodyPitch;
-    rig.neckGroup.rotation.x = neckPitch;
+    rig.bodyGroup.rotation.set(bodyPitch + rPitch, 0, rRoll);
+    rig.bodyGroup.scale.set(rStretchXZ, rSquashY, rStretchXZ);
+    rig.neckGroup.rotation.x = neckPitch - rPitch * 0.35;
     rig.headGroup.rotation.set(headPitch, headYaw, 0);
     rig.jawGroup.rotation.x = jawOpen;
     root.scale.setScalar(scale);
@@ -666,16 +692,18 @@ export function createS02WaterWyrmModelHandle(loaded: LoadedModelAsset): S02Wate
     const sacScale = 1 + (pose.activeAttackId === 'boss_wyrm_beam' ? 0.34 : Math.sin(t * 3.0) * 0.06);
     rig.throatSac.scale.set(0.92 * sacScale, 0.82 * sacScale, 1.18 * sacScale);
 
-    // Hit flash tint
-    if (pose.hitFlash > 0.01) {
-      rig.bodyMat.emissive.setRGB(pose.hitFlash * 0.85, pose.hitFlash * 0.32, pose.hitFlash * 0.25);
-      rig.bodyMat.emissiveIntensity = 1.0;
-    } else if (pose.phase === 3) {
+    // Hit flash tint（严格保护 P2/P3 阶段光色相与前摇预警，绝不覆写为纯红）
+    if (pose.phase === 3) {
       rig.bodyMat.emissive.setHex(0x105568);
-      rig.bodyMat.emissiveIntensity = 0.55;
+      rig.bodyMat.emissiveIntensity =
+        0.55 + (pose.attackSubPhase === 'telegraph' ? 0 : pose.hitFlash * 0.35);
     } else if (pose.phase === 2) {
       rig.bodyMat.emissive.setHex(0x0b3948);
-      rig.bodyMat.emissiveIntensity = 0.32;
+      rig.bodyMat.emissiveIntensity =
+        0.32 + (pose.attackSubPhase === 'telegraph' ? 0 : pose.hitFlash * 0.35);
+    } else if (pose.hitFlash > 0.01 && pose.attackSubPhase !== 'telegraph') {
+      rig.bodyMat.emissive.setRGB(pose.hitFlash * 0.85, pose.hitFlash * 0.32, pose.hitFlash * 0.25);
+      rig.bodyMat.emissiveIntensity = 0.85;
     } else {
       rig.bodyMat.emissive.setHex(0x000000);
       rig.bodyMat.emissiveIntensity = 0;

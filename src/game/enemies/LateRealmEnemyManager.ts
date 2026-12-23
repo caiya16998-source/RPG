@@ -144,7 +144,7 @@ export class LateRealmEnemyManager {
         initialYaw: Math.atan2(-spawnPos.x, -spawnPos.z),
         onDefeated: (defeated) => this.handleEntityDefeated(defeated),
         onSpawnTelegraph: (origin, radius, durationSec) => {
-          this.combatController?.feedback.spawnEnemyTelegraphRing(origin, radius, durationSec);
+          this.combatController?.feedback.spawnEnemyTelegraphRing(origin, radius, durationSec, entry.id);
         },
         onSpawnHitPop: (center, isDeath) => {
           this.combatController?.feedback.spawnBubblePop(center, isDeath);

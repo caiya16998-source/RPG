@@ -83,6 +83,122 @@ export const PLAYER_ANIMATION_RULES: Readonly<
   },
 };
 
+export type SkillAnimationState =
+  | 'Skill_ShieldBash'
+  | 'Skill_AzureThrust'
+  | 'Skill_Fortitude'
+  | 'Skill_Berserk'
+  | 'Skill_DreamlightFinisher';
+
+export type UpperBodySkillAnimationState = 'Skill_Fortitude' | 'Skill_Berserk';
+
+export type FinisherSubPhase = 'charge' | 'beat' | 'climax' | 'settle';
+
+export interface FinisherBeatDrive {
+  subPhase: FinisherSubPhase;
+  /** 0..9 对应真实 beatTimes 索引；起势阶段为 -1，终爆/收势为 9 */
+  beatIndex: number;
+  isHeavyBeat: boolean;
+  /** 当前阶段/拍内归一化进度 0..1 */
+  localProgress: number;
+  /** 整体演出时间（秒） */
+  elapsedSec: number;
+}
+
+export type PlayerFullAnimationState =
+  | PlayerAnimationState
+  | 'Attack_1'
+  | 'Attack_2'
+  | 'Attack_3'
+  | 'HeavyAttack'
+  | 'Block'
+  | 'HitReact'
+  | 'Death'
+  | SkillAnimationState;
+
+export interface SkillAnimationRule {
+  readonly state: SkillAnimationState;
+  readonly priority: number;
+  readonly blendSec: number;
+  readonly interruptibleBy: readonly PlayerFullAnimationState[];
+  readonly isUpperBodyOverlay: boolean;
+  readonly description: string;
+}
+
+/**
+ * PHASE CF-06：五项主动技能独立动画规则表（与原有 8 项 PLAYER_ANIMATION_RULES 完全解耦）
+ */
+export const SKILL_ANIMATION_RULES: Readonly<
+  Record<SkillAnimationState, SkillAnimationRule>
+> = {
+  Skill_ShieldBash: {
+    state: 'Skill_ShieldBash',
+    priority: 52,
+    blendSec: 0.06,
+    interruptibleBy: ['Death', 'HitReact', 'Dodge'],
+    isUpperBodyOverlay: false,
+    description: '盾击独立动作：沉身蓄盾 -> 左肩前顶爆发撞击 -> 稳身收势（收势段可取消）',
+  },
+  Skill_AzureThrust: {
+    state: 'Skill_AzureThrust',
+    priority: 54,
+    blendSec: 0.055,
+    interruptibleBy: ['Death', 'HitReact'],
+    isUpperBodyOverlay: false,
+    description: '突刺独立动作：与 0.44s 位移曲线严格同步的压身直刺与滑步收剑',
+  },
+  Skill_Fortitude: {
+    state: 'Skill_Fortitude',
+    priority: 25,
+    blendSec: 0.08,
+    interruptibleBy: [
+      'Death',
+      'HitReact',
+      'Dodge',
+      'Attack_1',
+      'Attack_2',
+      'Attack_3',
+      'HeavyAttack',
+      'Block',
+      'Skill_ShieldBash',
+      'Skill_AzureThrust',
+      'Skill_Berserk',
+      'Skill_DreamlightFinisher',
+    ],
+    isUpperBodyOverlay: true,
+    description: '坚毅上身叠加动作：举盾护胸与竖剑宣誓，完整保留移动下肢步态',
+  },
+  Skill_Berserk: {
+    state: 'Skill_Berserk',
+    priority: 25,
+    blendSec: 0.08,
+    interruptibleBy: [
+      'Death',
+      'HitReact',
+      'Dodge',
+      'Attack_1',
+      'Attack_2',
+      'Attack_3',
+      'HeavyAttack',
+      'Block',
+      'Skill_ShieldBash',
+      'Skill_AzureThrust',
+      'Skill_Fortitude',
+      'Skill_DreamlightFinisher',
+    ],
+    isUpperBodyOverlay: true,
+    description: '狂暴上身叠加动作：蓄劲内收后展臂扬剑战吼，完整保留移动下肢步态',
+  },
+  Skill_DreamlightFinisher: {
+    state: 'Skill_DreamlightFinisher',
+    priority: 90,
+    blendSec: 0.055,
+    interruptibleBy: ['Death'],
+    isUpperBodyOverlay: false,
+    description: '星辉暴击终结技独立动作：聚星起势 -> 十拍星穹连斩 -> 凌空星坠终爆 -> 可取消收剑余韵',
+  },
+};
+
 export interface PlayerMoveCommand {
   /** 归一化横向输入（-1 左 .. +1 右） */
   right: number;
@@ -106,8 +222,9 @@ export interface PlayerRuntimeSnapshot {
   maxJumps: number;
   canDoubleJump: boolean;
   isDodging: boolean;
+  isSkillCharging?: boolean;
   dodgeCooldownRemaining: number;
-  animationState: PlayerAnimationState | 'Attack_1' | 'Attack_2' | 'Attack_3' | 'HeavyAttack' | 'Block' | 'HitReact' | 'Death';
+  animationState: PlayerFullAnimationState;
   surfaceType: SurfaceType;
   blockedBy: MovementResolution['blockedBy'];
   blockedReason: string | null;

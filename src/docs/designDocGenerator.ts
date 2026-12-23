@@ -33,13 +33,31 @@ import { S02_BOSS_DEFINITION, S02_ENEMY_DEFINITIONS } from '../data/s02Enemies.d
 import { S03_BOSS_DEFINITION, S03_ENEMY_DEFINITIONS } from '../data/s03Enemies.data.ts';
 import { S04_BOSS_DEFINITION, S04_ENEMY_DEFINITIONS } from '../data/s04Enemies.data.ts';
 import { S05_BOSS_DEFINITION, S05_ENEMY_DEFINITIONS } from '../data/s05Enemies.data.ts';
+import {
+  LATE_MONSTER_SPECIES,
+  LATE_REALM_BOSS_CONFIGS,
+  LATE_REALM_ROSTERS,
+  LATE_REALM_SPECIES_BY_REALM,
+  type LateBossConfig,
+  type LateRealmId,
+} from '../data/s06_09Enemies.data.ts';
 import type { EnemyDefinition, RealmId, Vec3Tuple } from '../data/types.ts';
 import { DEFAULT_ASSET_MANIFEST } from '../engine/AssetManager.ts';
+import {
+  AUDIO_COMPRESSOR_CONFIG,
+  DEFAULT_AUDIO_VOLUME_SETTINGS,
+} from '../engine/audio/AudioBusSystem.ts';
+import { BGM_MIX_STATE_SPECS } from '../engine/audio/BgmDuckingController.ts';
+import { REALM_BGM_TRACKS } from '../engine/audio/RealmBgmPlayer.ts';
 import { BOSS_AI_STATE_RULES, DEEP_LAKE_CROC_CONFIG } from '../game/boss/BossTypes.ts';
 import { S02_WATER_WYRM_CONFIG } from '../game/boss/S02WaterWyrm.ts';
 import { S03_TREANT_CONFIG } from '../game/boss/S03Treant.ts';
 import { S04_DRAKE_CONFIG } from '../game/boss/S04Drake.ts';
 import { S05_YETI_CONFIG } from '../game/boss/S05Yeti.ts';
+import {
+  COMBAT_AUDIO_CONCURRENCY_LIMITS,
+  COMBAT_SOUND_REGISTRY,
+} from '../game/combat/CombatAudio.ts';
 import {
   COMBAT_RULES,
   SHIELD_BLOCK_CONFIG,
@@ -52,6 +70,19 @@ import { S03_EXPECTED_COUNTS } from '../game/enemies/s03Roster.ts';
 import { S04_EXPECTED_COUNTS } from '../game/enemies/s04Roster.ts';
 import { S05_EXPECTED_COUNTS } from '../game/enemies/s05Roster.ts';
 import { CLIENT_VERSION } from '../game/network/types.ts';
+import {
+  ICE_CROWN_BOSS_ARENA,
+  ICE_CROWN_RETURN_PORTAL,
+  ICE_CROWN_SPAWN,
+} from '../realms/ice_crown_fortress/IceCrownLayout.ts';
+import { SKY_TEMPLE_GUARDIAN_SPECS } from '../realms/sky_temple/SkyTempleRoute.ts';
+import {
+  CHARACTER_ART_ASSETS,
+  CHARACTER_ART_KIND_LABELS,
+  HERO_COSTUME_ART_ASSETS,
+  type CharacterArtAsset,
+} from './characterArtGallery.ts';
+import { buildConceptArtCatalog, type ConceptArtCatalog } from './conceptArtCatalog.ts';
 
 export interface DesignDocChapter {
   readonly id: string;
@@ -78,6 +109,9 @@ export interface DesignDocSummaryStats {
   readonly qualityTierCount: number;
   readonly modelAssetCount: number;
   readonly audioAssetCount: number;
+  readonly artAssetCount: number;
+  readonly artCatalogEntryCount: number;
+  readonly guardianStatueCount: number;
 }
 
 export interface DesignDocBundle {
@@ -91,6 +125,13 @@ export interface DesignDocBundle {
   readonly standaloneHtml: string;
   readonly structuredJson: string;
 }
+
+const LATE_REALM_RECOMMENDED_LEVEL: Readonly<Record<LateRealmId, number>> = {
+  moonlit_marsh: 28,
+  coral_coast: 33,
+  starlight_ruins: 38,
+  sky_realm: 43,
+};
 
 function fmtVec3(pos: Vec3Tuple): string {
   return `(${pos.x}, ${pos.y}, ${pos.z})`;
@@ -109,20 +150,70 @@ function fmtStats(stats: { maxHp?: number; attack?: number; defense?: number; cr
   return parts.length > 0 ? parts.join('、') : '无';
 }
 
-function buildOverviewChapter(): DesignDocChapter {
-  const totalSpecies =
+function getLateRealmCounts(realmId: LateRealmId): {
+  total: number;
+  normal: number;
+  elite: number;
+  bySpecies: Record<string, number>;
+} {
+  const roster = LATE_REALM_ROSTERS[realmId];
+  const bySpecies: Record<string, number> = {};
+  let normal = 0;
+  let elite = 0;
+  for (const entry of roster) {
+    bySpecies[entry.speciesId] = (bySpecies[entry.speciesId] ?? 0) + 1;
+    if (entry.tier === 'elite') elite += 1;
+    else normal += 1;
+  }
+  return {
+    total: roster.length,
+    normal,
+    elite,
+    bySpecies,
+  };
+}
+
+function computeCombatEcosystemTotals(): {
+  combatRealmCount: number;
+  speciesCount: number;
+  bossCount: number;
+  placedEnemyCount: number;
+} {
+  const earlySpeciesCount =
     Object.keys(S01_V2_ENEMY_DEFINITIONS).length +
     Object.keys(S02_ENEMY_DEFINITIONS).length +
     Object.keys(S03_ENEMY_DEFINITIONS).length +
     Object.keys(S04_ENEMY_DEFINITIONS).length +
     Object.keys(S05_ENEMY_DEFINITIONS).length;
 
-  const totalPlacedEnemies =
+  const lateSpeciesCount = Object.values(LATE_REALM_SPECIES_BY_REALM).reduce(
+    (sum, list) => sum + list.length,
+    0,
+  );
+
+  const earlyPlacedCount =
     S01_V2_EXPECTED_COUNTS.total +
     S02_EXPECTED_COUNTS.total +
     S03_EXPECTED_COUNTS.total +
     S04_EXPECTED_COUNTS.total +
     S05_EXPECTED_COUNTS.total;
+
+  const latePlacedCount = Object.values(LATE_REALM_ROSTERS).reduce(
+    (sum, roster) => sum + roster.length,
+    0,
+  );
+
+  return {
+    combatRealmCount: 5 + Object.keys(LATE_REALM_BOSS_CONFIGS).length,
+    speciesCount: earlySpeciesCount + lateSpeciesCount,
+    bossCount: 5 + Object.keys(LATE_REALM_BOSS_CONFIGS).length,
+    placedEnemyCount: earlyPlacedCount + latePlacedCount,
+  };
+}
+
+function buildOverviewChapter(artCatalog: ConceptArtCatalog): DesignDocChapter {
+  const totals = computeCombatEcosystemTotals();
+  const monsterArtCount = CHARACTER_ART_ASSETS.length - HERO_COSTUME_ART_ASSETS.length;
 
   const markdown = `# 第一章：游戏总览、核心玩法闭环与设计铁律
 
@@ -131,42 +222,46 @@ function buildOverviewChapter(): DesignDocChapter {
 - **游戏名称**：《幻境之旅》（Dreamland Journey）
 - **客户端版本**：\`v${CLIENT_VERSION}\`
 - **产品定位**：清新明亮画风的 3D 第三人称奇幻动作角色扮演游戏（3D Fantasy Action RPG），面向 **PC 键鼠** 与 **手机横屏全屏触控** 双端运行。
-- **技术底座**：React 19 + TypeScript + Three.js 3D 实时渲染 + Express SPA 服务端承载 + 本地持久化存档（\`LocalSaveManager\`）。
-- **视觉美学与色彩方向**：蓝天白云、阳光绿地、清澈水面、瀑布虹雾、紫红松林、琥珀风谷、极地冰川、碧海白沙与宇宙远古神殿，严禁暗黑压抑色调。
+- **技术底座**：React 19 + TypeScript + Three.js 3D 实时渲染 + Express SPA 服务端承载 + 本地持久化存档（\`LocalSaveManager\`）+ 全局音频总线系统（\`AudioBusSystem\`）。
+- **视觉美学与色彩方向**：蓝天白云、阳光绿地、清澈水面、瀑布虹雾、紫红松林、琥珀风谷、极地冰川、冰冠王宫、碧海白沙、星沙圣域、浮空云海与宇宙远古神殿，严禁暗黑压抑色调。
 
 ## 1.2 体量总览（来自实时代码配置）
 
 | 核心模块 | 当前已实装规模 | 说明 |
 | --- | --- | --- |
-| 探索区域（Realms） | **${DREAMLAND_REALMS.length} 个完整 3D 场景** | S01–S05 含完整战斗/掉落/BOSS，S06–S10 含完整 3D 地形/建筑/地标探索与 BOSS 战场预留 |
-| 主角等级上限 | **Lv.1 – Lv.${HERO_RULES.maxLevel}** | 50 级全确定性数值曲线，每升 1 级自动获 \`+${HERO_RULES.skillPointsPerLevelUp}\` 技能点 |
-| 区域专属服装 | **${Object.keys(REGION_COSTUMES).length} 套** | 每个区域自动切换专属配色旅人/守护套装，装备本身不改变角色外观 |
-| 主角技能体系 | **${HERO_SKILLS.length} 个主动技能** | 2 个剑术攻击技 + 2 个强化增益技 + 1 个满暴击条星辉终结技（均可升至 Lv.10） |
-| 装备系统 | **${EQUIPMENT_CATALOG.length} 件** | 覆盖 6 大部位（武器/盾牌/头盔/盔甲/鞋子/饰品）与 5 种品质（普通至传说） |
-| 药水系统 | **${POTION_CATALOG.length} 种** | 4 档瞬间回血药水 + 2 种 30 秒攻/防 +30% 增益药水（无精力药水） |
-| 怪物与首领生态 | **${totalSpecies} 个怪物物种（共 ${totalPlacedEnemies} 只） + 5 大场景 BOSS** | S01–S05 全部实装独立 AI、前摇预警、永久击杀进度与全清唤醒首领机制 |
+| 探索区域（Realms） | **${DREAMLAND_REALMS.length} 个完整 3D 场景** | S01–S09 共 ${totals.combatRealmCount} 境已实装完整战斗/掉落/商店/BOSS；S10 天空神殿含宇宙三层圣殿、4 尊静默守护神像与终局首领圣环规划 |
+| 主角等级上限 | **Lv.1 – Lv.${HERO_RULES.maxLevel}** | 50 级全确定性数值曲线（清空 S01–S09 踏入 S10 时稳定达到 Lv.48），每升 1 级自动获 \`+${HERO_RULES.skillPointsPerLevelUp}\` 技能点 |
+| 区域专属服装 | **${Object.keys(REGION_COSTUMES).length} 套进阶套装** | 进入各区域自动切换专属外观（无换装特效、装备穿戴仅加属性）；随 S01→S10 从纯布衣、轻革/皮甲进阶至全身圣甲，并同步进阶头盔、剑盾与披风徽章 |
+| 主角技能体系 | **${HERO_SKILLS.length} 个主动技能** | 2 个剑术攻击技（盾击/突刺）+ 2 个强化增益技（坚毅/狂暴）+ 1 个满暴击条星辉终结技（均具独立动作且可升至 Lv.10） |
+| 装备系统 | **${EQUIPMENT_CATALOG.length} 件** | 覆盖 S01–S09 共 9 境商店与 BOSS 掉落，涵盖 6 大部位（武器/盾牌/头盔/盔甲/鞋子/饰品）与 5 种品质 |
+| 药水系统 | **${POTION_CATALOG.length} 种生命恢复药水** | 5 档瞬间回血药水，共享 ${RPG_COMBAT_RULES.potionCooldownSec}s 冷却；已取消攻防增益药水，严禁设置精力药水 |
+| 怪物与首领生态 | **${totals.speciesCount} 个战斗物种（${totals.placedEnemyCount} 只） + ${totals.bossCount} 位实战 BOSS** | S01–S09 全部实装独立 AI、前摇预警、BOSS 局部加性受击反馈与全清唤醒机制；S10 实装 ${SKY_TEMPLE_GUARDIAN_SPECS.length} 尊 17.5m 守护巨像与 1 位终局首领原画规划 |
+| 美术原画档案馆 | **${CHARACTER_ART_ASSETS.length} 张成图资产** | 含主角十境总图与三视图 ${HERO_COSTUME_ART_ASSETS.length} 张、怪物/精英/BOSS/神像概念图、三视图、动作图与 BOSS 阶段图 ${monsterArtCount} 张（覆盖 ${artCatalog.totals.completed}/${artCatalog.totals.total} 个图鉴角色） |
+| 全局音频与混音 | **6 音频总线 + ${Object.keys(REALM_BGM_TRACKS).length} 境独立 BGM** | 支持主音量/BGM/音效/UI/BOSS 五路独立音量与静音，集中动态压缩器防爆音与 7 态 BGM 动态 Ducking 混音 |
 | 动态画质档位 | **${QUALITY_ORDER.length} 档 × 9 维参数** | 流畅 / 均衡 / 精致 / 梦幻，支持自适应硬件检测与运行期平滑降档 |
 
 ## 1.3 核心玩法闭环
 
-1. **启程探索与地形穿梭**：玩家进入 3D 幻境，沿盘山石径、溪流拱桥、悬空栈道、冰洞阶梯或室内旋梯推进，触发沿途检查点。
-2. **爽快近战与机制破招**：以 **三段轻击连斩 + 盾牌正面格挡（65% 减伤） + 方向闪避 + 跳跃/二段跳** 为核心骨架，穿插 **盾击（眩晕控制）/ 突刺（突进输出）/ 坚毅 / 狂暴 / 星辉暴击终结**。
-3. **清场永久化与首领决战**：区域内所有普通怪与精英怪 **击败后永久消失**，仅掉落金币（掉落量已提升 +150%）与双倍经验（+100%）。全清当前区域全部守卫后，专属区域 BOSS 自动觉醒现身。
-4. **首领破局与传说战利品**：击败 BOSS 后 100% 必掉当前秘境的 **专属传说单手剑** 与 **史诗/传说饰品**，并激活前往下一秘境的传送门。
-5. **跨区成长继承**：角色等级、技能等级、未分配技能点、金币、装备穿戴、背包与药水库存全部跨区域无缝继承，并在浏览器本地自动保存（含副本备份）。
+1. **启程探索与立体穿越**：玩家进入 3D 幻境，沿盘山石径、溪流拱桥、悬空栈道、五层室内旋梯、珊瑚浅滩、星沙遗迹与高空浮岛推进，触发沿途检查点。
+2. **爽快近战与独立技战**：以 **三段轻击连斩 + 盾牌正面格挡（65% 减伤） + 方向闪避 + 跳跃/二段跳** 为核心骨架，衔接 **盾击（眩晕控制）/ 突刺（高速穿刺+打断眩晕）/ 坚毅（高额减伤）/ 狂暴（全伤害提升）/ 星辉暴击终结（4 秒十拍星斩必暴击）**。
+3. **打击反馈与全局连击**：每次命中均触发分级方向性星芒火花、暴击脉冲飘字与独立清脆音效，累计 25 次有效命中蓄满星辉暴击条；右上角实时跃动非增益纯表现 **COMBO ×N** 连击计数。
+4. **清场永久化与九境首领决战**：S01–S09 区域内所有普通怪与精英怪 **击败后永久消失**（仅掉落金币 + 双倍经验）；残余 ≤3 只守卫时顶部弹出方位指引；全清当前区域守卫后，专属区域 BOSS 自动觉醒现身。
+5. **首领破局与传说战利品**：击败各境 BOSS 后 100% 必掉当前秘境的 **专属传说单手剑** 与 **史诗/传说饰品**，并激活通往下一秘境的传送门。
+6. **跨区成长继承**：角色等级、技能等级、未分配技能点、金币、装备穿戴、背包、药水库存、击杀进度与音频音量设置全部跨区域无缝继承，并在浏览器本地自动保存。
 
 ## 1.4 已锁定的设计铁律（不可违背）
 
 | 约束规则 | 配置键与当前值 | 具体游戏表现 |
 | --- | --- | --- |
-| 无精力条 | \`HERO_RULES.hasStaminaBar = ${HERO_RULES.hasStaminaBar}\` | 普攻、格挡、闪避、跳跃均不消耗精力/耐力值，不设精力药水 |
+| 无精力条 | \`HERO_RULES.hasStaminaBar = ${HERO_RULES.hasStaminaBar}\` | 普攻、格挡、闪避、跳跃均不消耗精力/耐力值，严禁设置精力药水 |
+| 仅生命恢复药水 | \`POTION_CATALOG.length = ${POTION_CATALOG.length}\` | 仅提供 5 档瞬间回血药水（共用 10s 冷却），已取消任何攻防临时增益药水 |
 | 无重击操作 | 已从双端输入移除 | 主角取消长按/独立重击按键，点击即连招三段斩，保证手感干脆及状态栏零抖动 |
 | 无硬性目标锁定 | \`HERO_RULES.hasEnemyLockOn = ${HERO_RULES.hasEnemyLockOn}\` | 保留自由视角控制与轻度攻击软朝向辅助（不劫持镜头） |
 | 禁止空中攻击与空中格挡 | \`allowAirAttack = ${HERO_RULES.allowAirAttack}\`, \`allowAirBlock = ${COMBAT_RULES.allowAirBlock}\` | 跳跃与二段跳专注地形攀爬与躲避冲击波/横扫 |
 | 闪避纯位移无无敌帧 | \`dodgeHasInvulnerability = ${HERO_RULES.dodgeHasInvulnerability}\` | 闪避依靠真实物理移速与碰撞位移脱离红圈预警区，不存在无敌穿伤 |
 | 正面举盾普通格挡 | \`blockDamageReduction = ${HERO_RULES.blockDamageReduction}\`（65%） | 盾牌仅做正面减伤格挡（盾击作为独立 1 号主动技能释放），无弹性弹反机制 |
 | 装备不改外观 | \`equipmentChangesHeroAppearance = ${WORLD_GAMEPLAY_RULES.equipmentChangesHeroAppearance}\` | 穿脱任何品质装备仅影响四维属性；外观由所在区域自动切换专属服装 |
-| 无隐藏收集与支线杂项 | \`hasHiddenAreas = false, hasChests = false, hasSideQuests = false\` | 无隐藏宝箱、采集、收集物与支线任务，体验聚焦主线探索与战斗成长 |
+| 严禁魔法与支线收集 | \`hasHiddenAreas = false, hasChests = false, hasSideQuests = false\` | 不使用元素魔法；无隐藏宝箱、采集物与支线任务，体验聚焦主线探索与单手剑盾动作战斗 |
 | 单机离线完整存档 | \`storageMode = 'browser_local'\` | 无需账号注册即可完整保存、重置与继续冒险进度 |
 `;
 
@@ -175,18 +270,25 @@ function buildOverviewChapter(): DesignDocChapter {
     order: 1,
     slug: 'overview-and-pillars',
     title: '游戏总览与设计铁律',
-    subtitle: '项目定位、实时体量统计、玩法闭环与核心规则锁定',
-    summary: '涵盖《幻境之旅》核心体验目标、十大秘境总览指标与已锁定的 9 条战斗/世界设计铁律。',
+    subtitle: '项目定位、十境实装体量、玩法闭环与核心规则锁定',
+    summary: '涵盖《幻境之旅》核心体验目标、S01–S10 实时体量指标与已锁定的 10 条战斗/世界设计铁律。',
     tags: ['核心定位', '玩法闭环', '设计铁律'],
     markdown,
   };
 }
 
 function buildWorldRealmsChapter(): DesignDocChapter {
+  const s06Counts = getLateRealmCounts('moonlit_marsh');
+  const s07Counts = getLateRealmCounts('coral_coast');
+  const s08Counts = getLateRealmCounts('starlight_ruins');
+  const s09Counts = getLateRealmCounts('sky_realm');
+
   const realmOverviewRows = DREAMLAND_REALMS.map((r) => {
     const costume = REGION_COSTUMES[r.id];
     const combatStatus =
-      r.order <= 5 ? '完整 3D 场景 + 全怪物/精英/BOSS + 商店' : '完整 3D 环境 + 检查点 + BOSS 战场预留';
+      r.order <= 9
+        ? '完整 3D 场景 + 全怪物/精英/BOSS + 商店'
+        : '完整 3D 宇宙圣殿 + 4 尊守护神像（终局首领规划中）';
     return `| ${String(r.order).padStart(2, '0')} | **${r.name}** (\`${r.id}\`) | ${r.subtitle} | Lv.${r.recommendedLevel[0]}–${r.recommendedLevel[1]} | ${r.difficultyMultiplier.toFixed(2)}× | ${costume.name} | ${combatStatus} |`;
   }).join('\n');
 
@@ -197,7 +299,7 @@ function buildWorldRealmsChapter(): DesignDocChapter {
       arena: `湖心岛 (${LAKE_SECRET_LAYOUT.bossArena.center.x}, ${LAKE_SECRET_LAYOUT.bossArena.center.y}, ${LAKE_SECRET_LAYOUT.bossArena.center.z}) · 半径 ${LAKE_SECRET_LAYOUT.bossArena.radius}m`,
       portal: fmtVec3(LAKE_SECRET_LAYOUT.portalPosition),
       checkpoints: LAKE_SECRET_LAYOUT.checkpoints.map((c) => `${c.name} \`${fmtVec3(c.position)}\``).join('、'),
-      details: `5 大怪物分布区（A–E 共 ${S01_V2_EXPECTED_COUNTS.total} 只：普通 ${S01_V2_EXPECTED_COUNTS.normal} + 精英 ${S01_V2_EXPECTED_COUNTS.elite}）；梦幻木桥 z=${LAKE_SECRET_LAYOUT.bridge.startZ}→${LAKE_SECRET_LAYOUT.bridge.endZ}（宽 ${LAKE_SECRET_LAYOUT.bridge.width}m）。`,
+      details: `5 大怪物分布区（A–E 共 ${S01_V2_EXPECTED_COUNTS.total} 只：普通 ${S01_V2_EXPECTED_COUNTS.normal} + 精英 ${S01_V2_EXPECTED_COUNTS.elite}）与首领「深湖巨鳄」；梦幻木桥 z=${LAKE_SECRET_LAYOUT.bridge.startZ}→${LAKE_SECRET_LAYOUT.bridge.endZ}（宽 ${LAKE_SECRET_LAYOUT.bridge.width}m）。`,
       zones: LAKE_SECRET_ZONE_ALLOCATION.map((z) => `  - **${z.label}**：${z.purpose}`).join('\n'),
     },
     {
@@ -206,7 +308,7 @@ function buildWorldRealmsChapter(): DesignDocChapter {
       arena: `${HEAVENFALL_VALLEY_LAYOUT.bossArena.name} ${fmtVec3(HEAVENFALL_VALLEY_LAYOUT.bossArena.center)} · 直径 ${HEAVENFALL_VALLEY_LAYOUT.bossArena.diameter}m`,
       portal: fmtVec3(HEAVENFALL_VALLEY_LAYOUT.portalPosition),
       checkpoints: HEAVENFALL_VALLEY_LAYOUT.checkpoints.map((c) => `${c.name} \`${fmtVec3(c.position)}\``).join('、'),
-      details: `三瀑汇潭与双弧彩虹水雾地貌，双梁木桥中心 \`${fmtVec3(HEAVENFALL_VALLEY_LAYOUT.bridgeCenter)}\`，全区配置 ${S02_EXPECTED_COUNTS.total} 只怪物与首领「瀑灵水蛟」。`,
+      details: `三瀑汇潭与双弧彩虹水雾地貌，双梁木桥中心 \`${fmtVec3(HEAVENFALL_VALLEY_LAYOUT.bridgeCenter)}\`，全区配置 ${S02_EXPECTED_COUNTS.total} 只怪物（普通 ${S02_EXPECTED_COUNTS.normal} + 精英 ${S02_EXPECTED_COUNTS.elite}）与首领「瀑灵水蛟」。`,
       zones: '',
     },
     {
@@ -215,7 +317,7 @@ function buildWorldRealmsChapter(): DesignDocChapter {
       arena: `${CRYSTAL_DEW_FOREST_LAYOUT.bossArena.name} ${fmtVec3(CRYSTAL_DEW_FOREST_LAYOUT.bossArena.center)} · 直径 ${CRYSTAL_DEW_FOREST_LAYOUT.bossArena.diameter}m`,
       portal: fmtVec3(CRYSTAL_DEW_FOREST_LAYOUT.portalPosition),
       checkpoints: CRYSTAL_DEW_FOREST_LAYOUT.checkpoints.map((c) => `${c.name} \`${fmtVec3(c.position)}\``).join('、'),
-      details: `自晶露洞口 \`${fmtVec3(CRYSTAL_DEW_FOREST_LAYOUT.caveEntrance)}\` 步入紫红松林，经苔石拱桥与古松石遗迹，全区配置 ${S03_EXPECTED_COUNTS.total} 只怪物与首领「古松守卫」。`,
+      details: `自晶露洞口 \`${fmtVec3(CRYSTAL_DEW_FOREST_LAYOUT.caveEntrance)}\` 步入紫红松林，经苔石拱桥与古松石遗迹，全区配置 ${S03_EXPECTED_COUNTS.total} 只怪物（普通 ${S03_EXPECTED_COUNTS.normal} + 精英 ${S03_EXPECTED_COUNTS.elite}）与首领「古松守卫」。`,
       zones: '',
     },
     {
@@ -224,7 +326,7 @@ function buildWorldRealmsChapter(): DesignDocChapter {
       arena: `${AMBER_CANYON_LAYOUT.bossArena.name} ${fmtVec3(AMBER_CANYON_LAYOUT.bossArena.center)} · 直径 ${AMBER_CANYON_LAYOUT.bossArena.diameter}m`,
       portal: fmtVec3(AMBER_CANYON_LAYOUT.portalPosition),
       checkpoints: AMBER_CANYON_LAYOUT.checkpoints.map((c) => `${c.name} \`${fmtVec3(c.position)}\``).join('、'),
-      details: `含 ${AMBER_CANYON_LAYOUT.pillarCount} 座琥珀柱状岩体、${AMBER_CANYON_LAYOUT.catwalkCount} 座悬空木栈道、风车营地 \`${fmtVec3(AMBER_CANYON_LAYOUT.windmillPosition)}\`，全区配置 ${S04_EXPECTED_COUNTS.total} 只纯风沙系怪物与首领「琥珀岩龙」。`,
+      details: `含 ${AMBER_CANYON_LAYOUT.pillarCount} 座琥珀柱状岩体、${AMBER_CANYON_LAYOUT.catwalkCount} 座悬空木栈道、风车营地 \`${fmtVec3(AMBER_CANYON_LAYOUT.windmillPosition)}\`，全区配置 ${S04_EXPECTED_COUNTS.total} 只风沙系怪物（普通 ${S04_EXPECTED_COUNTS.normal} + 精英 ${S04_EXPECTED_COUNTS.elite}）与首领「琥珀岩龙」。`,
       zones: '',
     },
     {
@@ -233,16 +335,16 @@ function buildWorldRealmsChapter(): DesignDocChapter {
       arena: `${ICE_KINGDOM_LAYOUT.bossArena.name} ${fmtVec3(ICE_KINGDOM_LAYOUT.bossArena.center)} · 直径 ${ICE_KINGDOM_LAYOUT.bossArena.diameter}m`,
       portal: fmtVec3(ICE_KINGDOM_LAYOUT.portalPosition),
       checkpoints: ICE_KINGDOM_LAYOUT.checkpoints.map((c) => `${c.name} \`${fmtVec3(c.position)}\``).join('、'),
-      details: `480m × 520m 连续攀升极地王国，串联镜光冰湖、29m 冰瀑布、寒晶冰洞（入口 \`${fmtVec3(ICE_KINGDOM_LAYOUT.caveEntrance)}\` → 出口 \`${fmtVec3(ICE_KINGDOM_LAYOUT.caveExit)}\`）、冰骸巨龙遗址与冰晶王城，全区配置 ${S05_EXPECTED_COUNTS.total} 只极地怪物与首领「冰川巨灵王」。`,
+      details: `480m × 520m 连续攀升极地王国，串联镜光冰湖、29m 冰瀑布、寒晶冰洞（入口 \`${fmtVec3(ICE_KINGDOM_LAYOUT.caveEntrance)}\` → 出口 \`${fmtVec3(ICE_KINGDOM_LAYOUT.caveExit)}\`）、冰骸巨龙遗址与冰晶王城，全区配置 ${S05_EXPECTED_COUNTS.total} 只极地怪物（普通 ${S05_EXPECTED_COUNTS.normal} + 精英 ${S05_EXPECTED_COUNTS.elite}）与首领「冰川巨灵王」。`,
       zones: '',
     },
     {
       title: 'S06 冰冠堡垒（moonlit_marsh / ice_crown_fortress）',
-      spawn: '(0, 1.2, 64) 附近一楼冰冠迎宾大厅',
-      arena: '5F 冰冠角斗场（直径 46m 高空圆环战场）',
-      portal: '前往第 07 区域碧海群岛 & 返回冰雪王国传送门',
+      spawn: fmtVec3(ICE_CROWN_SPAWN),
+      arena: `${ICE_CROWN_BOSS_ARENA.name} ${fmtVec3(ICE_CROWN_BOSS_ARENA.center)} · 直径 ${ICE_CROWN_BOSS_ARENA.diameter}m（有效战圈半径 ${ICE_CROWN_BOSS_ARENA.clearCombatRadius}m）`,
+      portal: `返回冰雪王国 \`${fmtVec3(ICE_CROWN_RETURN_PORTAL)}\` ＆ 5F 前往碧海群岛传送门`,
       checkpoints: '1F 冰冠迎宾大厅 → 2F 冰雪王廷 → 3F 王室居住区 → 4F 冰冠观星台与露台 → 5F 冰冠角斗场',
-      details: '游戏首个完整 5 层室内 3D 王宫探索场景，共有 1F–5F 共 **22 个可探索房间** 与 **4 座真可沿螺旋阶梯垂直通行的盘旋塔楼**。',
+      details: `游戏首个完整 5 层室内 3D 王宫探索场景（22 个可探索房间 + 4 座盘旋塔楼），1F–4F 实装 ${s06Counts.total} 只冰冠守卫（普通 ${s06Counts.normal} + 精英 ${s06Counts.elite}），5F 镇守三阶段首领「${LATE_REALM_BOSS_CONFIGS.moonlit_marsh.name}」。`,
       zones: '',
     },
     {
@@ -251,7 +353,7 @@ function buildWorldRealmsChapter(): DesignDocChapter {
       arena: `${AZURE_SEA_ARCHIPELAGO_LAYOUT.bossArena.name} ${fmtVec3(AZURE_SEA_ARCHIPELAGO_LAYOUT.bossArena.center)} · 直径 ${AZURE_SEA_ARCHIPELAGO_LAYOUT.bossArena.diameter}m`,
       portal: fmtVec3(AZURE_SEA_ARCHIPELAGO_LAYOUT.portalPosition),
       checkpoints: AZURE_SEA_ARCHIPELAGO_LAYOUT.checkpoints.map((c) => `${c.name} \`${fmtVec3(c.position)}\``).join('、'),
-      details: `8 大海岛通过 8 座可通行桥梁/沙洲相连，含实时碧海海洋 Shader、海蚀洞穿越（\`${fmtVec3(AZURE_SEA_ARCHIPELAGO_LAYOUT.caveEntrance)}\` → \`${fmtVec3(AZURE_SEA_ARCHIPELAGO_LAYOUT.caveExit)}\`）与旋转海上灯塔。`,
+      details: `8 大海岛通过 8 座可通行桥梁/沙洲相连，含实时碧海海洋 Shader、海蚀洞穿越（\`${fmtVec3(AZURE_SEA_ARCHIPELAGO_LAYOUT.caveEntrance)}\` → \`${fmtVec3(AZURE_SEA_ARCHIPELAGO_LAYOUT.caveExit)}\`）与海上灯塔；实装 ${s07Counts.total} 只海洋怪物（普通 ${s07Counts.normal} + 精英 ${s07Counts.elite}）与三阶段首领「${LATE_REALM_BOSS_CONFIGS.coral_coast.name}」。`,
       zones: '',
     },
     {
@@ -260,7 +362,7 @@ function buildWorldRealmsChapter(): DesignDocChapter {
       arena: `${STELLAR_DUNE_SANCTUARY_LAYOUT.bossArena.name} ${fmtVec3(STELLAR_DUNE_SANCTUARY_LAYOUT.bossArena.center)} · 直径 ${STELLAR_DUNE_SANCTUARY_LAYOUT.bossArena.diameter}m`,
       portal: fmtVec3(STELLAR_DUNE_SANCTUARY_LAYOUT.portalPosition),
       checkpoints: STELLAR_DUNE_SANCTUARY_LAYOUT.checkpoints.map((c) => `${c.name} \`${fmtVec3(c.position)}\``).join('、'),
-      details: `沙漠古文明圣域，含狮身人面像、大金字塔、月牙泉、白石绿洲与 **${STELLAR_DUNE_SANCTUARY_LAYOUT.muralCount} 幅古代创世星象石刻壁画**，记录梦幻世界诞生神话。`,
+      details: `沙漠古文明圣域，含狮身人面像、大金字塔、月牙泉、白石绿洲与 **${STELLAR_DUNE_SANCTUARY_LAYOUT.muralCount} 幅古代创世星象石刻壁画**；实装 ${s08Counts.total} 只星沙守卫（普通 ${s08Counts.normal} + 精英 ${s08Counts.elite}）与三阶段首领「${LATE_REALM_BOSS_CONFIGS.starlight_ruins.name}」。`,
       zones: '',
     },
     {
@@ -269,16 +371,16 @@ function buildWorldRealmsChapter(): DesignDocChapter {
       arena: `${SKY_REALM_LAYOUT.bossArena.name} ${fmtVec3(SKY_REALM_LAYOUT.bossArena.center)} · 直径 ${SKY_REALM_LAYOUT.bossArena.diameter}m`,
       portal: fmtVec3(SKY_REALM_LAYOUT.portalPosition),
       checkpoints: SKY_REALM_LAYOUT.checkpoints.map((c) => `${c.name} \`${fmtVec3(c.position)}\``).join('、'),
-      details: `悬浮于无边云海 Shader 之上的 4 高度层天空世界，含 **${SKY_REALM_LAYOUT.islandCount} 座浮岛**、**${SKY_REALM_LAYOUT.bridgeCount} 座空中石桥** 与 **${SKY_REALM_LAYOUT.waterfallCount} 座云海瀑布**。`,
+      details: `悬浮于无边云海 Shader 之上的 4 高度层天空世界，含 **${SKY_REALM_LAYOUT.islandCount} 座浮岛**、**${SKY_REALM_LAYOUT.bridgeCount} 座空中石桥** 与 **${SKY_REALM_LAYOUT.waterfallCount} 座云海瀑布**；实装 ${s09Counts.total} 只天穹守卫（普通 ${s09Counts.normal} + 精英 ${s09Counts.elite}）与三阶段首领「${LATE_REALM_BOSS_CONFIGS.sky_realm.name}」。`,
       zones: '',
     },
     {
       title: 'S10 天空神殿（cloud_terrace / sky_temple）',
       spawn: fmtVec3(SKY_TEMPLE_LAYOUT.playerSpawn),
-      arena: `${SKY_TEMPLE_LAYOUT.bossArena.name} ${fmtVec3(SKY_TEMPLE_LAYOUT.bossArena.center)} · 直径 ${SKY_TEMPLE_LAYOUT.bossArena.diameter}m`,
+      arena: `${SKY_TEMPLE_LAYOUT.bossArena.name} ${fmtVec3(SKY_TEMPLE_LAYOUT.bossArena.center)} · 直径 ${SKY_TEMPLE_LAYOUT.bossArena.diameter}m（终局圣域）`,
       portal: '全游戏最终区域终点圣域',
       checkpoints: SKY_TEMPLE_LAYOUT.checkpoints.map((c) => `${c.name} \`${fmtVec3(c.position)}\``).join('、'),
-      details: `深空星云/星系/中子星/黑洞背景下的远古文明终极圣殿，含 **${SKY_TEMPLE_LAYOUT.platformCount} 层递进平台**、**${SKY_TEMPLE_LAYOUT.staircaseCount} 座宏伟长阶**、**${SKY_TEMPLE_LAYOUT.glyphWallCount} 面未知文明星图石壁**、透明白色空气屏障与 **东/南/西/北 ${SKY_TEMPLE_LAYOUT.guardianCount} 尊守护神像**。`,
+      details: `深空星云/星系/中子星/黑洞背景下的远古文明终极圣殿，含 **${SKY_TEMPLE_LAYOUT.platformCount} 层递进平台**、**${SKY_TEMPLE_LAYOUT.staircaseCount} 座宏伟长阶**、**${SKY_TEMPLE_LAYOUT.glyphWallCount} 面未知文明星图石壁**、透明白色空气屏障与 **东/南/西/北 ${SKY_TEMPLE_LAYOUT.guardianCount} 尊 17.5m 守护巨像实体**（当前为静默守护神像，终局首领「创世穹顶圣主」已收录原画归档）。`,
       zones: '',
     },
   ];
@@ -290,7 +392,7 @@ function buildWorldRealmsChapter(): DesignDocChapter {
 - **首领战场**：${s.arena}
 - **下关传送门**：\`${s.portal}\`
 - **沿途检查点**：${s.checkpoints}
-- **结构亮点**：${s.details}${s.zones ? `\n- **子分区设计**：\n${s.zones}` : ''}`,
+- **结构与实装亮点**：${s.details}${s.zones ? `\n- **子分区设计**：\n${s.zones}` : ''}`,
     )
     .join('\n\n');
 
@@ -307,16 +409,41 @@ S01 湖泊秘境 ──▶ S02 天瀑山谷 ──▶ S03 晶露森林 ──▶
 | --- | --- | --- | --- | --- | --- | --- |
 ${realmOverviewRows}
 
-## 2.2 十境专属服装配色方案
+## 2.2 主角十境专属服装五维进阶设计规范
 
-进入对应区域时自动更换，装备穿戴不改变人物模型外观：
+- **换装与装备规则锁定**：角色进入对应区域时**直接自动切换**当前区域专属服装（**无换装特效**）；穿戴/更换任意品质装备仅提升角色四维属性，**不覆盖**区域专属服装外观。
+- **五维渐进式视觉成长脉络**（初入幻境 → 历练成长 → 强者蜕变 → 幻境传奇）：
+  1. **护甲材质进阶**：S01 纯布衣 → S02 布衣+轻革 → S03 轻皮甲 → S04 强化游侠皮甲 → S05 锁子甲+雪绒 → S06 锁子甲+附加板甲 → S07 雕花海纹板甲 → S08 圣殿白金板甲 → S09 全身羽翼板甲 → S10 至尊神殿全身圣甲。
+  2. **头饰进阶**：无头饰（S01）→ 布额带双飘带（S02）→ 木藤粉晶额冠（S03）→ 羽饰游侠帽（S04）→ 雪绒兜帽（S05）→ 开面骑士铁盔（S06）→ 金脊浪冠盔（S07）→ 白金星芒圣盔（S08）→ 银白双翼骑士盔（S09）→ 至尊紫晶金翼王冠圣盔（S10）。
+  3. **披风与背部徽章进阶**：无披风/短肩围领与叶瓣肩披（S01–S03）→ 单肩不对称长披风（S04，无徽章）→ 全幅双肩雪绒大披风（S05，无中央徽章）→ 五大区域专属华丽徽章大披风（S06 冰蓝六角雪花、S07 鎏金海浪珍珠、S08 星空太阳新月、S09 宝蓝双翼圣光星徽、S10 皇家紫蓝鎏金双层神殿双翼圣徽）。
+  4. **单手剑与盾牌同步进阶**：从 S01 **新手短剑 + 朴素木质圆盾**，逐境升级为海浪、晶露藤蔓、琥珀游侠、寒晶冰雪、霜曜圣剑盾、碧海航风、星沙圣剑盾、苍穹圣剑盾，直至终章 S10 **天殿圣剑 + 天殿圣盾**。
 
-| 区域 | 服装名称 | 罩袍主色 | 披风色 | 镶边点缀色 | 靴色 |
-| --- | --- | --- | --- | --- | --- |
+### 十境专属服装进阶总对照表
+
+| 境序与区域 | 服装名称 | 阶段与护甲材质 | 头饰进阶 | 披风与背部徽章 | 配套单手剑与盾牌 | 主色 / 披风 / 镶边 |
+| --- | --- | --- | --- | --- | --- | --- |
 ${DREAMLAND_REALMS.map((r) => {
   const c = REGION_COSTUMES[r.id];
-  return `| ${r.name} | ${c.name} | \`${c.tunicColor}\` | \`${c.capeColor}\` | \`${c.trimColor}\` | \`${c.bootsColor}\` |`;
+  return `| ${c.sceneCode} ${r.name} | **${c.name}** | ${c.stageTag} | ${c.headgearLabel} | ${c.capeLabel} | **${c.swordName}** + **${c.shieldName}** | \`${c.tunicColor}\` / \`${c.capeColor}\` / \`${c.trimColor}\` |`;
 }).join('\n')}
+
+### 十境进阶总设计图（正面 & 背面）
+
+![《幻境之旅》主角十区域专属服装进阶总设计图（正面）](/assets/concept-art/HERO_Costume_Overview_Front.jpg)
+
+![《幻境之旅》主角十区域专属服装进阶总设计图（背面）](/assets/concept-art/HERO_Costume_Overview_Back.jpg)
+
+### S01–S10 十套专属服装独立三视图与剑盾定稿
+
+${DREAMLAND_REALMS.map((r) => {
+  const c = REGION_COSTUMES[r.id];
+  return `#### ${c.sceneCode} ${r.name} — ${c.name}（${c.armorLabel}）
+- **服装细部**：${c.armorDescription}
+- **头饰 / 披风**：${c.headgearLabel} ｜ ${c.capeLabel}
+- **配套武装**：**${c.swordName}**（${c.swordDescription}）＋ **${c.shieldName}**（${c.shieldDescription}）
+
+![${c.sceneCode} ${r.name} — ${c.name} 正侧背三视图](${c.turnaroundUrl})`;
+}).join('\n\n')}
 
 ## 2.3 各区域空间锚点与地形拓扑详情
 
@@ -327,16 +454,20 @@ ${detailMarkdown}
     id: '02-world-realms',
     order: 2,
     slug: 'world-and-realms',
-    title: '十境世界与空间拓扑',
-    subtitle: 'S01–S10 顺序路径、专属服装配色、检查点与 BOSS 战场坐标',
-    summary: '完整汇总 10 大探索区域的世界观路线、推荐等级、难度系数、专属服装与全部空间锚点。',
-    tags: ['十大区域', '关卡坐标', '专属服装'],
+    title: '十境世界、主角十境服装与空间拓扑',
+    subtitle: 'S01–S10 顺序路径、主角五维进阶服装与全套 12 张三视图、检查点与 BOSS 战场坐标',
+    summary: '完整汇总 10 大探索区域路线、主角十境渐进式护甲/头盔/披风徽章/剑盾规范（含 12 张定稿总图与三视图）及全部空间锚点。',
+    tags: ['十大区域', '十境进阶服装', '12张主角图档', '关卡坐标'],
     markdown,
   };
 }
 
 function buildCombatAndUiChapter(): DesignDocChapter {
-  const lightCombos = [SWORD_ATTACK_CONFIGS.Attack_1, SWORD_ATTACK_CONFIGS.Attack_2, SWORD_ATTACK_CONFIGS.Attack_3];
+  const lightCombos = [
+    SWORD_ATTACK_CONFIGS.Attack_1,
+    SWORD_ATTACK_CONFIGS.Attack_2,
+    SWORD_ATTACK_CONFIGS.Attack_3,
+  ];
   const comboRows = lightCombos
     .map(
       (c) =>
@@ -344,13 +475,13 @@ function buildCombatAndUiChapter(): DesignDocChapter {
     )
     .join('\n');
 
-  const markdown = `# 第三章：主角操控、战斗机制与双端 UI 交互规范
+  const markdown = `# 第三章：主角操控、战斗表现与双端 UI 交互规范
 
 ## 3.1 基础移动与战斗动作体系
 
 - **移动与跳跃**：支持自由 3D 第三人称移动与 **二段跳**；跳跃过程中禁止空中攻击与空中格挡，专注跨越水波/环形震荡与立体台地。
 - **闪避位移**：快速冲刺位移（无精力消耗），**无无敌帧**（\`dodgeHasInvulnerability = false\`），依赖时机与走位离开红圈预警区域；可在每段普攻达到 \`dodgeCancelFromSec\` 后取消收势立刻闪避。
-- **已去除重击操作**：为优化移动端拇指轮盘手感并杜绝 PC 点击攻击误触发蓄力提示导致的状态栏闪烁，角色 **已移除独立重击与长按蓄力攻击**，鼠标左键或触屏攻击键点击即直接连贯释放三段轻击连斩。
+- **已移除独立重击**：为优化移动端拇指轮盘手感并杜绝 PC 点击攻击误触发蓄力提示导致的状态栏闪烁，角色 **已移除独立重击与长按蓄力攻击**，鼠标左键或触屏攻击键点击即直接连贯释放三段轻击连斩。
 - **盾牌正面格挡**：按住 **右键 / Q**（PC）或 **格挡键**（手机）举盾防御，正面 ±${Math.round((SHIELD_BLOCK_CONFIG.frontBlockHalfAngleRad * 180) / Math.PI)}° 扇区内减伤 **${fmtPct(SHIELD_BLOCK_CONFIG.damageReduction)}**，举盾移速倍率为 \`${SHIELD_BLOCK_CONFIG.moveSpeedMultiplier}×\`，背后受击无法格挡。
 
 ### 三段单手剑轻击连招参数表
@@ -358,6 +489,13 @@ function buildCombatAndUiChapter(): DesignDocChapter {
 | 招式段位 | 前摇 | 判定激活 | 收招硬直 | 伤害倍率 | 攻击距离 | 扇形半角 | 最大前冲步幅 | 闪避取消时机 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 ${comboRows}
+
+### 五项主动技能独立动作编排（PHASE CF-06）
+
+- **盾击（\`Skill_ShieldBash\`，0.46s）**：沉身收盾蓄力（0–0.10s）→ 左肩直推盾牌正前方爆破撞击并后展右剑平衡（0.10–0.26s）→ 稳身收势（0.26–0.46s，可随时移动/攻击取消）。
+- **突刺（\`Skill_AzureThrust\`，0.44s + 0.14s 收势）**：与真实物理冲锋位移严格 1:1 同步，前冲期间右剑水平前伸直线穿透、左盾后收减阻（与普通闪避姿势彻底区分）。
+- **坚毅 / 狂暴（\`Skill_Fortitude\` / \`Skill_Berserk\`，上身叠加通道）**：站立时执行全身定势，**奔跑/行走中仅叠加上身举盾护体或展臂扬剑战吼姿态，100% 完整保留下肢步态**。
+- **星辉暴击终结（\`Skill_DreamlightFinisher\`，4.00s + 0.30s 收剑余韵）**：严格对齐 10 拍演出时间轴（\`0.18s..3.34s\`），循环使用 4 种专属星斩动作（含第 4/7/10 拍凌空交叉重劈），3.52–4.00s 高跃蓄星俯冲砸击直落必暴击终结帧，结算后进入 0.30s 可取消收剑余韵。
 
 ## 3.2 轻度软锁定与防穿模机制
 
@@ -367,10 +505,13 @@ ${comboRows}
   - 最大转向速率上限 \`${SOFT_LOCK_ON_CONFIG.maxTurnSpeedRadPerSec.toFixed(2)} rad/s\`，平滑修正挥剑朝向。
   - 表面停距约束（普通目标 \`${SOFT_LOCK_ON_CONFIG.stopLungeSurfaceGap}m\` / BOSS \`${SOFT_LOCK_ON_CONFIG.bossStopLungeSurfaceGap}m\`），确保连续挥砍贴近但不穿透怪物碰撞体。
 
-## 3.3 星辉暴击条机制
+## 3.3 星辉暴击条、命中反馈与全局连击系统（CF-03 / CF-04）
 
-- **蓄能方式**：每次有效普攻或剑术技能命中目标固定积累 **+${HERO_RULES.critGainPerHit}%** 暴击条（共 **${HERO_RULES.critHitsToFull} 次**有效命中蓄满 \`100%\`）。
-- **释放方式**：蓄满后按下 **5 号技能「星辉暴击终结」**，立即消耗全部暴击条，定身锁住前方目标发动 5 秒星辉连斩，终结瞬间必定触发 **1.45× 暴击伤害** 爆发。
+- **星辉暴击条蓄能与释放**：每次有效普攻或剑术技能命中固定积累 **+${HERO_RULES.critGainPerHit}%** 暴击条（共 **${HERO_RULES.critHitsToFull} 次**有效命中蓄满 \`100%\`）；蓄满后按下 **5 号技能「星辉暴击终结」**，立即消耗全部暴击条锁定目标发动 4 秒十拍星辉连斩，终结瞬间必定触发 **${RPG_COMBAT_RULES.critDamageMultiplier}× 暴击伤害** 爆发并附带固定 **1 秒眩晕**（可直接打断技能前摇）。
+- **分级方向性命中火花（CF-03）**：基于统一 \`InstancedMesh\` 零额外 Draw Call 池渲染 \`light / heavy / shield_bash / thrust / finisher / crit\` 六级受击星芒火花，沿攻击矢量精准飞溅，兼顾清晰打击反馈与高帧率稳定性。
+- **暴击独立视听反馈（CF-03）**：暴击命中独立触发金橙强化飘字脉冲与清脆金属瞬态音效（\`crit_hit\`），BOSS 多段/AOE 命中配备攻击实例去重限频，防止爆音刺耳。
+- **全局 \`COMBO ×N\` 连击 HUD（CF-03）**：纯视觉战斗节奏提示（右上角透明跃动计数，**严禁附带任何攻击/暴击数值增益**）；每次有效击中目标的出招/技能施放增加 1 层连击，AOE 同时命中多名敌人仅计 \`+1\`，脱战 3.2 秒后优雅归零。
+- **九大 BOSS 统一局部加性受击反馈（CF-04-BASE / CF-04-6）**：S01–S09 全部 9 位实战 BOSS 统一接入 \`MonsterHitReaction\` 纯逻辑核与局部骨骼加性叠加（按轻击/重创/暴击/盾击/突刺/终结技分级产生受击倾角、压缩与受击闪白，平滑恢复至当前动画实时姿态，严禁修改真实物理坐标、碰撞体或打断预警机制）。
 
 ## 3.4 最新双端 HUD 与操控界面规范
 
@@ -389,12 +530,12 @@ ${comboRows}
   1. **等级与生命值**：\`Lv.X\` + \`HP 当前/上限\` + 翠绿血量进度条
   2. **暴击条**：\`暴击 X/25\` + 星辉满格高亮提示
   3. **经验值**：\`XP 当前/升级所需\` 细进度条
-  4. **状态增益标签**：吃药（\`攻+30%\` / \`防+30%\`）或释放技能（\`坚毅\` / \`狂暴\`）与免控保护的透明实时倒计时标签
+  4. **状态增益标签**：\`坚毅\`（护体减伤）、\`狂暴\`（伤害强化）与免控保护的透明实时倒计时标签（不显示任何药水增益标签，药水仅负责瞬间回血与 10s 冷却提示）
 
 ### 三、画面最上方系统栏与提示区
 - **透明无黑底单行系统条**：区域名、金币、当前怪物进度、以及「面板 / 技能(C) / 背包 / 商店(P) / 回入口 / 设置 / 音效 / 全屏 / 退出」紧凑小按钮。
 - **顶部居中半透明预警区**：BOSS 血条与红/橙/蓝招式预警倒计时条、残余 ≤3 只怪物方位指引条、以及传送门激活距离提示条，全部悬浮于画面正上方。
-- **右上角透明播报**：空气墙碰撞提示、战斗事件与升级/掉落轻提示卡片。
+- **右上角透明播报与 \`COMBO ×N\`**：空气墙碰撞提示、战斗事件、升级/掉落轻提示卡片及全局连击计数器。
 
 ### 四、PC 端键鼠精简布局
 - 画面底部中央保持完全干净空旷，右下角收敛为紧凑小巧的 \`36px × 36px\`（\`h-9 w-9\`）玻璃态 **5 技能 + 生命药水快捷条**。
@@ -406,15 +547,15 @@ ${comboRows}
     order: 3,
     slug: 'combat-and-ui',
     title: '战斗机制与双端 UI 规范',
-    subtitle: '三段连斩参数、盾防/闪避/暴击条机制及手机双环轮盘/PC 精简界面',
-    summary: '详述已去除重击后的三段剑术连招数据、软锁定停距防穿模规则与最新双端透明 HUD 架构。',
-    tags: ['战斗数值', '双环轮盘', '双端UI'],
+    subtitle: '三段连斩参数、5 项技能动作、打击感/COMBO/BOSS受击反馈及双端透明 HUD',
+    summary: '详述已去除重击后的三段剑术连招数据、CF-03/04/06 战斗视觉反馈规范与最新双端透明 HUD 架构。',
+    tags: ['战斗数值', '打击反馈', '双环轮盘', '双端UI'],
     markdown,
   };
 }
 
 function buildRpgItemsChapter(): DesignDocChapter {
-  const sampleLevels = [1, 2, 3, 5, 7, 10, 15, 20, 25, 30, 35, 40, 45, 50];
+  const sampleLevels = [1, 2, 5, 10, 15, 20, 25, 30, 35, 40, 45, 48, 50];
   const fullLevelRows = HERO_LEVEL_TABLE.map(
     (entry) =>
       `| Lv.${entry.level} | ${entry.xpToNext === 0 ? 'MAX' : entry.xpToNext} | ${entry.baseStats.maxHp} | ${entry.baseStats.attack} | ${entry.baseStats.defense} | ${fmtPct(entry.baseStats.critRate)} |`,
@@ -429,12 +570,21 @@ function buildRpgItemsChapter(): DesignDocChapter {
 
   const skillRows = HERO_SKILLS.map((s, idx) => {
     const mastery = SKILL_MASTERY_PER_UPGRADE[s.id];
-    const effectText =
-      s.kind === 'buff_skill'
-        ? `持续 ${s.buffDurationSec}s（${s.buffKind === 'damage_reduction' ? '减伤 90%' : '全伤害 +55%'}），每级减少冷却 ${s.cooldownReductionPerRankSec}s`
-        : s.kind === 'crit_finisher'
-          ? `满暴击条释放，基础 ${Math.round(s.baseDamageMultiplier * 100)}%（每级 +${Math.round(s.damageMultiplierPerRank * 100)}%），终结必暴击（${RPG_COMBAT_RULES.critDamageMultiplier}×）`
-          : `基础 ${Math.round(s.baseDamageMultiplier * 100)}%（每级 +${Math.round(s.damageMultiplierPerRank * 100)}%）${s.baseStunSec ? `，眩晕 ${s.baseStunSec}s（每级 +${s.stunSecPerRank}s）` : ''}，范围 ${s.range}m / ${s.arcDegrees}°`;
+    let effectText = '';
+    if (s.kind === 'buff_skill') {
+      const basePct = Math.round((s.buffValue ?? 0) * 100);
+      const perRankPct = Math.round((s.buffValuePerRank ?? 0) * 100);
+      const durPerRank = s.buffDurationPerRankSec ?? 0;
+      const effDesc =
+        s.buffKind === 'damage_reduction'
+          ? `减伤 ${basePct}%（每级 +${perRankPct}%）`
+          : `全伤害 +${basePct}%（每级 +${perRankPct}%）`;
+      effectText = `初始持续 ${s.buffDurationSec}s（每级 +${durPerRank}s），${effDesc}，每级冷却 -${s.cooldownReductionPerRankSec}s`;
+    } else if (s.kind === 'crit_finisher') {
+      effectText = `满暴击条（${HERO_RULES.critHitsToFull} 击）释放，持续 4s 十拍连斩，基础 ${Math.round(s.baseDamageMultiplier * 100)}%（每级 +${Math.round(s.damageMultiplierPerRank * 100)}%），终结必暴击（${RPG_COMBAT_RULES.critDamageMultiplier}×）并眩晕 ${s.baseStunSec ?? 1}s`;
+    } else {
+      effectText = `基础 ${Math.round(s.baseDamageMultiplier * 100)}%（每级 +${Math.round(s.damageMultiplierPerRank * 100)}%）${s.baseStunSec ? `，眩晕 ${s.baseStunSec}s（每级 +${s.stunSecPerRank ?? 0}s，可打断前摇）` : ''}，范围 ${s.range}m / ${s.arcDegrees}°`;
+    }
     return `| ${idx + 1} | **${s.name}** | Lv.${s.unlockLevel} | ${s.cooldownSec}s | Lv.${s.maxRank} | ${effectText} | ${mastery?.label ?? '-'} |`;
   }).join('\n');
 
@@ -476,11 +626,12 @@ function buildRpgItemsChapter(): DesignDocChapter {
 ## 4.1 角色属性与 Lv.1–Lv.50 成长曲线
 
 - **初始资源**：出生 \`Lv.${HERO_RULES.startingLevel}\`，携带 **${HERO_RULES.startingGold}G**，每升 1 级获得 **${HERO_RULES.skillPointsPerLevelUp}** 点技能点。
+- **阶段目标**：清空 S01–S09 全境怪物与首领踏入 S10 天空神殿时，主角自然升级至 **Lv.48** 左右，留有冲击 Lv.50 满级的成长空间。
 - **核心节点速览**：${keyLevelSummary}
-- **伤害公式要点**：
+- **伤害与药水规则要点**：
   - 暴击伤害倍率：**${RPG_COMBAT_RULES.critDamageMultiplier}×**（星辉暴击终结必然触发暴击）
   - 药水共用冷却：**${RPG_COMBAT_RULES.potionCooldownSec}s**
-  - 增益药水效果：**+30% 攻击 / +30% 防御**，持续 **30 秒**，并在左上角透明状态栏显示倒计时。
+  - **纯生命恢复药水体系**：全游戏仅提供 **${POTION_CATALOG.length} 档**瞬间恢复生命药水，**已取消攻防临时增益药水**，严禁设置精力药水。
 
 ### 区域来袭攻击缩放表（保持中后期战斗张力）
 
@@ -496,26 +647,26 @@ ${incomingScaleRows}
 | --- | --- | --- | --- | --- | --- | --- |
 ${skillRows}
 
-## 4.3 装备品质倍率与全 39 件装备清单
+## 4.3 装备品质倍率与全 ${EQUIPMENT_CATALOG.length} 件装备清单
 
 - **五大品质倍率参考**：${Object.values(EQUIPMENT_QUALITY_META)
     .map((m) => `${m.label}（${m.multiplier}×）`)
     .join(' / ')}
-- **获取规则**：普通与精英怪不再掉落任何装备（只掉落高额金币）；商店可购买常规/稀有/史诗各部位装备；**传说武器与核心饰品由各区 BOSS 100% 必掉**。
+- **获取规则**：普通与精英怪不掉落任何装备（只掉落金币）；S01–S09 九境商店均可购买常规/稀有/史诗各部位装备；**全 9 套传说武器与核心饰品由各区 BOSS 100% 必掉**。
 
 | 所属秘境 | 装备名称 | 部位 | 品质 | 需求等级 | 买 / 卖价 | 属性加成 |
 | --- | --- | --- | --- | --- | --- | --- |
 ${equipRows}
 
-## 4.4 全部 6 种药水与 S01–S05 区域商店货架
+## 4.4 全部 ${POTION_CATALOG.length} 种生命恢复药水与 S01–S09 区域商店货架
 
 | 药水名称 | 效果与时长 | 买 / 卖价 | 堆叠上限 | 说明 |
 | --- | --- | --- | --- | --- |
 ${potionRows}
 
-### 秘境商店配置（P 键或右上角「商店」打开）
+### S01–S09 秘境商店配置（P 键或右上角「商店」打开）
 
-| 区域商店 | 在售装备列表 | 在售药水列表 |
+| 区域商店 | 在售装备列表 | 在售生命药水列表 |
 | --- | --- | --- |
 ${shopRows}
 
@@ -531,9 +682,9 @@ ${fullLevelRows}
     order: 4,
     slug: 'rpg-stats-skills-items',
     title: 'RPG 数值、技能与装备药水',
-    subtitle: 'Lv.1–50 完整成长表、5 大技能修为、39 件装备与 6 种药水清单',
-    summary: '包含全 50 级精准面板数据、技能升级永久修为表、S01–S10 攻击缩放及全套装备药水商店清单。',
-    tags: ['50级曲线', '技能修为', '39件装备', '药水商店'],
+    subtitle: `Lv.1–50 完整成长表、5 大技能修为、${EQUIPMENT_CATALOG.length} 件装备与 ${POTION_CATALOG.length} 种生命药水清单`,
+    summary: `包含全 50 级精准面板数据、技能升级永久修为表、S01–S10 攻击缩放及全套 ${EQUIPMENT_CATALOG.length} 件装备与 S01–S09 商店清单。`,
+    tags: ['50级曲线', '技能修为', `${EQUIPMENT_CATALOG.length}件装备`, '纯生命药水'],
     markdown,
   };
 }
@@ -555,80 +706,286 @@ function buildEnemyRowsForRealm(
     .join('\n');
 }
 
-function buildEnemiesBossesChapter(): DesignDocChapter {
+function buildLateEnemyRowsForRealm(realmId: LateRealmId): string {
+  const { bySpecies } = getLateRealmCounts(realmId);
+  const recLevel = LATE_REALM_RECOMMENDED_LEVEL[realmId];
+  return LATE_REALM_SPECIES_BY_REALM[realmId]
+    .map((code) => {
+      const def = LATE_MONSTER_SPECIES[code];
+      const reward = RPG_ENEMY_REWARD_TABLE[code];
+      const count = bySpecies[code] ?? 0;
+      const tierLabel = def.tier === 'elite' ? '精英' : '普通';
+      const lvl = def.tier === 'elite' ? recLevel + 1 : recLevel - 1;
+      const skills = def.attacks
+        .map(
+          (a) =>
+            `${a.name}（前摇${a.telegraphSec}s/${Math.round(a.damageMult * 100)}%${a.crowdControl ? `/${a.crowdControl.label}` : ''}）`,
+        )
+        .join('；');
+      return `| \`${code}\` | **${def.name}** | ${tierLabel} × ${count} | Lv.${lvl} | ${def.maxHp} | ${def.attack} | ${def.defense} | ${reward?.xpReward ?? 0} XP / ${reward?.goldReward ?? 0}G | ${skills} |`;
+    })
+    .join('\n');
+}
+
+function buildMonsterArtArchiveMarkdown(artCatalog: ConceptArtCatalog): string {
+  const sceneOrder: Array<CharacterArtAsset['sceneCode']> = [
+    'S01',
+    'S02',
+    'S03',
+    'S04',
+    'S05',
+    'S06',
+    'S07',
+    'S08',
+    'S09',
+    'S10',
+  ];
+
+  const sceneSummaryRows = artCatalog.scenes
+    .map(
+      (s) =>
+        `| **${s.sceneCode} ${s.realmName}** | Lv.${s.recommendedLevel[0]}–${s.recommendedLevel[1]} | ${s.implementationLabel} | ${s.total} 个档案 | ${s.completed} / ${s.total} 已出图 | **${s.artAssetCount} 张** |`,
+    )
+    .join('\n');
+
+  const monsterAssetsByScene = new Map<string, CharacterArtAsset[]>();
+  for (const asset of CHARACTER_ART_ASSETS) {
+    if (asset.tier === 'hero') continue;
+    const list = monsterAssetsByScene.get(asset.sceneCode) ?? [];
+    list.push(asset);
+    monsterAssetsByScene.set(asset.sceneCode, list);
+  }
+
+  const perSceneGalleryBlocks: string[] = [];
+  for (const sc of sceneOrder) {
+    const assets = monsterAssetsByScene.get(sc);
+    if (!assets || assets.length === 0) continue;
+    const realmName = assets[0].realmName;
+
+    const groupedByChar = new Map<string, CharacterArtAsset[]>();
+    for (const a of assets) {
+      const list = groupedByChar.get(a.characterId) ?? [];
+      list.push(a);
+      groupedByChar.set(a.characterId, list);
+    }
+
+    const charSections: string[] = [];
+    for (const [charId, charAssets] of groupedByChar.entries()) {
+      const head = charAssets[0];
+      const tierLabel = head.tier === 'boss' ? '首领 BOSS' : head.tier === 'elite' ? '精英 / 守护' : '普通怪物';
+      const imgs = charAssets
+        .map((item) => {
+          const kindLabel = CHARACTER_ART_KIND_LABELS[item.kind];
+          const noteSuffix = item.note ? ` — ${item.note}` : '';
+          return `- **${kindLabel}**（\`${item.filename}\`）${noteSuffix}\n\n![${item.characterId} ${item.characterName} · ${kindLabel}](${item.url})`;
+        })
+        .join('\n\n');
+      charSections.push(`#### ${charId} · ${head.characterName}（${tierLabel} · ${charAssets.length} 张）\n\n${imgs}`);
+    }
+
+    perSceneGalleryBlocks.push(
+      `### ${sc} ${realmName} — 怪物 / BOSS 美术图档（共 ${assets.length} 张）\n\n${charSections.join('\n\n')}`,
+    );
+  }
+
+  const fullIndexRows = CHARACTER_ART_ASSETS.map(
+    (a, idx) =>
+      `| ${idx + 1} | ${a.sceneCode} | \`${a.characterId}\` | **${a.characterName}** | ${a.tier === 'hero' ? '主角' : a.tier === 'boss' ? 'BOSS' : a.tier === 'elite' ? '精英/守护' : '普通怪'} | ${CHARACTER_ART_KIND_LABELS[a.kind]} | \`${a.filename}\` | \`${a.url}\` |`,
+  ).join('\n');
+
+  return `## 5.5 全项目主角、怪物与 BOSS 美术原画 / 三视图 / 动作图档案馆（共 ${CHARACTER_ART_ASSETS.length} 张）
+
+为永久保存《幻境之旅》全部美术设定资料，本文档及配套 JSON / HTML 导出包已 **完整归档磁盘中全部 ${CHARACTER_ART_ASSETS.length} 张成图资源**（主角十境总图与三视图 ${HERO_COSTUME_ART_ASSETS.length} 张已嵌入第二章；怪物、精英、BOSS 与神殿巨像的全身概念图、正侧背三视图、关键动作图及 BOSS 阶段技能图共 ${CHARACTER_ART_ASSETS.length - HERO_COSTUME_ART_ASSETS.length} 张全部收录如下）。
+
+### S01–S10 原画图鉴覆盖总表
+
+| 境序与秘境 | 推荐等级 | 实装状态 | 图鉴角色数 | 原画完成度 | 已归档图档 |
+| --- | --- | --- | --- | --- | --- |
+${sceneSummaryRows}
+
+${perSceneGalleryBlocks.join('\n\n')}
+
+### 全 ${CHARACTER_ART_ASSETS.length} 张原画 / 三视图 / 动作图索引总表
+
+| 序号 | 境序 | 角色编码 | 角色名称 | 类型 | 图档类别 | 文件名 | 静态资源路径 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+${fullIndexRows}`;
+}
+
+function buildEnemiesBossesChapter(artCatalog: ConceptArtCatalog): DesignDocChapter {
+  const totals = computeCombatEcosystemTotals();
   const s01Rows = buildEnemyRowsForRealm(S01_V2_ENEMY_DEFINITIONS, S01_V2_EXPECTED_COUNTS.bySpecies);
   const s02Rows = buildEnemyRowsForRealm(S02_ENEMY_DEFINITIONS, S02_EXPECTED_COUNTS.bySpecies);
   const s03Rows = buildEnemyRowsForRealm(S03_ENEMY_DEFINITIONS, S03_EXPECTED_COUNTS.bySpecies);
   const s04Rows = buildEnemyRowsForRealm(S04_ENEMY_DEFINITIONS, S04_EXPECTED_COUNTS.bySpecies);
   const s05Rows = buildEnemyRowsForRealm(S05_ENEMY_DEFINITIONS, S05_EXPECTED_COUNTS.bySpecies);
+  const s06Rows = buildLateEnemyRowsForRealm('moonlit_marsh');
+  const s07Rows = buildLateEnemyRowsForRealm('coral_coast');
+  const s08Rows = buildLateEnemyRowsForRealm('starlight_ruins');
+  const s09Rows = buildLateEnemyRowsForRealm('sky_realm');
+
+  const s06Counts = getLateRealmCounts('moonlit_marsh');
+  const s07Counts = getLateRealmCounts('coral_coast');
+  const s08Counts = getLateRealmCounts('starlight_ruins');
+  const s09Counts = getLateRealmCounts('sky_realm');
+
+  const lateBossEntry = (
+    realmLabel: string,
+    _realmId: LateRealmId,
+    level: number,
+    arenaName: string,
+    guardTotal: number,
+    cfg: LateBossConfig,
+  ) => {
+    const reward = RPG_ENEMY_REWARD_TABLE[cfg.id];
+    const drops = (reward?.drops ?? []).map((d) => EQUIPMENT_BY_ID[d.itemId]?.name ?? d.itemId);
+    return {
+      realm: realmLabel,
+      id: cfg.id,
+      name: cfg.name,
+      level,
+      maxHp: cfg.maxHp,
+      attack: cfg.attack,
+      defense: cfg.defense,
+      phases: `三阶段：P1 (100–70%) / ${cfg.phase2Title.split('·')[1]?.trim() ?? 'P2'} (70–35%) / ${cfg.phase3Title.split('·')[1]?.trim() ?? 'P3'} (≤35%)`,
+      arena: `${arenaName} ${fmtVec3(cfg.arenaCenter)} · ${guardTotal}/${guardTotal} 清怪解锁`,
+      xpReward: reward?.xpReward ?? 0,
+      goldReward: reward?.goldReward ?? 0,
+      drops,
+      attacks: cfg.attacks.map(
+        (a) =>
+          `${a.name}（P${a.minPhase}+ · 前摇 ${a.telegraphSec}s / 倍率 ${Math.round(a.damageMult * 100)}% / 范围 ${a.radius}m${a.crowdControl ? ` / ${a.crowdControl.label}` : ''}）`,
+      ),
+    };
+  };
+
+  const earlyBossEntry = (
+    realmLabel: string,
+    def: EnemyDefinition,
+    phases: string,
+    arena: string,
+    attacks: string[],
+  ) => {
+    const reward = RPG_ENEMY_REWARD_TABLE[def.id];
+    const drops = (reward?.drops ?? def.drops).map((d) => EQUIPMENT_BY_ID[d.itemId]?.name ?? d.itemId);
+    return {
+      realm: realmLabel,
+      id: def.id,
+      name: def.name,
+      level: def.level,
+      maxHp: def.maxHp,
+      attack: def.attack,
+      defense: def.defense,
+      phases,
+      arena,
+      xpReward: reward?.xpReward ?? def.xpReward,
+      goldReward: reward?.goldReward ?? def.goldReward,
+      drops,
+      attacks,
+    };
+  };
 
   const bosses = [
-    {
-      realm: 'S01 湖泊秘境',
-      def: ENEMY_DEFINITIONS.deep_lake_croc,
-      phases: '两阶段：P1 (100%–50%) / P2 狂暴 (<50%)',
-      arena: `湖心岛 (${LAKE_SECRET_LAYOUT.bossArena.center.x}, ${LAKE_SECRET_LAYOUT.bossArena.center.z}) · 22/22 清怪解锁`,
-      attacks: Object.values(DEEP_LAKE_CROC_CONFIG.attacks).map(
+    earlyBossEntry(
+      'S01 湖泊秘境',
+      ENEMY_DEFINITIONS.deep_lake_croc,
+      '两阶段：P1 (100%–50%) / P2 狂暴 (<50%)',
+      `湖心岛 (${LAKE_SECRET_LAYOUT.bossArena.center.x}, ${LAKE_SECRET_LAYOUT.bossArena.center.z}) · ${S01_V2_EXPECTED_COUNTS.total}/${S01_V2_EXPECTED_COUNTS.total} 清怪解锁`,
+      Object.values(DEEP_LAKE_CROC_CONFIG.attacks).map(
         (a) => `${a.name}（前摇 ${a.telegraphSec}s / 倍率 ${Math.round(a.damageMultiplier * 100)}% / 半径 ${a.radius}m）`,
       ),
-    },
-    {
-      realm: 'S02 天瀑山谷',
-      def: S02_BOSS_DEFINITION,
-      phases: '三阶段：P1 (100–70%) / P2 怒涛 (70–35%) / P3 啸天 (≤35%)',
-      arena: `${HEAVENFALL_VALLEY_LAYOUT.bossArena.name} · 26/26 清怪解锁`,
-      attacks: Object.values(S02_WATER_WYRM_CONFIG.attacks).map(
+    ),
+    earlyBossEntry(
+      'S02 天瀑山谷',
+      S02_BOSS_DEFINITION,
+      '三阶段：P1 (100–70%) / P2 怒涛 (70–35%) / P3 啸天 (≤35%)',
+      `${HEAVENFALL_VALLEY_LAYOUT.bossArena.name} · ${S02_EXPECTED_COUNTS.total}/${S02_EXPECTED_COUNTS.total} 清怪解锁`,
+      Object.values(S02_WATER_WYRM_CONFIG.attacks).map(
         (a) => `${a.name}（P${a.minPhase}+ · 前摇 ${a.telegraphSec}s / 倍率 ${Math.round(a.damageMultiplier * 100)}% / 范围 ${a.radius}m）`,
       ),
-    },
-    {
-      realm: 'S03 晶露森林',
-      def: S03_BOSS_DEFINITION,
-      phases: '三阶段：P1 (100–70%) / P2 紫雾 (70–35%) / P3 怒放 (≤35%)',
-      arena: `${CRYSTAL_DEW_FOREST_LAYOUT.bossArena.name} · 28/28 清怪解锁`,
-      attacks: Object.values(S03_TREANT_CONFIG.attacks).map(
+    ),
+    earlyBossEntry(
+      'S03 晶露森林',
+      S03_BOSS_DEFINITION,
+      '三阶段：P1 (100–70%) / P2 紫雾 (70–35%) / P3 怒放 (≤35%)',
+      `${CRYSTAL_DEW_FOREST_LAYOUT.bossArena.name} · ${S03_EXPECTED_COUNTS.total}/${S03_EXPECTED_COUNTS.total} 清怪解锁`,
+      Object.values(S03_TREANT_CONFIG.attacks).map(
         (a) => `${a.name}（P${a.minPhase}+ · 前摇 ${a.telegraphSec}s / 倍率 ${Math.round(a.damageMultiplier * 100)}% / 范围 ${a.radius}m）`,
       ),
-    },
-    {
-      realm: 'S04 琥珀风谷',
-      def: S04_BOSS_DEFINITION,
-      phases: '三阶段：P1 (100–70%) / P2 烈风 (70–35%) / P3 怒穹 (≤35%)',
-      arena: `${AMBER_CANYON_LAYOUT.bossArena.name} · 30/30 清怪解锁`,
-      attacks: Object.values(S04_DRAKE_CONFIG.attacks).map(
+    ),
+    earlyBossEntry(
+      'S04 琥珀风谷',
+      S04_BOSS_DEFINITION,
+      '三阶段：P1 (100–70%) / P2 烈风 (70–35%) / P3 怒穹 (≤35%)',
+      `${AMBER_CANYON_LAYOUT.bossArena.name} · ${S04_EXPECTED_COUNTS.total}/${S04_EXPECTED_COUNTS.total} 清怪解锁`,
+      Object.values(S04_DRAKE_CONFIG.attacks).map(
         (a) => `${a.name}（P${a.minPhase}+ · 前摇 ${a.telegraphSec}s / 倍率 ${Math.round(a.damageMultiplier * 100)}% / 范围 ${a.radius}m）`,
       ),
-    },
-    {
-      realm: 'S05 冰雪王国',
-      def: S05_BOSS_DEFINITION,
-      phases: '三阶段：P1 (100–70%) / P2 冰裂 (70–35%) / P3 极夜暴怒 (≤35%)',
-      arena: `${ICE_KINGDOM_LAYOUT.bossArena.name} · 34/34 清怪解锁`,
-      attacks: Object.values(S05_YETI_CONFIG.attacks).map(
+    ),
+    earlyBossEntry(
+      'S05 冰雪王国',
+      S05_BOSS_DEFINITION,
+      '三阶段：P1 (100–70%) / P2 冰裂 (70–35%) / P3 极夜暴怒 (≤35%)',
+      `${ICE_KINGDOM_LAYOUT.bossArena.name} · ${S05_EXPECTED_COUNTS.total}/${S05_EXPECTED_COUNTS.total} 清怪解锁`,
+      Object.values(S05_YETI_CONFIG.attacks).map(
         (a) => `${a.name}（P${a.minPhase}+ · 前摇 ${a.telegraphSec}s / 倍率 ${Math.round(a.damageMultiplier * 100)}% / 范围 ${a.radius}m）`,
       ),
-    },
+    ),
+    lateBossEntry(
+      'S06 冰冠堡垒',
+      'moonlit_marsh',
+      30,
+      ICE_CROWN_BOSS_ARENA.name,
+      s06Counts.total,
+      LATE_REALM_BOSS_CONFIGS.moonlit_marsh,
+    ),
+    lateBossEntry(
+      'S07 碧海群岛',
+      'coral_coast',
+      35,
+      AZURE_SEA_ARCHIPELAGO_LAYOUT.bossArena.name,
+      s07Counts.total,
+      LATE_REALM_BOSS_CONFIGS.coral_coast,
+    ),
+    lateBossEntry(
+      'S08 星沙圣域',
+      'starlight_ruins',
+      40,
+      STELLAR_DUNE_SANCTUARY_LAYOUT.bossArena.name,
+      s08Counts.total,
+      LATE_REALM_BOSS_CONFIGS.starlight_ruins,
+    ),
+    lateBossEntry(
+      'S09 天空之境',
+      'sky_realm',
+      45,
+      SKY_REALM_LAYOUT.bossArena.name,
+      s09Counts.total,
+      LATE_REALM_BOSS_CONFIGS.sky_realm,
+    ),
   ];
 
   const bossSummaryRows = bosses
-    .map((b) => {
-      const reward = RPG_ENEMY_REWARD_TABLE[b.def.id];
-      const dropNames = (reward?.drops ?? b.def.drops)
-        .map((d) => EQUIPMENT_BY_ID[d.itemId]?.name ?? d.itemId)
-        .join(' + ');
-      return `| ${b.realm} | **${b.def.name}** | Lv.${b.def.level} | ${b.def.maxHp} | ${b.def.attack} | ${b.def.defense} | ${b.phases} | ${reward?.xpReward ?? b.def.xpReward} XP / ${reward?.goldReward ?? b.def.goldReward}G | ${dropNames}（100% 必掉） |`;
-    })
+    .map(
+      (b) =>
+        `| ${b.realm} | **${b.name}** | Lv.${b.level} | ${b.maxHp} | ${b.attack} | ${b.defense} | ${b.phases} | ${b.xpReward} XP / ${b.goldReward}G | ${b.drops.join(' + ')}（100% 必掉） |`,
+    )
     .join('\n');
 
   const bossDetailBlocks = bosses
     .map(
-      (b) => `### ${b.realm} 首领：**${b.def.name}**（\`${b.def.id}\`）
+      (b) => `### ${b.realm} 首领：**${b.name}**（\`${b.id}\`）
 - **唤醒条件与战场**：${b.arena}
 - **阶段结构**：${b.phases}
 - **全招式清单**：
 ${b.attacks.map((x) => `  - ${x}`).join('\n')}`,
     )
     .join('\n\n');
+
+  const s10GuardianRows = SKY_TEMPLE_GUARDIAN_SPECS.map(
+    (g, idx) =>
+      `| \`S10-ELITE-00${idx + 1}\` | **${g.name}** | ${g.cardinal.toUpperCase()}（${g.x}, ${g.y}, ${g.z}） | 高 ${g.height}m · 台座 R=${g.pedestalRadius}m | \`${g.initialState}\`（静默守护神像实体） |`,
+  ).join('\n');
 
   const aiStateRows = Object.values(BOSS_AI_STATE_RULES)
     .map(
@@ -637,19 +994,21 @@ ${b.attacks.map((x) => `  - ${x}`).join('\n')}`,
     )
     .join('\n');
 
-  const markdown = `# 第五章：五大秘境怪物图鉴与首领战全解析
+  const artArchiveMarkdown = buildMonsterArtArchiveMarkdown(artCatalog);
 
-## 5.1 掉落、经验与 BOSS 战斗最新平衡规则
+  const markdown = `# 第五章：全境怪物图鉴、九大首领战与原画档案馆
 
-- **纯金币掉落改革**：普通与精英怪物 **不再掉落任何装备**，只掉落金币，且掉落金币量提升 **+150%（2.5×）**。
-- **双倍成长经验**：全部普通怪、精英怪与 BOSS 的击杀经验值提升 **+100%（2×）**。
-- **永久击败与引导方位**：S01–S05 共计 **${S01_V2_EXPECTED_COUNTS.total + S02_EXPECTED_COUNTS.total + S03_EXPECTED_COUNTS.total + S04_EXPECTED_COUNTS.total + S05_EXPECTED_COUNTS.total} 只守卫**，击败后永久消失；区域残余 ≤ 3 只怪物时，顶部自动弹出 **方位箭头与米数指引**，避免卡在最后一只找不到怪。
-- **BOSS 受控与战斗节奏规则**：
-  - 全部 5 只 BOSS 正常响应主角技能（如「盾击」）施加的 **精准眩晕时长**，提供战术打断窗口。
-  - 首领受伤害后不再因累积伤害触发额外失衡（防无限硬直锁死机制同时保留前摇公平预警 \`telegraph → active → recovery\`）。
-  - 击败首领后 100% 必掉专属传说武器与史诗/传说饰品，并激活通往下一秘境的传送门。
+## 5.1 掉落、经验与 BOSS 战斗平衡规则
 
-## 5.2 S01–S05 全 25 个怪物物种详细图鉴
+- **纯金币掉落改革**：普通与精英怪物 **不掉落任何装备**，仅掉落金币，且中后期金币逐境稳步增长。
+- **双倍与渐进式经验体系**：全区怪物与 BOSS 经验按 S01→S09 梯度平滑增长（每境 BOSS 经验占比约 26%–29%），确保清空 9 境守卫与 BOSS 踏入 S10 时稳定达到 **Lv.48**。
+- **永久击败与引导方位**：S01–S09 共计 **${totals.placedEnemyCount} 只守卫**（${totals.speciesCount} 个独立物种），击败后永久消失；区域残余 ≤ 3 只怪物时，顶部自动弹出 **方位箭头与米数指引**，避免卡在最后一只找不到怪。
+- **九大 BOSS 统一受击与节奏规则（CF-04-6）**：
+  - 全部 9 位实战 BOSS 正常响应主角「盾击」「突刺」「星辉暴击终结」施加的 **精准眩晕与打断时长**，提供战术打断窗口。
+  - 全部 9 位 BOSS 接入 \`MonsterHitReaction\` 局部加性受击反馈（依攻击类型与方向产生倾角、挤压及受击闪白，平滑恢复至当前骨骼动画姿态，不改变真实坐标与碰撞体，亦不触发额外失衡硬直锁死）。
+  - 击败每境 BOSS 后 100% 必掉专属传说武器与史诗/传说饰品，并激活通往下一秘境的传送门。
+
+## 5.2 S01–S09 全 ${totals.speciesCount} 个战斗怪物物种详细图鉴（共 ${totals.placedEnemyCount} 只）
 
 ### S01 湖泊秘境（共 ${S01_V2_EXPECTED_COUNTS.total} 只：普通 ${S01_V2_EXPECTED_COUNTS.normal} + 精英 ${S01_V2_EXPECTED_COUNTS.elite}）
 | 编号 | 怪物名称 | 阶级与数量 | 等级 | 生命 | 攻击 | 防御 | 击杀奖励 | 招式配置 |
@@ -676,7 +1035,27 @@ ${s04Rows}
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 ${s05Rows}
 
-## 5.3 五大秘境首领（BOSS）总览与招式机制
+### S06 冰冠堡垒（共 ${s06Counts.total} 只：普通 ${s06Counts.normal} + 精英 ${s06Counts.elite}）
+| 编号 | 怪物名称 | 阶级与数量 | 等级 | 生命 | 攻击 | 防御 | 击杀奖励 | 招式配置 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+${s06Rows}
+
+### S07 碧海群岛（共 ${s07Counts.total} 只：普通 ${s07Counts.normal} + 精英 ${s07Counts.elite}）
+| 编号 | 怪物名称 | 阶级与数量 | 等级 | 生命 | 攻击 | 防御 | 击杀奖励 | 招式配置 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+${s07Rows}
+
+### S08 星沙圣域（共 ${s08Counts.total} 只：普通 ${s08Counts.normal} + 精英 ${s08Counts.elite}）
+| 编号 | 怪物名称 | 阶级与数量 | 等级 | 生命 | 攻击 | 防御 | 击杀奖励 | 招式配置 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+${s08Rows}
+
+### S09 天空之境（共 ${s09Counts.total} 只：普通 ${s09Counts.normal} + 精英 ${s09Counts.elite}）
+| 编号 | 怪物名称 | 阶级与数量 | 等级 | 生命 | 攻击 | 防御 | 击杀奖励 | 招式配置 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+${s09Rows}
+
+## 5.3 S01–S09 九大秘境首领（BOSS）总览与招式机制
 
 | 所属秘境 | 首领名称 | 等级 | 最大生命 | 基础攻击 | 基础防御 | 阶段结构 | 击杀奖励 | 100% 必掉战利品 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -684,28 +1063,31 @@ ${bossSummaryRows}
 
 ${bossDetailBlocks}
 
+### S10 天空神殿：4 尊静默守护巨像与终局首领规划
+
+> 注意：S10 天空神殿当前已实装 **4 尊高度 17.5m 的静态守护神像实体**（不参与实时战斗），最终首领 **「创世穹顶圣主」**（\`S10-BOSS-001\`）已完成概念原画与阶段技能设定图归档，尚未接入运行时战斗系统。
+
+| 编码 | 守护巨像名称 | 方位与锚点 | 体型规格 | 运行时状态 |
+| --- | --- | --- | --- | --- |
+${s10GuardianRows}
+
 ## 5.4 首领 12 状态 AI 状态机契约
 
 | 状态名称 | 优先级 | 移动权限 | 伤害权限 | 行为定义 |
 | --- | --- | --- | --- | --- |
 ${aiStateRows}
-`;
 
-  const totalGuards =
-    S01_V2_EXPECTED_COUNTS.total +
-    S02_EXPECTED_COUNTS.total +
-    S03_EXPECTED_COUNTS.total +
-    S04_EXPECTED_COUNTS.total +
-    S05_EXPECTED_COUNTS.total;
+${artArchiveMarkdown}
+`;
 
   return {
     id: '05-enemies-bosses',
     order: 5,
     slug: 'enemies-and-bosses',
-    title: '怪物图鉴与首领机制',
-    subtitle: `25 个怪物物种（${totalGuards} 只配置）、奖励改革与 5 大 BOSS 全招式拆解`,
-    summary: `覆盖 S01–S05 全部 ${totalGuards} 只普通/精英守卫编制、+150% 金币 / +100% 经验参数与 5 大首领招式阶段表。`,
-    tags: ['25物种图鉴', '5大BOSS', 'AI状态机'],
+    title: '怪物图鉴、九大首领与原画档案',
+    subtitle: `${totals.speciesCount} 个物种（${totals.placedEnemyCount} 只配置）、${totals.bossCount} 大 BOSS 与 ${CHARACTER_ART_ASSETS.length} 张原画三视图全档`,
+    summary: `覆盖 S01–S09 全部 ${totals.placedEnemyCount} 只守卫、9 大实战 BOSS、S10 4 尊神像及全项目 ${CHARACTER_ART_ASSETS.length} 张原画/三视图/动作图资产。`,
+    tags: [`${totals.speciesCount}物种图鉴`, `${totals.bossCount}大BOSS`, `${CHARACTER_ART_ASSETS.length}张原画档案`],
     markdown,
   };
 }
@@ -723,7 +1105,19 @@ function buildTechDeployChapter(): DesignDocChapter {
     )
     .join('\n');
 
-  const markdown = `# 第六章：引擎架构、动态画质、资源热替换与 Render 部署
+  const bgmRows = DREAMLAND_REALMS.map(
+    (r) =>
+      `| ${String(r.order).padStart(2, '0')} | ${r.name} | \`${r.id}\` | \`${REALM_BGM_TRACKS[r.id] ?? '未配置'}\` |`,
+  ).join('\n');
+
+  const duckRows = Object.values(BGM_MIX_STATE_SPECS)
+    .map(
+      (s) =>
+        `| \`${s.state}\` | ${s.priority} | ${s.duckMultiplier.toFixed(2)}× | ${s.attackSec}s / ${s.releaseSec}s |`,
+    )
+    .join('\n');
+
+  const markdown = `# 第六章：引擎架构、全局音频总线、动态画质与 Render 部署
 
 ## 6.1 四档动态画质 9 维渲染矩阵
 
@@ -745,21 +1139,41 @@ ${qualityRows}
 | --- | --- | --- | --- | --- |
 ${modelRows}
 
-## 6.3 前后端架构与 API 端点规范
+## 6.3 全局音频总线、动态混音与并发管理（PHASE CF-05）
 
-- **服务端文件**：\`server.ts\`（Express 4，生产环境自带无依赖 Gzip 静态压缩与强缓存策略，SPA History Fallback 支持 \`/design-docs\` 等所有前端路由）。
+- **统一音频总线拓扑（\`AudioBusSystem\`）**：
+  - 全部音效严格经 \`combat / boss -> sfx -> compressor -> master -> destination\` 与 \`ui / bgm -> compressor -> master -> destination\` 路由，严禁任意节点直连 \`ctx.destination\`。
+  - **5 路玩家独立音量 + 静音开关**：主音量（默认 ${Math.round(DEFAULT_AUDIO_VOLUME_SETTINGS.master * 100)}%）、BGM（${Math.round(DEFAULT_AUDIO_VOLUME_SETTINGS.bgm * 100)}%）、音效（${Math.round(DEFAULT_AUDIO_VOLUME_SETTINGS.sfx * 100)}%）、UI（${Math.round(DEFAULT_AUDIO_VOLUME_SETTINGS.ui * 100)}%）、BOSS 技能（${Math.round(DEFAULT_AUDIO_VOLUME_SETTINGS.boss * 100)}%），实时平滑渐变 \`40ms\`，支持开始画面与局内设置面板同步调节。
+- **集中式动态压缩器（\`AUDIO_COMPRESSOR_CONFIG\`）**：阈值 \`${AUDIO_COMPRESSOR_CONFIG.threshold} dB\` · 拐点 \`${AUDIO_COMPRESSOR_CONFIG.knee} dB\` · 压缩比 \`${AUDIO_COMPRESSOR_CONFIG.ratio}:1\` · 启动 \`${AUDIO_COMPRESSOR_CONFIG.attack * 1000}ms\` · 释放 \`${AUDIO_COMPRESSOR_CONFIG.release * 1000}ms\`，有效压制终结技与多怪连击叠加峰值。
+- **音效优先级与并发上限（\`COMBAT_AUDIO_CONCURRENCY_LIMITS\`）**：全战总并发声道上限 **${COMBAT_AUDIO_CONCURRENCY_LIMITS.maxConcurrentVoices}** 路（其中 BOSS 音效 ≤ **${COMBAT_AUDIO_CONCURRENCY_LIMITS.maxBossVoices}** 路、常规命中 ≤ **${COMBAT_AUDIO_CONCURRENCY_LIMITS.maxNormalHitVoices}** 路），支持高优先级（\`critical / very_high / high\`）挤占与同一 \`attackInstanceId\` 去重限频（共注册 ${Object.keys(COMBAT_SOUND_REGISTRY).length} 类战斗音效事件）。
+
+### BGM 7 态优先级动态混音矩阵（\`BgmDuckingController\`）
+
+| 混音状态 | 优先级 | BGM 倍率 | 衰减 / 恢复时长 |
+| --- | --- | --- | --- |
+${duckRows}
+
+### S01–S10 全十境常驻 BGM 音轨映射
+
+| 境序 | 区域名称 | 区域 ID | 背景音乐资产路径 |
+| --- | --- | --- | --- |
+${bgmRows}
+
+## 6.4 前后端架构与直达路由规范
+
+- **服务端文件**：\`server.ts\`（Express 4，生产环境自带无依赖 Gzip 静态压缩与强缓存策略，SPA History Fallback 支持 \`/design-docs\`、\`/concept-art\` 等所有前端路由）。
 - **核心运维接口**：
   - \`GET /api/health\`：Render 健康探针与维护状态检查
   - \`GET /api/version\`：客户端版本兼容校验与支持的 10 大探索区域列表
   - \`GET /api/bootstrap\`：启动在线校验与心跳周期配置（20,000ms）
   - \`GET /api/ping\`：轻量级存活心跳
 
-## 6.4 浏览器本地持久化存档（LocalSaveManager）
+## 6.5 浏览器本地持久化存档（\`LocalSaveManager\`）
 
-- **零账号即玩**：所有探索进度、检查点、Lv.1–50 角色经验、已加技能点、金币、装备背包、药水及 S01–S05 怪物/首领永久击杀记录均保存在浏览器 \`localStorage\`。
-- **数据完整性保障**：内置备份副本恢复与一键重置存档能力，退出场景或击败关键目标实时落盘。
+- **零账号即玩**：所有探索进度、检查点、Lv.1–50 角色经验、已加技能点、金币、装备背包、生命药水、S01–S09 怪物/首领永久击杀记录与全局 5 路音量配置均保存在浏览器 \`localStorage\`。
+- **数据完整性保障**：内置多版本迁移备份（Schema v3）与一键重置存档能力，退出场景或击败关键目标实时落盘。
 
-## 6.5 Render 生产环境一键部署规范（render.yaml）
+## 6.6 Render 生产环境一键部署规范（render.yaml）
 
 针对 Render 环境下 \`vite@8.4\` 与 \`esbuild@0.25\` 的 \`ERESOLVE\` peer dependency 冲突，当前仓库已配置完整解决方案：
 
@@ -786,10 +1200,10 @@ services:
     id: '06-tech-deploy',
     order: 6,
     slug: 'tech-architecture-deploy',
-    title: '画质矩阵、技术架构与部署',
-    subtitle: '4 档 9 维画质、资产热替换清单、Express 服务接口与 Render 部署指南',
-    summary: '汇总 4 档画质参数矩阵、GLB 资源预算表、Express API 接口设计及 Render 解决 ERESOLVE 的标准部署配置。',
-    tags: ['四档画质', '资源热替换', 'Render部署'],
+    title: '画质、全局音频、架构与部署',
+    subtitle: '4 档 9 维画质、CF-05 音频总线与 S01–S10 BGM、Express 接口及 Render 部署',
+    summary: '汇总 4 档画质参数矩阵、CF-05 全局音频总线/压缩/Ducking 规格、GLB 资源预算与 Render 部署配置。',
+    tags: ['四档画质', '全局音频总线', '资源热替换', 'Render部署'],
     markdown,
   };
 }
@@ -884,6 +1298,19 @@ function markdownToSimpleHtml(md: string): string {
 
     closeTable();
 
+    if (trimmed.startsWith('![')) {
+      const imgMatch = /^!\[([^\]]*)\]\(([^)]+)\)$/.exec(trimmed);
+      if (imgMatch) {
+        closeList();
+        const alt = escapeHtml(imgMatch[1]);
+        const src = escapeHtml(imgMatch[2]);
+        html.push(
+          `<figure class="doc-figure"><img src="${src}" alt="${alt}" loading="lazy" /><figcaption>${alt}</figcaption></figure>`,
+        );
+        continue;
+      }
+    }
+
     if (trimmed.startsWith('# ')) {
       closeList();
       html.push(`<h1>${renderInlineMarkdownToHtml(trimmed.slice(2))}</h1>`);
@@ -893,6 +1320,9 @@ function markdownToSimpleHtml(md: string): string {
     } else if (trimmed.startsWith('### ')) {
       closeList();
       html.push(`<h3>${renderInlineMarkdownToHtml(trimmed.slice(4))}</h3>`);
+    } else if (trimmed.startsWith('#### ')) {
+      closeList();
+      html.push(`<h4>${renderInlineMarkdownToHtml(trimmed.slice(5))}</h4>`);
     } else if (trimmed.startsWith('- ') || /^\d+\.\s+/.test(trimmed)) {
       if (!inList) {
         html.push('<ul>');
@@ -902,6 +1332,9 @@ function markdownToSimpleHtml(md: string): string {
         ? trimmed.slice(2)
         : trimmed.replace(/^\d+\.\s+/, '');
       html.push(`<li>${renderInlineMarkdownToHtml(content)}</li>`);
+    } else if (trimmed.startsWith('> ')) {
+      closeList();
+      html.push(`<blockquote>${renderInlineMarkdownToHtml(trimmed.slice(2))}</blockquote>`);
     } else {
       closeList();
       html.push(`<p>${renderInlineMarkdownToHtml(trimmed)}</p>`);
@@ -956,6 +1389,11 @@ ${markdownToSimpleHtml(c.markdown)}
     h1 { font-size: 26px; margin: 0 0 16px; border-bottom: 2px solid #bae6fd; padding-bottom: 10px; }
     h2 { font-size: 19px; margin: 28px 0 12px; color: #0369a1; }
     h3 { font-size: 16px; margin: 20px 0 10px; color: #0f172a; }
+    h4 { font-size: 14px; margin: 16px 0 8px; color: #0369a1; }
+    blockquote { margin: 12px 0; padding: 10px 14px; border-left: 3px solid #0284c7; background: #f0f9ff; border-radius: 0 8px 8px 0; font-size: 13px; color: #0c4a6e; }
+    .doc-figure { margin: 14px 0 22px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+    .doc-figure img { display: block; width: 100%; height: auto; border-radius: 8px; }
+    .doc-figure figcaption { margin-top: 8px; font-size: 12px; color: var(--muted); text-align: center; }
     p, li { font-size: 14px; color: #1e293b; }
     ul { padding-left: 20px; }
     code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: #f1f5f9; padding: 2px 6px; border-radius: 5px; color: #0f172a; }
@@ -989,48 +1427,44 @@ ${markdownToSimpleHtml(c.markdown)}
 }
 
 export function buildDesignDocBundle(): DesignDocBundle {
+  const artCatalog = buildConceptArtCatalog();
   const chapters: readonly DesignDocChapter[] = [
-    buildOverviewChapter(),
+    buildOverviewChapter(artCatalog),
     buildWorldRealmsChapter(),
     buildCombatAndUiChapter(),
     buildRpgItemsChapter(),
-    buildEnemiesBossesChapter(),
+    buildEnemiesBossesChapter(artCatalog),
     buildTechDeployChapter(),
   ];
 
-  const totalSpecies =
-    Object.keys(S01_V2_ENEMY_DEFINITIONS).length +
-    Object.keys(S02_ENEMY_DEFINITIONS).length +
-    Object.keys(S03_ENEMY_DEFINITIONS).length +
-    Object.keys(S04_ENEMY_DEFINITIONS).length +
-    Object.keys(S05_ENEMY_DEFINITIONS).length;
-
-  const totalPlacedEnemies =
-    S01_V2_EXPECTED_COUNTS.total +
-    S02_EXPECTED_COUNTS.total +
-    S03_EXPECTED_COUNTS.total +
-    S04_EXPECTED_COUNTS.total +
-    S05_EXPECTED_COUNTS.total;
+  const totals = computeCombatEcosystemTotals();
+  const s06Counts = getLateRealmCounts('moonlit_marsh');
+  const s07Counts = getLateRealmCounts('coral_coast');
+  const s08Counts = getLateRealmCounts('starlight_ruins');
+  const s09Counts = getLateRealmCounts('sky_realm');
 
   const stats: DesignDocSummaryStats = {
     realmCount: DREAMLAND_REALMS.length,
-    combatRealmCount: 5,
+    combatRealmCount: totals.combatRealmCount,
     maxHeroLevel: HERO_RULES.maxLevel,
     skillCount: HERO_SKILLS.length,
     costumeCount: Object.keys(REGION_COSTUMES).length,
     equipmentCount: EQUIPMENT_CATALOG.length,
     potionCount: POTION_CATALOG.length,
-    speciesCount: totalSpecies,
-    bossCount: 5,
-    placedEnemyCount: totalPlacedEnemies,
+    speciesCount: totals.speciesCount,
+    bossCount: totals.bossCount,
+    placedEnemyCount: totals.placedEnemyCount,
     qualityTierCount: QUALITY_ORDER.length,
     modelAssetCount: DEFAULT_ASSET_MANIFEST.models.length,
     audioAssetCount: DEFAULT_ASSET_MANIFEST.audio.length,
+    artAssetCount: CHARACTER_ART_ASSETS.length,
+    artCatalogEntryCount: artCatalog.totals.total,
+    guardianStatueCount: SKY_TEMPLE_GUARDIAN_SPECS.length,
   };
 
   const title = '《幻境之旅》完整游戏设计文档（GDD）';
-  const subtitle = '面向策划、美术与工程交付的实时同步权威规格总集';
-  const generatedDate = '2026-12-21';
+  const subtitle = '面向策划、美术与工程交付的实时同步权威规格与原画归档总集';
+  const generatedDate = '2026-12-22';
 
   const toc = chapters
     .map((c) => `- ${String(c.order).padStart(2, '0')}. ${c.title}（${c.subtitle}）`)
@@ -1038,7 +1472,7 @@ export function buildDesignDocBundle(): DesignDocBundle {
 
   const fullMarkdown = `# ${title}
 
-> 版本：v${CLIENT_VERSION} · 数据同步日期：${generatedDate} · 本文档全部数值均直连项目源码单一事实源自动汇编。
+> 版本：v${CLIENT_VERSION} · 数据同步日期：${generatedDate} · 本文档全部数值与 ${CHARACTER_ART_ASSETS.length} 张原画/三视图资产均直连项目源码单一事实源自动汇编。
 
 ## 文档目录
 
@@ -1084,6 +1518,10 @@ ${chapters.map((c) => c.markdown).join('\n\n---\n\n')}
       crystal_grove: S03_EXPECTED_COUNTS,
       amber_canyon: S04_EXPECTED_COUNTS,
       frost_mirror: S05_EXPECTED_COUNTS,
+      moonlit_marsh: s06Counts,
+      coral_coast: s07Counts,
+      starlight_ruins: s08Counts,
+      sky_realm: s09Counts,
     },
     enemyDefinitions: {
       s01: S01_V2_ENEMY_DEFINITIONS,
@@ -1091,6 +1529,7 @@ ${chapters.map((c) => c.markdown).join('\n\n---\n\n')}
       s03: S03_ENEMY_DEFINITIONS,
       s04: S04_ENEMY_DEFINITIONS,
       s05: S05_ENEMY_DEFINITIONS,
+      s06_09: LATE_MONSTER_SPECIES,
     },
     bosses: [
       ENEMY_DEFINITIONS.deep_lake_croc,
@@ -1098,7 +1537,27 @@ ${chapters.map((c) => c.markdown).join('\n\n---\n\n')}
       S03_BOSS_DEFINITION,
       S04_BOSS_DEFINITION,
       S05_BOSS_DEFINITION,
+      LATE_REALM_BOSS_CONFIGS.moonlit_marsh,
+      LATE_REALM_BOSS_CONFIGS.coral_coast,
+      LATE_REALM_BOSS_CONFIGS.starlight_ruins,
+      LATE_REALM_BOSS_CONFIGS.sky_realm,
     ],
+    skyTempleGuardians: SKY_TEMPLE_GUARDIAN_SPECS,
+    heroCostumeArtAssets: HERO_COSTUME_ART_ASSETS,
+    characterArtAssets: CHARACTER_ART_ASSETS,
+    conceptArtCatalog: {
+      totals: artCatalog.totals,
+      scenes: artCatalog.scenes,
+      entries: artCatalog.entries,
+    },
+    audioSystem: {
+      defaultVolumeSettings: DEFAULT_AUDIO_VOLUME_SETTINGS,
+      compressorConfig: AUDIO_COMPRESSOR_CONFIG,
+      bgmMixStates: BGM_MIX_STATE_SPECS,
+      concurrencyLimits: COMBAT_AUDIO_CONCURRENCY_LIMITS,
+      realmBgmTracks: REALM_BGM_TRACKS,
+      combatSoundCount: Object.keys(COMBAT_SOUND_REGISTRY).length,
+    },
     qualityPresets: QUALITY_PRESETS,
     assetManifest: DEFAULT_ASSET_MANIFEST,
     chapters: chapters.map((c) => ({

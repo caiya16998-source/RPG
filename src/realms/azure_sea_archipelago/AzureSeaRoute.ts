@@ -371,7 +371,7 @@ export const AZURE_SEA_COASTAL_STRUCTURES: readonly CoastalStructureSpec[] = [
   { id: 'struct_east_hut', kind: 'hut', islandId: 'island_bay_east', x: 7, z: 112, rotY: -2.6, radius: 3.1, label: '湾畔休息草棚' },
   // 棕榈沙滩岛：1 栋椰林木屋 + 1 座棕榈草棚（分居南北，相距 21m）
   { id: 'struct_palm_house', kind: 'house', islandId: 'island_palm_beach', x: -24, z: -8, rotY: 0.9, radius: 4.0, label: '棕榈岛木屋' },
-  { id: 'struct_palm_hut', kind: 'hut', islandId: 'island_palm_beach', x: -15, z: -29, rotY: -0.5, radius: 3.1, label: '椰影草棚' },
+  { id: 'struct_palm_hut', kind: 'hut', islandId: 'island_palm_beach', x: -21, z: -29, rotY: -0.5, radius: 3.1, label: '椰影草棚' },
   // 高地岩石岛：1 顶观测露营帐篷（高台西北边缘）
   { id: 'struct_rock_tent', kind: 'tent', islandId: 'island_highland_rock', x: 78, z: -44, rotY: 2.4, radius: 2.5, label: '海崖探险帐篷' },
   // 花草海岛：1 栋花岛木屋 + 1 顶浅蓝帐篷（东西疏朗分置，相距 22m）
@@ -431,7 +431,7 @@ export const AZURE_SEA_BRIDGES: readonly BridgeSpec[] = [
     y0: 0.4,
     z0: -2,
     x1: -3,
-    y1: 2.6,
+    y1: 2.85,
     z1: -14,
     width: 5.8,
     archLift: 1.35,
@@ -473,10 +473,10 @@ export const AZURE_SEA_BRIDGES: readonly BridgeSpec[] = [
     name: '晴浪浅沙洲',
     kind: 'sandbar',
     x0: -11,
-    y0: 2.47,
+    y0: 2.86,
     z0: -30,
     x1: 5,
-    y1: 3.88,
+    y1: 4.1,
     z1: -76,
     width: 6.8,
     archLift: 0.35,
@@ -533,14 +533,66 @@ export const AZURE_SEA_BRIDGES: readonly BridgeSpec[] = [
     name: '沧澜纪念栈桥',
     kind: 'wood_bridge',
     x0: 86,
-    y0: 5.29,
+    y0: 5.66,
     z0: -62,
     x1: 136,
-    y1: 6.52,
+    y1: 6.68,
     z1: -89,
     width: 5.4,
     archLift: 1.45,
     hasRailings: true,
+  },
+] as const;
+
+/**
+ * 3 条连接相邻海湾与海蚀洞的天然浅水沙洲水道（同时驱动地形海床抬升、沙洲视觉网格与 CollisionWorld 甲板，
+ * 保证玩家从任意角度涉水或沿沙滩通行均无隐形台阶阻挡）
+ */
+export const AZURE_SEA_WATERWAY_SANDBARS: readonly BridgeSpec[] = [
+  // 蓝湾沙滩 -> 金沙湾畔 宽阔沙滩沙洲
+  {
+    id: 'sandbar_bluebay_to_east',
+    name: '蓝湾金沙连洲',
+    kind: 'sandbar',
+    x0: -44,
+    y0: 2.35,
+    z0: 109,
+    x1: -16,
+    y1: 2.18,
+    z1: 105,
+    width: 11.2,
+    archLift: 0.06,
+    hasRailings: false,
+  },
+  // 金沙湾畔 -> 海蚀洞南口 宽敞海岸石径沙洲
+  {
+    id: 'sandbar_bay_to_cave',
+    name: '海蚀悬崖石径',
+    kind: 'sandbar',
+    x0: 10,
+    y0: 2.14,
+    z0: 100,
+    x1: 42,
+    y1: 1.65,
+    z1: 86,
+    width: 10.4,
+    archLift: 0.12,
+    hasRailings: false,
+  },
+  // 海蚀洞北口 -> 珊瑚浅滩 宽敞浅水沙洲（无需游泳）
+  {
+    id: 'sandbar_cave_to_coral',
+    name: '浅礁沙洲',
+    kind: 'sandbar',
+    x0: 54,
+    y0: 1.35,
+    z0: 48,
+    x1: 56,
+    y1: 0.83,
+    z1: 18,
+    width: 10.6,
+    archLift: 0.08,
+    hasRailings: false,
   },
 ] as const;
 
@@ -572,7 +624,7 @@ export const AZURE_SEA_MAIN_ROUTE: readonly Vec3Tuple[] = [
   { x: 56, y: 0.83, z: 18 },
   { x: 56, y: 0.82, z: 4 }, // 5. 珊瑚浅滩
   { x: 36, y: 0.4, z: -2 }, // 碧波木栈桥
-  { x: -3, y: 2.6, z: -14 },
+  { x: -3, y: 2.85, z: -14 },
   { x: -16, y: 3.0, z: -18 }, // 6a. 棕榈沙滩岛
   { x: -29, y: 2.71, z: -24 }, // 灯塔长栈桥
   { x: -82, y: 7.41, z: -48 },
@@ -594,8 +646,8 @@ export const AZURE_SEA_MAIN_ROUTE: readonly Vec3Tuple[] = [
 /** 新增远海纪念石碑岛探访路线（从高地岩石岛经沧澜纪念栈桥直达纪念石碑广场） */
 export const AZURE_SEA_MONUMENT_ROUTE: readonly Vec3Tuple[] = [
   { x: 74, y: 5.8, z: -56 },
-  { x: 86, y: 5.29, z: -62 },
-  { x: 136, y: 6.52, z: -89 },
+  { x: 86, y: 5.66, z: -62 },
+  { x: 136, y: 6.68, z: -89 },
   { x: 144, y: 6.8, z: -94 }, // 站在大型纪念石碑前观景广场
 ] as const;
 
@@ -680,7 +732,7 @@ export function evalBridgeAt(
   const proj = dx * ux + dz * uz;
   const t = proj / (len || 1);
   const lateral = -dx * uz + dz * ux;
-  const pad = 1.9; // 两端与岛屿陆面略微重叠，确保零断缝
+  const pad = br.kind === 'sandbar' ? 2.8 : 2.35; // 两端与岛屿陆面平滑重叠，确保零断缝与零台阶卡顿
   const onDeck = proj >= -pad && proj <= len + pad && Math.abs(lateral) <= br.width * 0.5;
   const tc = Math.max(0, Math.min(1, t));
   const y = br.y0 + (br.y1 - br.y0) * tc + Math.sin(tc * Math.PI) * br.archLift;
@@ -753,34 +805,6 @@ export function buildAzureSeaWalkableDecks(): WalkableDeck[] {
     });
   }
 
-  // 蓝湾沙滩 -> 金沙湾畔 宽阔沙滩沙洲
-  const baySandbar: BridgeSpec = {
-    id: 'sandbar_bluebay_to_east',
-    name: '蓝湾金沙连洲',
-    kind: 'sandbar',
-    x0: -44,
-    y0: 2.35,
-    z0: 109,
-    x1: -16,
-    y1: 2.18,
-    z1: 105,
-    width: 10.4,
-    archLift: 0.06,
-    hasRailings: false,
-  };
-  decks.push({
-    id: baySandbar.id,
-    surfaceType: 'island',
-    minX: -54,
-    maxX: -6,
-    minZ: 95,
-    maxZ: 120,
-    contains: (x, z) => evalBridgeAt(baySandbar, x, z).onDeck,
-    getDeckHeight: (x, z) => evalBridgeAt(baySandbar, x, z).y,
-    deckThickness: 0.8,
-    blockPassUnder: false,
-  });
-
   // 海蚀洞内部平整可通行甲板（与地形严格平接）
   decks.push({
     id: AZURE_SEA_CAVE.id,
@@ -795,61 +819,22 @@ export function buildAzureSeaWalkableDecks(): WalkableDeck[] {
     blockPassUnder: false,
   });
 
-  // 海蚀洞北口 -> 珊瑚浅滩 宽敞浅水沙洲（无需游泳）
-  const caveToCoral: BridgeSpec = {
-    id: 'sandbar_cave_to_coral',
-    name: '浅礁沙洲',
-    kind: 'sandbar',
-    x0: 54,
-    y0: 1.35,
-    z0: 48,
-    x1: 56,
-    y1: 0.83,
-    z1: 18,
-    width: 9.6,
-    archLift: 0.08,
-    hasRailings: false,
-  };
-  decks.push({
-    id: caveToCoral.id,
-    surfaceType: 'island',
-    minX: 45,
-    maxX: 67,
-    minZ: 12,
-    maxZ: 54,
-    contains: (x, z) => evalBridgeAt(caveToCoral, x, z).onDeck,
-    getDeckHeight: (x, z) => evalBridgeAt(caveToCoral, x, z).y,
-    deckThickness: 0.8,
-    blockPassUnder: false,
-  });
-
-  // 金沙湾畔 -> 海蚀洞南口 宽敞海岸石径沙洲
-  const bayToCave: BridgeSpec = {
-    id: 'sandbar_bay_to_cave',
-    name: '海蚀悬崖石径',
-    kind: 'sandbar',
-    x0: 10,
-    y0: 2.14,
-    z0: 100,
-    x1: 42,
-    y1: 1.65,
-    z1: 86,
-    width: 9.2,
-    archLift: 0.12,
-    hasRailings: false,
-  };
-  decks.push({
-    id: bayToCave.id,
-    surfaceType: 'platform',
-    minX: 2,
-    maxX: 50,
-    minZ: 78,
-    maxZ: 108,
-    contains: (x, z) => evalBridgeAt(bayToCave, x, z).onDeck,
-    getDeckHeight: (x, z) => evalBridgeAt(bayToCave, x, z).y,
-    deckThickness: 0.8,
-    blockPassUnder: false,
-  });
+  // 3 条天然浅水沙洲水道甲板（与抬升后的海床沙洲地形和视觉网格完全对齐）
+  for (const sb of AZURE_SEA_WATERWAY_SANDBARS) {
+    const pad = sb.width * 0.5 + 3.4;
+    decks.push({
+      id: sb.id,
+      surfaceType: sb.id === 'sandbar_bay_to_cave' ? 'platform' : 'island',
+      minX: Math.min(sb.x0, sb.x1) - pad,
+      maxX: Math.max(sb.x0, sb.x1) + pad,
+      minZ: Math.min(sb.z0, sb.z1) - pad,
+      maxZ: Math.max(sb.z0, sb.z1) + pad,
+      contains: (x, z) => evalBridgeAt(sb, x, z).onDeck,
+      getDeckHeight: (x, z) => evalBridgeAt(sb, x, z).y,
+      deckThickness: 0.9,
+      blockPassUnder: false,
+    });
+  }
 
   return decks;
 }

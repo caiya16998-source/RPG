@@ -20,6 +20,14 @@ import { S02_EXPECTED_COUNTS } from '../game/enemies/s02Roster.ts';
 import { S03_EXPECTED_COUNTS } from '../game/enemies/s03Roster.ts';
 import { S04_EXPECTED_COUNTS } from '../game/enemies/s04Roster.ts';
 import { S05_EXPECTED_COUNTS } from '../game/enemies/s05Roster.ts';
+import {
+  S10_BOSS_STAGES,
+  S10_FINAL_BOSS_ID,
+  S10_FINAL_BOSS_NAME,
+  S10_MONSTER_SPECIES,
+  S10_SKY_TEMPLE_ROSTER,
+  S10_SPECIES_IDS,
+} from '../data/s10Enemies.data.ts';
 import { SKY_TEMPLE_GUARDIAN_SPECS } from '../realms/sky_temple/SkyTempleRoute.ts';
 import {
   CHARACTER_ART_ASSETS,
@@ -415,53 +423,62 @@ function buildLateRealmEntries(realmId: LateRealmId): ConceptArtEntry[] {
 }
 
 function buildS10Entries(): ConceptArtEntry[] {
-  const guardianEntries: ConceptArtEntry[] = SKY_TEMPLE_GUARDIAN_SPECS.map((g, idx) => {
-    const code = `S10-ELITE-00${idx + 1}`;
+  const countsBySpecies = new Map<string, number>();
+  for (const item of S10_SKY_TEMPLE_ROSTER) {
+    countsBySpecies.set(item.speciesId, (countsBySpecies.get(item.speciesId) ?? 0) + 1);
+  }
+
+  const eliteEntries: ConceptArtEntry[] = S10_SPECIES_IDS.map((code, idx) => {
+    const def = S10_MONSTER_SPECIES[code];
+    const guardian = SKY_TEMPLE_GUARDIAN_SPECS[idx];
     const galleryAssets = ASSETS_BY_CHARACTER_ID.get(code) ?? [];
     const primaryAsset = galleryAssets[0];
     return {
       code,
-      id: g.id,
-      name: g.name,
-      species: `远古神殿守护巨像（高 ${g.height}m · 静默实体）`,
+      id: code,
+      name: def.name,
+      species: `天空神殿高阶精英（${SILHOUETTE_SPECIES_LABEL[def.silhouette]} · 对应圣域巨像：${guardian?.name ?? '神殿圣像'}）`,
       sceneCode: 'S10',
       realmId: 'cloud_terrace',
       realmName: '天空神殿',
       tier: 'elite',
-      implementationStatus: 'scene_entity',
-      level: idx < 2 ? 28 : 29,
-      maxHp: 3200,
-      attack: 480,
-      defense: 140,
-      spawnCount: 1,
-      attackNames: ['星穹圣光柱', '远古巨像重压'],
+      implementationStatus: 'implemented',
+      level: 47 + (idx >= 2 ? 1 : 0),
+      maxHp: def.maxHp,
+      attack: def.attack,
+      defense: def.defense,
+      spawnCount: countsBySpecies.get(code) ?? 0,
+      attackNames: def.attacks.map((a) => a.name),
       status: primaryAsset ? 'completed' : 'pending',
       imageUrl: primaryAsset?.url,
       galleryAssets,
       aspectNote: buildAspectNote(galleryAssets),
-      plannedGlbPath: g.glbPath,
-      visualBrief: VISUAL_BRIEFS[code] ?? `${g.name}（天空神殿守护巨像）`,
+      plannedGlbPath: guardian?.glbPath ?? `/assets/models/sky_temple/${code.toLowerCase()}.glb`,
+      visualBrief: VISUAL_BRIEFS[code] ?? `${def.name}（天空神殿精英守卫）`,
     };
   });
 
   const bossCode = 'S10-BOSS-001';
   const bossAssets = ASSETS_BY_CHARACTER_ID.get(bossCode) ?? [];
+  const stage1 = S10_BOSS_STAGES[0].bossConfig;
+  const stage2 = S10_BOSS_STAGES[1].bossConfig;
+  const stage3 = S10_BOSS_STAGES[2].bossConfig;
   const finalBossEntry: ConceptArtEntry = {
     code: bossCode,
-    id: 'sky_temple_final_boss',
-    name: '创世穹顶圣主',
-    species: '天空神殿终局首领（待实装战斗）',
+    id: S10_FINAL_BOSS_ID,
+    name: `${S10_FINAL_BOSS_NAME}（原画档：创世穹顶圣主）`,
+    species: `天空神殿三阶递进终局首领（一阶 HP ${stage1.maxHp} / 二阶 HP ${stage2.maxHp} / 三阶 HP ${stage3.maxHp}）`,
     sceneCode: 'S10',
     realmId: 'cloud_terrace',
     realmName: '天空神殿',
     tier: 'boss',
-    implementationStatus: 'planned',
-    level: 30,
-    maxHp: 24000,
-    attack: 1450,
-    defense: 225,
-    spawnCount: 1,
-    attackNames: ['创世圣环裁决', '四像星穹共鸣', '宇宙穹顶崩落'],
+    implementationStatus: 'implemented',
+    level: 50,
+    maxHp: stage3.maxHp,
+    attack: stage3.attack,
+    defense: stage3.defense,
+    spawnCount: 3,
+    attackNames: stage3.attacks.map((a) => a.name),
     status: bossAssets[0] ? 'completed' : 'pending',
     imageUrl: bossAssets[0]?.url,
     galleryAssets: bossAssets,
@@ -470,7 +487,7 @@ function buildS10Entries(): ConceptArtEntry[] {
     visualBrief: VISUAL_BRIEFS[bossCode],
   };
 
-  return [...guardianEntries, finalBossEntry];
+  return [...eliteEntries, finalBossEntry];
 }
 
 export function buildConceptArtCatalog(): ConceptArtCatalog {
@@ -547,7 +564,7 @@ export function buildConceptArtCatalog(): ConceptArtCatalog {
     { sceneCode: 'S07', realmId: 'coral_coast', realmName: '碧海群岛', implementedInGame: true, implementationLabel: '已实装 38 怪 + 沧海神皇', list: s07Entries },
     { sceneCode: 'S08', realmId: 'starlight_ruins', realmName: '星沙圣域', implementedInGame: true, implementationLabel: '已实装 40 怪 + 蚀星魔刃君', list: s08Entries },
     { sceneCode: 'S09', realmId: 'sky_realm', realmName: '天空之境', implementedInGame: true, implementationLabel: '已实装 42 怪 + 雷霆山丘之王', list: s09Entries },
-    { sceneCode: 'S10', realmId: 'cloud_terrace', realmName: '天空神殿', implementedInGame: false, implementationLabel: '已建 4 尊神像 · 最终首领规划中', list: s10Entries },
+    { sceneCode: 'S10', realmId: 'cloud_terrace', realmName: '天空神殿', implementedInGame: true, implementationLabel: '已实装 30 精英 + 三阶星穹神殿圣主', list: s10Entries },
   ];
 
   const scenes: ConceptArtSceneSummary[] = sceneGroups.map(
@@ -596,7 +613,7 @@ export function buildConceptArtCatalog(): ConceptArtCatalog {
         subtitle: realm.subtitle,
         statusLabel:
           realm.order === 10
-            ? '已建 3D 天空神殿与 4 尊静默守护神像，最终首领「创世穹顶圣主」已纳入图鉴规划'
+            ? `已实装三层平台共 ${summary.totalSpawnInstances} 只高阶精英 + 三阶递进首领「${S10_FINAL_BOSS_NAME}」+ 4 尊守护巨像与二周目通关入口`
             : `已实装 ${summary.totalSpawnInstances} 只怪物（含 ${summary.eliteSpawnInstances} 只精英）+ 首领「${summary.bossName}」，并已关联图鉴`,
         implementedInGame: summary.implementedInGame,
         monsterSpeciesCount: summary.total - 1,

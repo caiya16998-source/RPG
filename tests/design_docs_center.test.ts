@@ -13,16 +13,16 @@ describe('《幻境之旅》设计文档下载中心生成器', () => {
     expect(bundle.chapters).toHaveLength(6);
     expect(bundle.stats.realmCount).toBe(DREAMLAND_REALMS.length);
     expect(bundle.stats.realmCount).toBe(10);
-    expect(bundle.stats.combatRealmCount).toBe(9);
+    expect(bundle.stats.combatRealmCount).toBe(10);
     expect(bundle.stats.maxHeroLevel).toBe(50);
     expect(bundle.stats.skillCount).toBe(5);
     expect(bundle.stats.costumeCount).toBe(10);
     expect(bundle.stats.equipmentCount).toBe(EQUIPMENT_CATALOG.length);
     expect(bundle.stats.potionCount).toBe(POTION_CATALOG.length);
-    expect(bundle.stats.potionCount).toBe(5);
-    expect(bundle.stats.speciesCount).toBe(53);
-    expect(bundle.stats.bossCount).toBe(9);
-    expect(bundle.stats.placedEnemyCount).toBe(296);
+    expect(bundle.stats.potionCount).toBe(7);
+    expect(bundle.stats.speciesCount).toBe(57);
+    expect(bundle.stats.bossCount).toBe(10);
+    expect(bundle.stats.placedEnemyCount).toBe(326);
     expect(bundle.stats.guardianStatueCount).toBe(4);
     expect(bundle.stats.artAssetCount).toBe(137);
     expect(bundle.stats.artCatalogEntryCount).toBe(67);
@@ -41,10 +41,14 @@ describe('《幻境之旅》设计文档下载中心生成器', () => {
     expect(bundle.fullMarkdown).toContain('--legacy-peer-deps');
     expect(bundle.fullMarkdown).toContain('AudioBusSystem');
     expect(bundle.fullMarkdown).toContain('BgmDuckingController');
+    expect(bundle.fullMarkdown).toContain('星穹神殿圣主');
+    expect(bundle.fullMarkdown).toContain('星穹辉光枪骑');
+    expect(bundle.fullMarkdown).toContain('创世星辉神露');
+    expect(bundle.fullMarkdown).toContain('20s');
     expect(bundle.fullMarkdown).not.toContain('攻/防 +30% 增益药水');
     expect(bundle.fullMarkdown).not.toContain('减伤 90%');
 
-    // S01–S09 全部 9 位实战 BOSS 与 S10 4 尊守护神像/规划终极首领
+    // S01–S10 全部 10 位实战 BOSS（含 S10 三阶星穹神殿圣主 / 原画档名创世穹顶圣主）
     for (const bossName of [
       '深湖巨鳄',
       '瀑灵水蛟',
@@ -55,6 +59,7 @@ describe('《幻境之旅》设计文档下载中心生成器', () => {
       '沧海神皇',
       '蚀星魔刃君',
       '雷霆山丘之王',
+      '星穹神殿圣主',
       '创世穹顶圣主',
       '天空神殿',
     ]) {
@@ -69,16 +74,20 @@ describe('《幻境之旅》设计文档下载中心生成器', () => {
       realms: unknown[];
       equipment: unknown[];
       bosses: unknown[];
+      skyTempleBossStages: unknown[];
       enemyDefinitions: {
         s06_09: Record<string, unknown>;
+        s10: Record<string, unknown>;
       };
       skyTempleGuardians: unknown[];
       characterArtAssets: unknown[];
     };
     expect(parsed.realms).toHaveLength(10);
     expect(parsed.equipment).toHaveLength(EQUIPMENT_CATALOG.length);
-    expect(parsed.bosses).toHaveLength(9);
+    expect(parsed.bosses).toHaveLength(10);
+    expect(parsed.skyTempleBossStages).toHaveLength(3);
     expect(Object.keys(parsed.enemyDefinitions.s06_09)).toHaveLength(28);
+    expect(Object.keys(parsed.enemyDefinitions.s10)).toHaveLength(4);
     expect(parsed.skyTempleGuardians).toHaveLength(4);
     expect(parsed.characterArtAssets).toHaveLength(137);
   });

@@ -34,8 +34,8 @@ interface StartScreenProps {
   compactLandscape?: boolean;
   isTouchDevice?: boolean;
   onRequestLandscapeFullscreen?: () => void;
-  onStartNewOrMap: () => void;
-  onContinueAdventure: () => void;
+  onStartNewOrMap: (selectedCycle: 0 | 1) => void;
+  onContinueAdventure: (selectedCycle: 0 | 1) => void;
   onResetSave: () => void;
   onUpdateSettings: (patch: Partial<GameUserSettings>) => void;
   onOpenDesignDocs?: () => void;
@@ -67,6 +67,12 @@ export function StartScreen({
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [resetSuccessBanner, setResetSuccessBanner] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const currentSavedCycle: 0 | 1 = heroSnapshot.newGamePlusCycle > 0 ? 1 : 0;
+  const [selectedCycle, setSelectedCycle] = useState<0 | 1>(currentSavedCycle);
+
+  useEffect(() => {
+    setSelectedCycle(heroSnapshot.newGamePlusCycle > 0 ? 1 : 0);
+  }, [heroSnapshot.newGamePlusCycle]);
 
   useEffect(() => {
     const syncFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
@@ -96,6 +102,9 @@ export function StartScreen({
   const lastRealmName = lastVisitedRealmId
     ? (REALM_BY_ID[lastVisitedRealmId]?.name ?? '湖泊秘境')
     : '湖泊秘境';
+  const isSwitchingCycle = selectedCycle !== currentSavedCycle;
+  const selectedCycleLabel = getCycleDisplayLabel(selectedCycle);
+  const savedCycleLabel = getCycleDisplayLabel(heroSnapshot.newGamePlusCycle);
 
   return (
     <div
@@ -232,17 +241,13 @@ export function StartScreen({
             )}
           </div>
 
-          <div className={compactLandscape ? 'w-[280px] shrink-0 space-y-2' : 'space-y-7'}>
+          <div className={compactLandscape ? 'w-[300px] shrink-0 space-y-2' : 'space-y-5'}>
 
           {/* 存档进度单行摘要（仅在已有存档且非紧凑横屏时在此展示） */}
           {!compactLandscape && hasSavedAdventure && (
             <div className="border-y border-white/15 py-3 text-xs text-slate-200 tabular-nums">
               <div className="font-semibold text-sky-200">
-                当前冒险档案
-                {heroSnapshot.newGamePlusCycle > 0
-                  ? `（${getCycleDisplayLabel(heroSnapshot.newGamePlusCycle)}）`
-                  : ''}
-                {' '}· 上次区域「{lastRealmName}」
+                当前冒险档案（{savedCycleLabel}）· 上次区域「{lastRealmName}」
               </div>
               <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-300">
                 <span>等级 Lv.{heroSnapshot.level}</span>
@@ -256,6 +261,76 @@ export function StartScreen({
             </div>
           )}
 
+          {/* 游戏周目栏：支持直接切换并进入一周目 / 二周目 */}
+          <section
+            aria-label="游戏周目选择"
+            data-testid="start-cycle-selector"
+            className={`rounded-xl border border-white/15 bg-slate-900/78 backdrop-blur-sm ${
+              compactLandscape ? 'px-3 py-2' : 'px-3.5 py-3'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="font-semibold tracking-wide text-slate-200">游戏周目</span>
+              <span className="text-slate-400">
+                当前存档：<strong className="text-sky-200">{savedCycleLabel}</strong>
+              </span>
+            </div>
+            <div className={`grid grid-cols-2 gap-2 ${compactLandscape ? 'mt-1.5' : 'mt-2'}`}>
+              {(
+                [
+                  {
+                    cycle: 0 as const,
+                    label: '一周目',
+                    sub: '标准冒险 · Lv.50',
+                  },
+                  {
+                    cycle: 1 as const,
+                    label: '二周目',
+                    sub: '继承成长 · Lv.100',
+                  },
+                ] as const
+              ).map((opt) => {
+                const active = selectedCycle === opt.cycle;
+                return (
+                  <button
+                    key={opt.cycle}
+                    type="button"
+                    aria-pressed={active}
+                    data-testid={`cycle-option-${opt.cycle}`}
+                    onClick={() => setSelectedCycle(opt.cycle)}
+                    className={`flex flex-col items-start rounded-lg border px-3 transition-colors cursor-pointer ${
+                      compactLandscape ? 'py-1.5' : 'py-2'
+                    } ${
+                      active
+                        ? opt.cycle === 1
+                          ? 'border-amber-300/80 bg-amber-400 text-slate-950 shadow-sm'
+                          : 'border-sky-300/80 bg-sky-400 text-slate-950 shadow-sm'
+                        : 'border-white/12 bg-slate-950/65 text-slate-200 hover:bg-slate-800/85'
+                    }`}
+                  >
+                    <span className="text-xs sm:text-sm font-bold leading-tight">{opt.label}</span>
+                    {!compactLandscape && (
+                      <span
+                        className={`mt-0.5 text-[10px] font-medium ${
+                          active ? 'text-slate-900/80' : 'text-slate-400'
+                        }`}
+                      >
+                        {opt.sub}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+            {!compactLandscape && (
+              <p className="mt-2 text-[11px] leading-snug text-slate-300/90">
+                {selectedCycle === 1
+                  ? '二周目自动继承角色等级、属性、技能、装备与金币，魔物首领与商店掉落同步进阶。'
+                  : '一周目体验完整十境主线与标准难度成长曲线；切换周目不会清除角色已获成长与装备。'}
+              </p>
+            )}
+          </section>
+
           {resetSuccessBanner && (
             <div
               role="status"
@@ -267,16 +342,47 @@ export function StartScreen({
 
           {/* 主菜单四项核心操作 */}
           <nav aria-label="主菜单" className="flex flex-col gap-3">
-            {hasSavedAdventure ? (
+            {isSwitchingCycle ? (
               <>
                 <button
                   type="button"
-                  onClick={onContinueAdventure}
+                  onClick={() => onContinueAdventure(selectedCycle)}
+                  className={`inline-flex min-h-13 w-full items-center justify-between rounded-xl px-5 py-3 text-sm sm:text-base font-bold text-slate-950 shadow-lg transition-colors cursor-pointer ${
+                    selectedCycle === 1
+                      ? 'bg-amber-400 hover:bg-amber-300'
+                      : 'bg-sky-500 hover:bg-sky-400'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+                    进入{selectedCycleLabel}
+                  </span>
+                  <span className="text-xs font-semibold text-slate-900/80">
+                    {selectedCycle === 1 ? '继承成长 · 启程湖泊秘境' : '标准难度 · 启程湖泊秘境'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onStartNewOrMap(selectedCycle)}
+                  className="inline-flex min-h-12 w-full items-center justify-between rounded-xl border border-white/20 bg-slate-900/78 px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-slate-800/90 cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <Compass className="h-4 w-4 text-sky-300" aria-hidden="true" />
+                    {selectedCycleLabel} · 世界地图
+                  </span>
+                  <span className="text-xs text-slate-300">选择秘境区域</span>
+                </button>
+              </>
+            ) : hasSavedAdventure ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onContinueAdventure(selectedCycle)}
                   className="inline-flex min-h-13 w-full items-center justify-between rounded-xl bg-sky-500 px-5 py-3 text-sm sm:text-base font-bold text-slate-950 shadow-lg transition-colors hover:bg-sky-400 cursor-pointer"
                 >
                   <span className="inline-flex items-center gap-2.5">
                     <Play className="h-4 w-4 fill-current" aria-hidden="true" />
-                    继续游戏
+                    继续游戏（{selectedCycleLabel}）
                   </span>
                   <span className="text-xs font-semibold text-slate-900/80">
                     前往 {lastRealmName}
@@ -284,7 +390,7 @@ export function StartScreen({
                 </button>
                 <button
                   type="button"
-                  onClick={onStartNewOrMap}
+                  onClick={() => onStartNewOrMap(selectedCycle)}
                   className="inline-flex min-h-12 w-full items-center justify-between rounded-xl border border-white/20 bg-slate-900/78 px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-slate-800/90 cursor-pointer"
                 >
                   <span className="inline-flex items-center gap-2.5">
@@ -298,12 +404,12 @@ export function StartScreen({
               <>
                 <button
                   type="button"
-                  onClick={onStartNewOrMap}
+                  onClick={() => onStartNewOrMap(selectedCycle)}
                   className="inline-flex min-h-13 w-full items-center justify-between rounded-xl bg-sky-500 px-5 py-3 text-sm sm:text-base font-bold text-slate-950 shadow-lg transition-colors hover:bg-sky-400 cursor-pointer"
                 >
                   <span className="inline-flex items-center gap-2.5">
                     <Play className="h-4 w-4 fill-current" aria-hidden="true" />
-                    开始游戏
+                    开始游戏（{selectedCycleLabel}）
                   </span>
                   <span className="text-xs font-semibold text-slate-900/80">
                     启程湖泊秘境
@@ -355,7 +461,7 @@ export function StartScreen({
         <span>
           {isTouchDevice
             ? '左摇杆移动 · 右侧双环普攻/格挡/闪避/跳跃与五大技能 · 拖拽空白旋转视角'
-            : 'WASD 移动 · 左键点击三连斩 · 右键/Q 格挡 · 1-5 释放技能 · F 喝药'}
+            : 'WASD 移动 · 左键点击三连斩 · 右键/Q 格挡 · 1-5 释放技能 · F/6 喝药'}
         </span>
         <span>单机本地自动保存 · 跨区域无缝继承</span>
       </footer>
@@ -531,7 +637,7 @@ export function StartScreen({
                   <div>鼠标左键：点击连斩 / 拖拽旋转视角</div>
                   <div>鼠标右键 / Q：正面举盾格挡</div>
                   <div>数字键 1–5：释放五大技能</div>
-                  <div>F：快捷生命药水</div>
+                  <div>F / 6：快捷生命药水</div>
                   <div>C / B / P：技能 / 背包 / 商店</div>
                 </div>
               </div>

@@ -27,9 +27,13 @@ export const EQUIPMENT_QUALITY_META: Readonly<
 };
 
 /**
- * 第一版湖泊秘境装备清单（覆盖全部 6 个部位与 5 种品质；不改变主角外观）
+ * 十境完整装备清单（S01–S10 共 75 件，覆盖全部 6 个部位与 5 种品质；不改变主角外观）
+ * 数值成长严格对齐 S01–S10 怪物与 BOSS 的生命值、防御减伤（100 / (100 + 3.5 * Def)）及来袭伤害曲线：
+ * - 武器与饰品攻击力采用平滑加速成长，彻底消除中后期对高防 BOSS 单击伤害停滞；
+ * - 盾牌、头盔、盔甲、鞋子提供逐境稳步递增的防御与生命上限，保证清怪顺滑且 BOSS 战张力递进。
  */
 export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
+  // ── SCENE 01 湖泊秘境（Lv1–3）──────────────────────────────────────────
   {
     id: 'eq_lake_sword_common',
     name: '湖畔铁短剑',
@@ -39,7 +43,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 1,
     buyPrice: 45,
     sellPrice: 18,
-    stats: { attack: 6 },
+    stats: { attack: 8 },
     description: '轻巧顺手的单手短剑，适合初入湖泊秘境的冒险者。',
   },
   {
@@ -51,7 +55,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 2,
     buyPrice: 95,
     sellPrice: 38,
-    stats: { attack: 11, critRate: 0.02 },
+    stats: { attack: 14, critRate: 0.02 },
     description: '剑身映着湖水光泽，挥击更为锋利。',
   },
   {
@@ -63,7 +67,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 3,
     buyPrice: 170,
     sellPrice: 70,
-    stats: { attack: 17, critRate: 0.04 },
+    stats: { attack: 20, critRate: 0.04 },
     description: '以雪山矿晶锻造的单手剑，能稳定提升暴击概率。',
   },
   {
@@ -75,7 +79,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 1,
     buyPrice: 40,
     sellPrice: 16,
-    stats: { defense: 5, maxHp: 15 },
+    stats: { defense: 5, maxHp: 18 },
     description: '厚实的童话橡木圆盾，稳稳挡下湖泡冲击。',
   },
   {
@@ -87,7 +91,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 2,
     buyPrice: 90,
     sellPrice: 36,
-    stats: { defense: 9, maxHp: 28 },
+    stats: { defense: 9, maxHp: 32 },
     description: '镶嵌蓝纹铜边的轻盾，格挡时更显稳固。',
   },
   {
@@ -99,7 +103,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 1,
     buyPrice: 35,
     sellPrice: 14,
-    stats: { defense: 3, maxHp: 18 },
+    stats: { defense: 4, maxHp: 20 },
     description: '柔软透气的旅行帽，提升些许生命与防护。',
   },
   {
@@ -111,7 +115,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 2,
     buyPrice: 110,
     sellPrice: 44,
-    stats: { defense: 11, maxHp: 40 },
+    stats: { defense: 11, maxHp: 44 },
     description: '贴合身形的轻便护甲，不影响跳跃与闪避。',
   },
   {
@@ -123,7 +127,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 1,
     buyPrice: 38,
     sellPrice: 15,
-    stats: { defense: 4, maxHp: 14, critRate: 0.01 },
+    stats: { defense: 4, maxHp: 16, critRate: 0.01 },
     description: '防滑耐湿的湖畔短靴，行走木桥格外稳健。',
   },
   {
@@ -135,7 +139,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 3,
     buyPrice: 260,
     sellPrice: 105,
-    stats: { maxHp: 55, attack: 10, defense: 8, critRate: 0.05 },
+    stats: { maxHp: 62, attack: 12, defense: 8, critRate: 0.05 },
     description: '深湖巨鳄守护的秘境晶珠，全面激发冒险者潜能。',
   },
   {
@@ -147,7 +151,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 3,
     buyPrice: 420,
     sellPrice: 170,
-    stats: { attack: 26, maxHp: 35, critRate: 0.08 },
+    stats: { attack: 30, maxHp: 42, critRate: 0.08 },
     description: '凝聚湖泊秘境灵辉的传说单手剑，象征征服首座秘境的荣耀。',
   },
 
@@ -161,7 +165,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 4,
     buyPrice: 240,
     sellPrice: 96,
-    stats: { attack: 17, critRate: 0.02 },
+    stats: { attack: 24, critRate: 0.025 },
     description: '经天瀑溪水淬炼的轻盈长剑，挥击流畅凌厉。',
   },
   {
@@ -173,7 +177,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 6,
     buyPrice: 380,
     sellPrice: 152,
-    stats: { attack: 23, maxHp: 18, critRate: 0.03 },
+    stats: { attack: 34, maxHp: 24, critRate: 0.04 },
     description: '剑脊流转虹彩水纹，能顺势劈开急流冲击。',
   },
   {
@@ -185,7 +189,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 5,
     buyPrice: 280,
     sellPrice: 112,
-    stats: { defense: 10, maxHp: 38 },
+    stats: { defense: 11, maxHp: 44 },
     description: '取自瀑布崖壁青岩锻造的圆盾，格挡稳如磐石。',
   },
   {
@@ -197,7 +201,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 4,
     buyPrice: 160,
     sellPrice: 64,
-    stats: { defense: 6, maxHp: 30 },
+    stats: { defense: 6, maxHp: 34 },
     description: '点缀青羽的旅者护额，清凉轻便。',
   },
   {
@@ -209,7 +213,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 6,
     buyPrice: 340,
     sellPrice: 136,
-    stats: { defense: 13, maxHp: 58 },
+    stats: { defense: 14, maxHp: 66 },
     description: '覆以韧性水鳞的贴身轻甲，有效缓冲高冲击重击。',
   },
   {
@@ -221,7 +225,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 4,
     buyPrice: 155,
     sellPrice: 62,
-    stats: { defense: 5, maxHp: 25, critRate: 0.015 },
+    stats: { defense: 6, maxHp: 28, critRate: 0.015 },
     description: '鞋底嵌有防滑溪石纹路，涉水攀崖格外灵巧。',
   },
   {
@@ -233,7 +237,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 7,
     buyPrice: 520,
     sellPrice: 210,
-    stats: { maxHp: 75, attack: 14, defense: 10, critRate: 0.045 },
+    stats: { maxHp: 88, attack: 18, defense: 11, critRate: 0.055 },
     description: '瀑灵水蛟守护的深潭灵玉，凝聚浩荡激流之力。',
   },
   {
@@ -245,7 +249,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 7,
     buyPrice: 780,
     sellPrice: 312,
-    stats: { attack: 31, maxHp: 45, critRate: 0.06 },
+    stats: { attack: 45, maxHp: 60, critRate: 0.085 },
     description: '以瀑灵水蛟逆鳞铸成的传说名剑，剑光如飞瀑倾泻。',
   },
 
@@ -259,7 +263,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 8,
     buyPrice: 520,
     sellPrice: 208,
-    stats: { attack: 28, critRate: 0.035 },
+    stats: { attack: 44, critRate: 0.045 },
     description: '嵌有夜露水晶的利剑，在林影间折射清冽寒光。',
   },
   {
@@ -271,7 +275,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 10,
     buyPrice: 760,
     sellPrice: 304,
-    stats: { attack: 36, maxHp: 35, critRate: 0.05 },
+    stats: { attack: 56, maxHp: 42, critRate: 0.055 },
     description: '由洞窟紫晶与古松树脂共铸，出剑带起晶尘轨迹。',
   },
   {
@@ -283,7 +287,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 9,
     buyPrice: 480,
     sellPrice: 192,
-    stats: { defense: 15, maxHp: 68 },
+    stats: { defense: 15, maxHp: 74 },
     description: '沉香古木与晶矿铆接而成，兼顾韧性与稳固防护。',
   },
   {
@@ -295,7 +299,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 8,
     buyPrice: 360,
     sellPrice: 144,
-    stats: { defense: 10, maxHp: 56, critRate: 0.015 },
+    stats: { defense: 10, maxHp: 60, critRate: 0.02 },
     description: '仿森影晶角鹿打造的轻冠，显著提升专注力。',
   },
   {
@@ -307,7 +311,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 10,
     buyPrice: 680,
     sellPrice: 272,
-    stats: { defense: 19, maxHp: 98 },
+    stats: { defense: 20, maxHp: 106 },
     description: '交织灵藤与紫晶护片的中甲，林间突袭亦能稳立不倒。',
   },
   {
@@ -319,7 +323,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 8,
     buyPrice: 340,
     sellPrice: 136,
-    stats: { defense: 9, maxHp: 48, critRate: 0.02 },
+    stats: { defense: 9, maxHp: 52, critRate: 0.02 },
     description: '踩过湿滑苔藓仍稳如平地，令闪避衔接更迅捷。',
   },
   {
@@ -331,7 +335,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 10,
     buyPrice: 880,
     sellPrice: 352,
-    stats: { maxHp: 105, attack: 19, defense: 14, critRate: 0.05 },
+    stats: { maxHp: 124, attack: 26, defense: 15, critRate: 0.06 },
     description: '古松守卫核心晶露凝结的信物，源源不断滋养体魄。',
   },
   {
@@ -343,7 +347,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 10,
     buyPrice: 1220,
     sellPrice: 488,
-    stats: { attack: 44, maxHp: 68, critRate: 0.07 },
+    stats: { attack: 72, maxHp: 90, critRate: 0.09 },
     description: '晶露森林最古老灵脉凝成的传说剑刃，斩击自带澄澈圣光。',
   },
 
@@ -357,7 +361,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 11,
     buyPrice: 1020,
     sellPrice: 408,
-    stats: { attack: 48, maxHp: 45, critRate: 0.055 },
+    stats: { attack: 78, maxHp: 56, critRate: 0.06 },
     description: '封存远古烈风的琥珀重剑，破风声势惊人。',
   },
   {
@@ -369,7 +373,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 12,
     buyPrice: 860,
     sellPrice: 344,
-    stats: { defense: 22, maxHp: 105 },
+    stats: { defense: 22, maxHp: 116 },
     description: '铭刻风谷古图腾的重盾，足以抵御岩龙吐息与砂暴。',
   },
   {
@@ -381,7 +385,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 11,
     buyPrice: 640,
     sellPrice: 256,
-    stats: { defense: 14, maxHp: 84, critRate: 0.02 },
+    stats: { defense: 14, maxHp: 90, critRate: 0.025 },
     description: '精制琥珀护目镜与铜盔结合，沙尘中视野依旧清明。',
   },
   {
@@ -393,7 +397,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 13,
     buyPrice: 1120,
     sellPrice: 448,
-    stats: { defense: 26, maxHp: 142 },
+    stats: { defense: 27, maxHp: 154 },
     description: '玄琥珀甲片层层相扣，赋予穿戴者出色的抗打击能力。',
   },
   {
@@ -405,7 +409,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 11,
     buyPrice: 610,
     sellPrice: 244,
-    stats: { defense: 13, maxHp: 72, critRate: 0.025 },
+    stats: { defense: 13, maxHp: 78, critRate: 0.025 },
     description: '踩踏流沙如履平地，步伐间隐约流转琥珀风纹。',
   },
   {
@@ -417,7 +421,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 14,
     buyPrice: 1350,
     sellPrice: 540,
-    stats: { maxHp: 145, attack: 26, defense: 19, critRate: 0.06 },
+    stats: { maxHp: 170, attack: 38, defense: 20, critRate: 0.065 },
     description: '琥珀岩龙镇守的风谷星盘碎片，全面强化攻防与直觉。',
   },
   {
@@ -429,7 +433,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 14,
     buyPrice: 1780,
     sellPrice: 712,
-    stats: { attack: 60, maxHp: 90, critRate: 0.08 },
+    stats: { attack: 98, maxHp: 125, critRate: 0.095 },
     description: '由琥珀岩龙逆晶锻造的传说名剑，重击宛如陨星坠落。',
   },
 
@@ -443,7 +447,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 15,
     buyPrice: 1480,
     sellPrice: 592,
-    stats: { attack: 64, maxHp: 60, critRate: 0.06 },
+    stats: { attack: 112, maxHp: 78, critRate: 0.07 },
     description: '万年冰川玄晶雕琢而成，刃口寒气逼人却轻盈称手。',
   },
   {
@@ -455,7 +459,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 16,
     buyPrice: 1280,
     sellPrice: 512,
-    stats: { defense: 29, maxHp: 148 },
+    stats: { defense: 29, maxHp: 162 },
     description: '冰镜折射北境极光，能稳稳接下巨灵王的暴雪重锤。',
   },
   {
@@ -467,7 +471,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 15,
     buyPrice: 980,
     sellPrice: 392,
-    stats: { defense: 20, maxHp: 115, critRate: 0.03 },
+    stats: { defense: 20, maxHp: 126, critRate: 0.03 },
     description: '霜角冰狼王纹饰护盔，兼具极寒御风与锐利洞察。',
   },
   {
@@ -479,7 +483,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 17,
     buyPrice: 1620,
     sellPrice: 648,
-    stats: { defense: 34, maxHp: 195 },
+    stats: { defense: 35, maxHp: 215 },
     description: '寒冰古龙遗骸与玄钢复合锻成，防护力登峰造极。',
   },
   {
@@ -491,7 +495,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 15,
     buyPrice: 940,
     sellPrice: 376,
-    stats: { defense: 18, maxHp: 100, critRate: 0.035 },
+    stats: { defense: 18, maxHp: 110, critRate: 0.035 },
     description: '冰面疾驰绝不打滑，助力连续剑技流畅衔接。',
   },
   {
@@ -503,7 +507,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 17,
     buyPrice: 2150,
     sellPrice: 860,
-    stats: { maxHp: 195, attack: 35, defense: 25, critRate: 0.075 },
+    stats: { maxHp: 230, attack: 54, defense: 26, critRate: 0.075 },
     description: '冰雪王国至高圣物，在极寒绝境中绽放璀璨星辉。',
   },
   {
@@ -515,7 +519,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 17,
     buyPrice: 2560,
     sellPrice: 1024,
-    stats: { attack: 80, maxHp: 130, critRate: 0.09 },
+    stats: { attack: 138, maxHp: 170, critRate: 0.105 },
     description: '击败冰川巨灵王后凝结的北境至强传说单手剑。',
   },
 
@@ -531,7 +535,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 24,
     buyPrice: 2200,
     sellPrice: 880,
-    stats: { attack: 86, critRate: 0.085 },
+    stats: { attack: 156, maxHp: 105, critRate: 0.085 },
     description: '冰冠堡垒皇家锻造坊铸造的寒晶佩剑，剑身流转冷冽霜芒。',
   },
   {
@@ -543,7 +547,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 24,
     buyPrice: 1960,
     sellPrice: 784,
-    stats: { defense: 38, maxHp: 210 },
+    stats: { defense: 38, maxHp: 225 },
     description: '五层王宫守卫配发的厚重寒钢圆盾。',
   },
   {
@@ -555,7 +559,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 24,
     buyPrice: 1740,
     sellPrice: 696,
-    stats: { defense: 26, maxHp: 175, critRate: 0.035 },
+    stats: { defense: 26, maxHp: 185, critRate: 0.035 },
     description: '镶嵌冰晶碎石的轻便战冠，守护额角并凝聚战意。',
   },
   {
@@ -567,7 +571,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 25,
     buyPrice: 2380,
     sellPrice: 952,
-    stats: { defense: 44, maxHp: 270 },
+    stats: { defense: 44, maxHp: 285 },
     description: '以冰川白钢与保暖绒衬叠合而成的王廷护甲。',
   },
   {
@@ -579,7 +583,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 25,
     buyPrice: 1620,
     sellPrice: 648,
-    stats: { defense: 22, maxHp: 145, critRate: 0.03 },
+    stats: { defense: 22, maxHp: 155, critRate: 0.035 },
     description: '在结霜石阶上亦稳如磐石的王室卫队战靴。',
   },
   {
@@ -591,7 +595,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 26,
     buyPrice: 3100,
     sellPrice: 1240,
-    stats: { attack: 32, defense: 24, maxHp: 240, critRate: 0.06 },
+    stats: { attack: 74, defense: 31, maxHp: 295, critRate: 0.08 },
     description: '击败冰冠角斗场主宰永冬巫王后获得的冰雪王权信物。',
   },
   {
@@ -603,7 +607,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 26,
     buyPrice: 3400,
     sellPrice: 1360,
-    stats: { attack: 104, maxHp: 185, critRate: 0.1 },
+    stats: { attack: 190, maxHp: 230, critRate: 0.115 },
     description: '净化永冬巫王冰魄后重铸的传说级单手长剑。',
   },
 
@@ -619,7 +623,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 30,
     buyPrice: 2950,
     sellPrice: 1180,
-    stats: { attack: 112, critRate: 0.095 },
+    stats: { attack: 212, maxHp: 135, critRate: 0.095 },
     description: '以深海珊瑚精铁锻成的碧海名剑，挥斩自带潮风。',
   },
   {
@@ -631,7 +635,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 30,
     buyPrice: 2620,
     sellPrice: 1048,
-    stats: { defense: 48, maxHp: 280 },
+    stats: { defense: 46, maxHp: 280 },
     description: '由海神圣贝与珊瑚青铜铸造的抗浪重盾。',
   },
   {
@@ -643,7 +647,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 30,
     buyPrice: 2340,
     sellPrice: 936,
-    stats: { defense: 34, maxHp: 230, critRate: 0.04 },
+    stats: { defense: 33, maxHp: 235, critRate: 0.04 },
     description: '饰有碧海夜明珠的群岛护盔。',
   },
   {
@@ -655,7 +659,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 31,
     buyPrice: 3180,
     sellPrice: 1272,
-    stats: { defense: 56, maxHp: 350 },
+    stats: { defense: 55, maxHp: 355 },
     description: '轻盈坚韧的沧海鳞甲，抵御惊涛与重击。',
   },
   {
@@ -667,7 +671,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 31,
     buyPrice: 2180,
     sellPrice: 872,
-    stats: { defense: 28, maxHp: 190, critRate: 0.035 },
+    stats: { defense: 27, maxHp: 195, critRate: 0.04 },
     description: '礁石浅滩疾走如飞的海岛旅人战靴。',
   },
   {
@@ -679,7 +683,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 32,
     buyPrice: 3900,
     sellPrice: 1560,
-    stats: { attack: 42, defense: 30, maxHp: 310, critRate: 0.07 },
+    stats: { attack: 98, defense: 38, maxHp: 370, critRate: 0.085 },
     description: '击败沧海神皇后凝结的碧蓝潮汐圣核。',
   },
   {
@@ -691,7 +695,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 32,
     buyPrice: 4300,
     sellPrice: 1720,
-    stats: { attack: 132, maxHp: 240, critRate: 0.11 },
+    stats: { attack: 254, maxHp: 300, critRate: 0.125 },
     description: '凝聚群岛三叉戟神力的传说单手剑，斩浪裂空。',
   },
 
@@ -707,7 +711,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 35,
     buyPrice: 3850,
     sellPrice: 1540,
-    stats: { attack: 142, critRate: 0.105 },
+    stats: { attack: 280, maxHp: 175, critRate: 0.105 },
     description: '铭刻古代星盘纹路的沙漠白金战剑。',
   },
   {
@@ -719,7 +723,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 35,
     buyPrice: 3420,
     sellPrice: 1368,
-    stats: { defense: 60, maxHp: 360 },
+    stats: { defense: 60, maxHp: 385 },
     description: '仿照创世星盘铸造的青铜金盾，稳御狂沙与星芒。',
   },
   {
@@ -731,7 +735,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 35,
     buyPrice: 3080,
     sellPrice: 1232,
-    stats: { defense: 42, maxHp: 295, critRate: 0.045 },
+    stats: { defense: 42, maxHp: 315, critRate: 0.045 },
     description: '闪耀蓝金星辉的圣域遗迹冠冕。',
   },
   {
@@ -743,7 +747,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 36,
     buyPrice: 4160,
     sellPrice: 1664,
-    stats: { defense: 70, maxHp: 440 },
+    stats: { defense: 70, maxHp: 475 },
     description: '洁白轻甲饰以鎏金星纹，兼顾迅捷与极高防御。',
   },
   {
@@ -755,7 +759,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 36,
     buyPrice: 2880,
     sellPrice: 1152,
-    stats: { defense: 36, maxHp: 245, critRate: 0.04 },
+    stats: { defense: 36, maxHp: 265, critRate: 0.045 },
     description: '踏沙无痕的古代观星行者战靴。',
   },
   {
@@ -767,7 +771,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 37,
     buyPrice: 4950,
     sellPrice: 1980,
-    stats: { attack: 54, defense: 38, maxHp: 390, critRate: 0.08 },
+    stats: { attack: 126, defense: 45, maxHp: 460, critRate: 0.09 },
     description: '击败蚀星魔刃君后净化的远古星蚀圣印。',
   },
   {
@@ -779,7 +783,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 37,
     buyPrice: 5400,
     sellPrice: 2160,
-    stats: { attack: 166, maxHp: 310, critRate: 0.12 },
+    stats: { attack: 332, maxHp: 390, critRate: 0.135 },
     description: '汲取创世星碑光辉的传说单手剑，一击破晓。',
   },
 
@@ -795,7 +799,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 40,
     buyPrice: 4900,
     sellPrice: 1960,
-    stats: { attack: 178, critRate: 0.115 },
+    stats: { attack: 365, maxHp: 220, critRate: 0.115 },
     description: '采云海雷精与白金铸成的天空骑士佩剑。',
   },
   {
@@ -807,7 +811,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 40,
     buyPrice: 4380,
     sellPrice: 1752,
-    stats: { defense: 74, maxHp: 450 },
+    stats: { defense: 74, maxHp: 475 },
     description: '铭刻雷霆圣纹的天穹重盾，坚不可摧。',
   },
   {
@@ -819,7 +823,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 40,
     buyPrice: 3920,
     sellPrice: 1568,
-    stats: { defense: 52, maxHp: 365, critRate: 0.05 },
+    stats: { defense: 52, maxHp: 385, critRate: 0.05 },
     description: '两侧展翅如天羽鹫的苍穹冠盔。',
   },
   {
@@ -831,7 +835,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 41,
     buyPrice: 5320,
     sellPrice: 2128,
-    stats: { defense: 86, maxHp: 540 },
+    stats: { defense: 86, maxHp: 585 },
     description: '天穹神殿禁卫典藏的圣光战甲。',
   },
   {
@@ -843,7 +847,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 41,
     buyPrice: 3680,
     sellPrice: 1472,
-    stats: { defense: 44, maxHp: 305, critRate: 0.045 },
+    stats: { defense: 44, maxHp: 325, critRate: 0.05 },
     description: '附带天穹风纹的轻灵高空战靴。',
   },
   {
@@ -855,7 +859,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 42,
     buyPrice: 6400,
     sellPrice: 2560,
-    stats: { attack: 68, defense: 48, maxHp: 480, critRate: 0.09 },
+    stats: { attack: 160, defense: 53, maxHp: 560, critRate: 0.095 },
     description: '击败雷霆山丘之王后获得的天空雷霆王者徽记。',
   },
   {
@@ -867,7 +871,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 42,
     buyPrice: 6900,
     sellPrice: 2760,
-    stats: { attack: 208, maxHp: 390, critRate: 0.135 },
+    stats: { attack: 428, maxHp: 490, critRate: 0.145 },
     description: '封印天空之境至高雷霆之力的传说单手神剑。',
   },
 
@@ -883,7 +887,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 45,
     buyPrice: 6200,
     sellPrice: 2480,
-    stats: { attack: 224, critRate: 0.125 },
+    stats: { attack: 470, maxHp: 290, critRate: 0.125 },
     description: '天空神殿圣炉锻造的星辉长剑，锋芒足以破开宇宙星壁。',
   },
   {
@@ -895,7 +899,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 45,
     buyPrice: 5550,
     sellPrice: 2220,
-    stats: { defense: 94, maxHp: 580 },
+    stats: { defense: 88, maxHp: 565 },
     description: '镶嵌古碑星核的圣殿重盾，能稳稳承接圣主裁决一击。',
   },
   {
@@ -907,7 +911,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 45,
     buyPrice: 4950,
     sellPrice: 1980,
-    stats: { defense: 66, maxHp: 465, critRate: 0.055 },
+    stats: { defense: 62, maxHp: 460, critRate: 0.055 },
     description: '白金星冠与湛蓝圣晶合铸的天空神殿统御战盔。',
   },
   {
@@ -919,7 +923,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 46,
     buyPrice: 6750,
     sellPrice: 2700,
-    stats: { defense: 110, maxHp: 685 },
+    stats: { defense: 104, maxHp: 680 },
     description: '铭刻创世星轨纹路的至高神殿重甲，攻守皆臻巅峰。',
   },
   {
@@ -931,7 +935,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 46,
     buyPrice: 4650,
     sellPrice: 1860,
-    stats: { defense: 56, maxHp: 390, critRate: 0.05 },
+    stats: { defense: 52, maxHp: 385, critRate: 0.055 },
     description: '踏过三层宇宙圣阶的星辉重靴，步伐轻盈如踏星河。',
   },
   {
@@ -943,7 +947,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 47,
     buyPrice: 8200,
     sellPrice: 3280,
-    stats: { attack: 86, defense: 62, maxHp: 620, critRate: 0.1 },
+    stats: { attack: 205, defense: 64, maxHp: 720, critRate: 0.105 },
     description: '于第三圣域彻底击败星穹神殿圣主后获授的终章至高徽记。',
   },
   {
@@ -955,7 +959,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     requiredLevel: 47,
     buyPrice: 8900,
     sellPrice: 3560,
-    stats: { attack: 262, maxHp: 500, critRate: 0.15 },
+    stats: { attack: 550, maxHp: 620, critRate: 0.16 },
     description: '汇聚十境星辉之力的终极传说神剑，足以引领英雄踏入二周目征途。',
   },
 ] as const;
@@ -1022,6 +1026,28 @@ export const POTION_CATALOG: readonly PotionItemDefinition[] = [
     sellPrice: 152,
     maxStack: 20,
     description: '融合星沙与天穹灵露的高阶秘药，瞬间恢复 1150 点生命值。',
+  },
+  {
+    id: 'potion_hp_celestial',
+    name: '星穹神殿圣泉',
+    effect: 'heal',
+    value: 2400,
+    durationSec: 0,
+    buyPrice: 680,
+    sellPrice: 272,
+    maxStack: 20,
+    description: '采自天空神殿星穹灵泉的圣水，危机时刻瞬间恢复 2400 点生命值。',
+  },
+  {
+    id: 'potion_hp_genesis',
+    name: '创世星辉神露',
+    effect: 'heal',
+    value: 4800,
+    durationSec: 0,
+    buyPrice: 1250,
+    sellPrice: 500,
+    maxStack: 20,
+    description: '凝聚神殿星辉本源的至高神露，瞬间恢复 4800 点生命值，亦适用于二周目高难挑战。',
   },
 ] as const;
 
@@ -1157,6 +1183,7 @@ export const REALM_SHOP_ITEM_IDS: Readonly<
     potions: [
       'potion_hp_grand',
       'potion_hp_supreme',
+      'potion_hp_celestial',
     ],
   },
   cloud_terrace: {
@@ -1168,8 +1195,9 @@ export const REALM_SHOP_ITEM_IDS: Readonly<
       'eq_s10_boots_epic',
     ],
     potions: [
-      'potion_hp_grand',
       'potion_hp_supreme',
+      'potion_hp_celestial',
+      'potion_hp_genesis',
     ],
   },
 };

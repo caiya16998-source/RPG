@@ -477,11 +477,11 @@ export class LocalSaveManager {
   }
 
   /**
-   * 开启二周目（及更高周目）：完整保留角色等级、属性、技能、装备、背包、金币与药水，
+   * 切换游戏周目（一周目 / 二周目 / 更高周目）：完整保留角色等级、属性、技能、装备、背包、金币与药水，
    * 重置全十境怪物/精英/BOSS 击败进度与击杀领奖记录，并将上次访问区域重置回湖泊秘境。
    */
   resetWorldForNewGamePlus(nextCycle: number): void {
-    const safeCycle = Math.max(1, Math.floor(nextCycle));
+    const safeCycle = Math.max(0, Math.floor(nextCycle));
     this.data.defeatedEnemiesByRealm = {};
     this.data.defeatedBossesByRealm = {};
     this.data.realmClearedNormalEnemies = {};

@@ -122,19 +122,21 @@ describe('综合修正优化回归验证（水路通路 / 全HP药水衔接 / �
     }
   });
 
-  it('2. 仅保留回复 HP 药水，包含苍穹圣辉神药在内的全部 5 档 HP 药水均可无缝快捷使用', () => {
-    expect(POTION_CATALOG.length).toBe(5);
+  it('2. 仅保留回复 HP 药水，包含天空神殿高阶神露在内的全部 7 档 HP 药水均可无缝快捷使用', () => {
+    expect(POTION_CATALOG.length).toBe(7);
     expect(POTION_CATALOG.every((p) => p.effect === 'heal')).toBe(true);
     expect(POTION_CATALOG.some((p) => p.id === 'potion_hp_supreme')).toBe(true);
+    expect(POTION_CATALOG.some((p) => p.id === 'potion_hp_celestial')).toBe(true);
+    expect(POTION_CATALOG.some((p) => p.id === 'potion_hp_genesis')).toBe(true);
 
     const save = new LocalSaveManager(createMemoryStorage());
     const profile = new HeroProfileStore(save);
     profile.grantXp(1_000_000);
     profile.settleKillReward({
       entityId: 'test_supreme_gold',
-      speciesOrBossId: 'glacier_yeti_lord',
-      realmId: 'frost_mirror',
-      entityName: '寒渊冰魄雪怪王',
+      speciesOrBossId: 'sky_temple_sovereign',
+      realmId: 'cloud_terrace',
+      entityName: '星穹神殿圣主',
       tier: 'boss',
     });
 
@@ -146,6 +148,8 @@ describe('综合修正优化回归验证（水路通路 / 全HP药水衔接 / �
     }
 
     const orderedIds = [
+      'potion_hp_genesis',
+      'potion_hp_celestial',
       'potion_hp_supreme',
       'potion_hp_grand',
       'potion_hp_large',

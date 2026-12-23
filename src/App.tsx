@@ -373,9 +373,18 @@ function FoundationShell() {
           onRequestLandscapeFullscreen={() => {
             void landscape.requestLandscapeFullscreen();
           }}
-          onStartNewOrMap={() => {
+          onStartNewOrMap={(selectedCycle) => {
             if (landscape.isTouchDevice) {
               void landscape.requestLandscapeFullscreen();
+            }
+            const currentCycle = heroProfileRef.current?.getSnapshot().newGamePlusCycle ?? 0;
+            const switched = selectedCycle !== (currentCycle > 0 ? 1 : 0);
+            if (switched) {
+              heroProfileRef.current?.selectGameCycle(selectedCycle);
+              setSelectedRealmId('lake_secret');
+              setSaveRevision((v) => v + 1);
+              setScreenMode('world_map');
+              return;
             }
             if (hasSavedAdventure) {
               setScreenMode('world_map');
@@ -383,9 +392,17 @@ function FoundationShell() {
               handleEnterRealm('lake_secret');
             }
           }}
-          onContinueAdventure={() => {
+          onContinueAdventure={(selectedCycle) => {
             if (landscape.isTouchDevice) {
               void landscape.requestLandscapeFullscreen();
+            }
+            const currentCycle = heroProfileRef.current?.getSnapshot().newGamePlusCycle ?? 0;
+            const switched = selectedCycle !== (currentCycle > 0 ? 1 : 0);
+            if (switched) {
+              heroProfileRef.current?.selectGameCycle(selectedCycle);
+              setSaveRevision((v) => v + 1);
+              handleEnterRealm('lake_secret');
+              return;
             }
             const target = lastVisitedRealmId ?? 'lake_secret';
             handleEnterRealm(target);

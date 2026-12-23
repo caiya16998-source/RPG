@@ -82,7 +82,7 @@ export class DesktopInput {
       this.callbacks.onCastSkill?.(4);
       return true;
     }
-    if (code === 'KeyF' && !repeat) {
+    if ((code === 'KeyF' || code === 'Digit6') && !repeat) {
       this.callbacks.onQuickHeal?.();
       return true;
     }

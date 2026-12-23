@@ -151,11 +151,11 @@ export class HeroProfileStore {
   }
 
   private getEffectiveMaxLevel(): number {
-    return getNgPlusMaxLevel(this.newGamePlusCycle);
+    return Math.max(getNgPlusMaxLevel(this.newGamePlusCycle), this.level);
   }
 
-  private getEffectiveSkillMaxRank(baseMaxRank: number): number {
-    return baseMaxRank + getNgPlusSkillMaxRankBonus(this.newGamePlusCycle);
+  private getEffectiveSkillMaxRank(baseMaxRank: number, currentRank = 0): number {
+    return Math.max(baseMaxRank + getNgPlusSkillMaxRankBonus(this.newGamePlusCycle), currentRank);
   }
 
   getComputedStats(): ComputedHeroStats {
@@ -171,9 +171,10 @@ export class HeroProfileStore {
   getSkillStatuses(): readonly SkillRuntimeStatus[] {
     return HERO_SKILLS.map((sk) => {
       const id = sk.id as SkillId;
-      const effectiveMaxRank = this.getEffectiveSkillMaxRank(sk.maxRank);
+      const storedRank = this.skillRanks[id] ?? 1;
+      const effectiveMaxRank = this.getEffectiveSkillMaxRank(sk.maxRank, storedRank);
       const unlocked = this.level >= sk.unlockLevel;
-      const rank = unlocked ? Math.max(1, Math.min(effectiveMaxRank, this.skillRanks[id] ?? 1)) : 0;
+      const rank = unlocked ? Math.max(1, Math.min(effectiveMaxRank, storedRank)) : 0;
       const rankIdx = Math.max(0, rank - 1);
       const cdReducePerRank = sk.cooldownReductionPerRankSec ?? 0;
       const effectiveCooldownSec = Math.max(
@@ -783,12 +784,16 @@ export class HeroProfileStore {
 
   getShopCatalog(realmId: RealmId): ShopCatalogView {
     const mapping = REALM_SHOP_ITEM_IDS[realmId] ?? LAKE_SHOP_ITEM_IDS;
+    const potionIds =
+      this.newGamePlusCycle > 0
+        ? Array.from(new Set([...mapping.potions, 'potion_hp_celestial', 'potion_hp_genesis']))
+        : mapping.potions;
     return {
       realmId,
       equipment: mapping.equipment
         .map((id) => resolveEquipmentDefinition(id, this.newGamePlusCycle))
         .filter((x): x is NonNullable<typeof x> => Boolean(x)),
-      potions: mapping.potions
+      potions: potionIds
         .map((id) => POTION_BY_ID[id])
         .filter((x): x is NonNullable<typeof x> => Boolean(x)),
     };
@@ -909,13 +914,13 @@ export class HeroProfileStore {
       return { ok: false, reason: '当前生命值已满', potionId: available[0], healedAmount: 0 };
     }
 
-    // 优先挑选不严重溢出且能尽量回满的血瓶；若仅持有高阶神药（如苍穹圣辉神药）也能无缝使用
+    // 优先挑选不严重溢出且能尽量回满的高阶血瓶；若仅持有高阶神药（如星穹神殿圣泉/创世星辉神露）也能无缝使用
     let chosen = available[available.length - 1];
     for (let i = available.length - 1; i >= 0; i -= 1) {
       const id = available[i];
       const def = POTION_BY_ID[id];
       chosen = id;
-      if (def && def.value >= missingHp * 0.75) {
+      if (def && def.value >= missingHp * 0.85) {
         break;
       }
     }
@@ -1046,6 +1051,46 @@ export class HeroProfileStore {
     return this.newGamePlusCycle;
   }
 
+  /**
+   * 玩家在开始画面主动切换游戏周目（如一周目 0 / 二周目 1）：
+   * - 若目标周目与当前周目一致，则保留现有地图进度不做重置；
+   * - 若切换至不同周目，完整保留角色等级、属性、技能、装备背包、金币与药水，
+   *   并按目标周目难度重置全十境怪物/精英/BOSS 状态。
+   */
+  selectGameCycle(targetCycle: number): number {
+    const safeTarget = Math.max(0, Math.floor(targetCycle));
+    if (safeTarget === this.newGamePlusCycle) {
+      return this.newGamePlusCycle;
+    }
+
+    this.newGamePlusCycle = safeTarget;
+    this.claimedRewardEntityIds = new Set();
+    this.activeBuffs = [];
+    this.potionCooldownRemainingSec = 0;
+    for (const sk of HERO_SKILLS) {
+      this.skillCooldowns[sk.id] = 0;
+    }
+
+    const nextStats = this.getComputedStats();
+    this.currentHp = nextStats.total.maxHp;
+
+    const cycleLabel = getCycleDisplayLabel(this.newGamePlusCycle);
+    this.pushToast(
+      'level_up',
+      `已切换至${cycleLabel}`,
+      safeTarget === 0
+        ? '保留角色成长与装备，全境魔物与首领按一周目标准难度重置'
+        : `完整继承等级/属性/技能/装备/金币，等级上限 Lv.${this.getEffectiveMaxLevel()}，全境魔物与首领全面进阶`,
+    );
+
+    this.cachedSnapshot = null;
+    this.persist();
+    this.saveManager?.resetWorldForNewGamePlus(this.newGamePlusCycle);
+    this.persist();
+    this.emit();
+    return this.newGamePlusCycle;
+  }
+
   // ── 存档序列化与恢复 ────────────────────────────────────────────────────────
 
   exportSaveData(): HeroProfileSaveData {
@@ -1073,8 +1118,9 @@ export class HeroProfileStore {
   hydrateFromSaveData(data: HeroProfileSaveData): void {
     this.newGamePlusCycle = Math.max(0, Math.floor(data.newGamePlusCycle || 0));
     this.campaignClears = Math.max(0, Math.floor(data.campaignClears || 0));
-    const effectiveMaxLevel = this.getEffectiveMaxLevel();
-    this.level = Math.max(1, Math.min(effectiveMaxLevel, Math.floor(data.level || 1)));
+    const rawSavedLevel = Math.max(1, Math.min(200, Math.floor(data.level || 1)));
+    const effectiveMaxLevel = Math.max(getNgPlusMaxLevel(this.newGamePlusCycle), rawSavedLevel);
+    this.level = Math.max(1, Math.min(effectiveMaxLevel, rawSavedLevel));
     this.xp = Math.max(0, Math.floor(data.xp || 0));
     this.critGauge = Math.max(0, Math.min(HERO_RULES.critGaugeMax, Math.floor(data.critGauge || 0)));
     this.skillPoints = Math.max(0, Math.floor(data.skillPoints || 0));
@@ -1087,7 +1133,7 @@ export class HeroProfileStore {
       const mappedKey = legacySkillIdMap[rawKey] ?? rawKey;
       if (SKILL_BY_ID[mappedKey] && typeof v === 'number' && Number.isFinite(v) && v >= 1) {
         const clamped = Math.min(
-          this.getEffectiveSkillMaxRank(SKILL_BY_ID[mappedKey].maxRank),
+          Math.max(this.getEffectiveSkillMaxRank(SKILL_BY_ID[mappedKey].maxRank), Math.min(20, Math.floor(v))),
           Math.floor(v),
         );
         this.skillRanks[mappedKey] = Math.max(this.skillRanks[mappedKey] ?? 0, clamped);

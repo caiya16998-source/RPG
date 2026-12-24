@@ -50,6 +50,10 @@ import {
   sampleCrystalDewTerrain,
   sampleCrystalDewTerrainSlopeDeg,
 } from './CrystalDewTerrain.ts';
+import {
+  CRYSTAL_DEW_ELVEN_TREE_POS,
+  buildCrystalDewElvenTree,
+} from './CrystalDewElvenTree.ts';
 import { createCrystalDewTextureBundle } from './CrystalDewTextures.ts';
 import { buildCrystalDewWater } from './CrystalDewWater.ts';
 
@@ -155,6 +159,10 @@ function isClearedZoneForTrees(x: number, z: number): boolean {
   }
   // 古老森林遗迹石台核心区（保留外圈古松点缀）
   if (Math.hypot(x - CRYSTAL_DEW_RUINS_SPEC.center.x, z - CRYSTAL_DEW_RUINS_SPEC.center.z) < 14.2) {
+    return true;
+  }
+  // 东林畔精灵参天巨树景观区（纯景观，留出自然空地以免普通松树穿模）
+  if (Math.hypot(x - CRYSTAL_DEW_ELVEN_TREE_POS.x, z - CRYSTAL_DEW_ELVEN_TREE_POS.z) < 15.5) {
     return true;
   }
   // 静谷林门检查点
@@ -726,9 +734,12 @@ export async function createCrystalDewForestScene(
     { mesh: flowersMesh, maxCount: Math.max(1, flowerList.length), minRatio: 0.35 },
   );
 
-  // 6. 漂浮晶露微粒
+  // 6. 漂浮晶露微粒与参天精灵巨树（纯景观，含树屋、吊桥与活动精灵，无碰撞体影响）
   const motes = buildDewMotes(ctx.qualityInfo.preset);
   ctx.sceneManager.addToLayer('environment', motes.points);
+
+  const elvenTree = buildCrystalDewElvenTree();
+  ctx.sceneManager.addToLayer('environment', elvenTree.group);
 
   // 7. 复用既有主角模型与第 03 区域紫红林巡装
   const playerModel = await loadPlayerModel(
@@ -811,6 +822,7 @@ export async function createCrystalDewForestScene(
       sunbeams.update(elapsedSec);
       portalArch.update(elapsedSec);
       motes.update(elapsedSec);
+      elvenTree.update(elapsedSec);
     },
 
     applyQuality(info: QualityRuntimeInfo) {
@@ -819,6 +831,7 @@ export async function createCrystalDewForestScene(
 
     dispose() {
       foliageBatches.length = 0;
+      elvenTree.dispose();
       waterHandle.dispose();
       sunbeams.dispose();
       portalArch.dispose();

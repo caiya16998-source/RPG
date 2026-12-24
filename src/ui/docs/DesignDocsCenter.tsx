@@ -392,6 +392,7 @@ function ChapterArticle({
                     src={block.url}
                     alt={block.alt}
                     loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     className="mx-auto max-h-[440px] w-full object-contain transition-transform duration-300 group-hover:scale-[1.015]"
                   />
@@ -969,6 +970,7 @@ export function DesignDocsCenter({ onBackToGame, onOpenConceptArt }: DesignDocsC
                           src={item.url}
                           alt={`${item.characterId} ${item.characterName} ${CHARACTER_ART_KIND_LABELS[item.kind]}`}
                           loading="lazy"
+                          decoding="async"
                           referrerPolicy="no-referrer"
                           className="h-full w-full object-contain transition-transform duration-300 group-hover:scale-[1.03]"
                         />

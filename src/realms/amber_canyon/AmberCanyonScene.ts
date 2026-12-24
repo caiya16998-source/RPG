@@ -58,6 +58,7 @@ import {
   sampleAmberCanyonTerrain,
   sampleAmberCanyonTerrainSlopeDeg,
 } from './AmberCanyonTerrain.ts';
+import { buildAmberCanyonDinosaurs } from './AmberCanyonDinosaurs.ts';
 import { createAmberCanyonTextureBundle } from './AmberCanyonTextures.ts';
 
 interface PropBatch {
@@ -649,9 +650,12 @@ export async function createAmberCanyonScene(
     { mesh: aridShrubsMesh, maxCount: Math.max(1, aridShrubList.length), minRatio: 0.5 },
   );
 
-  // 5. 轻微峡谷暖风尘埃微粒
+  // 5. 轻微峡谷暖风尘埃微粒与远古恐龙/翼龙纯景观群
   const windMotes = buildAmberWindMotes(ctx.qualityInfo.preset);
   ctx.sceneManager.addToLayer('environment', windMotes.points);
+
+  const dinosaurs = buildAmberCanyonDinosaurs();
+  ctx.sceneManager.addToLayer('environment', dinosaurs.group);
 
   // 6. 复用主角骨骼模型并切换琥珀风谷专属服装「琥珀游侠装」
   const playerModel = await loadPlayerModel(
@@ -739,6 +743,7 @@ export async function createAmberCanyonScene(
       campBanners.update(elapsedSec);
       portalArch.update(elapsedSec);
       windMotes.update(elapsedSec);
+      dinosaurs.update(elapsedSec);
     },
 
     applyQuality(info: QualityRuntimeInfo) {
@@ -747,6 +752,7 @@ export async function createAmberCanyonScene(
 
     dispose() {
       propBatches.length = 0;
+      dinosaurs.dispose();
       windmill.dispose();
       campBanners.dispose();
       campStatues.traverse((child) => {

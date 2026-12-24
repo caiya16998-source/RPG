@@ -234,19 +234,21 @@ export const SKY_TEMPLE_SPAWN = {
 } as const;
 
 /**
- * 第三平台四座宏伟远古守护神像（东、南、西、北四向独立实体配置）
- * - 位于中央 Ø46m (R=23m) 战场外环 R=28.5m，保证中央战斗空间 100% 开阔无遮挡
- * - 南神像与南入口门洞之间留有宽阔环绕通道，玩家可左右自由步入圣域中央
+ * 第三平台四座宏伟古希腊众神雕像（宙斯、雅典娜、波塞冬、阿波罗，45° 斜向四方位独立实体配置）
+ * - 位于中央 Ø46m (R=23m) 战场外环 R=28.5m，整体偏转 45° 至西北/东南/东北/西南斜向方位
+ * - 彻底让开南侧阶梯入口中轴线 (x=0, z=-78→-120) 与北侧主景轴，阶梯抵达圣域无任何阻挡
  */
+const GUARDIAN_DIAG_OFFSET = Number((28.5 * Math.SQRT1_2).toFixed(2));
+
 export const SKY_TEMPLE_GUARDIAN_SPECS: readonly SkyTempleGuardianSpec[] = [
   {
     id: 'sky_temple_guardian_north',
-    name: '北极星穹守护神像',
+    name: '众神之王·宙斯神像',
     cardinal: 'north',
-    x: 0,
+    x: SKY_TEMPLE_PLATFORM_3.cx - GUARDIAN_DIAG_OFFSET,
     y: SKY_TEMPLE_PLATFORM_3.y,
-    z: SKY_TEMPLE_PLATFORM_3.cz - 28.5,
-    facingYaw: 0,
+    z: SKY_TEMPLE_PLATFORM_3.cz - GUARDIAN_DIAG_OFFSET,
+    facingYaw: Math.PI * 0.25,
     height: 17.5,
     pedestalRadius: 3.6,
     pedestalHeight: 2.8,
@@ -255,12 +257,12 @@ export const SKY_TEMPLE_GUARDIAN_SPECS: readonly SkyTempleGuardianSpec[] = [
   },
   {
     id: 'sky_temple_guardian_south',
-    name: '南曜圣门守护神像',
+    name: '智慧与战争女神·雅典娜神像',
     cardinal: 'south',
-    x: 0,
+    x: SKY_TEMPLE_PLATFORM_3.cx + GUARDIAN_DIAG_OFFSET,
     y: SKY_TEMPLE_PLATFORM_3.y,
-    z: SKY_TEMPLE_PLATFORM_3.cz + 28.5,
-    facingYaw: Math.PI,
+    z: SKY_TEMPLE_PLATFORM_3.cz + GUARDIAN_DIAG_OFFSET,
+    facingYaw: -Math.PI * 0.75,
     height: 17.5,
     pedestalRadius: 3.4,
     pedestalHeight: 2.8,
@@ -269,12 +271,12 @@ export const SKY_TEMPLE_GUARDIAN_SPECS: readonly SkyTempleGuardianSpec[] = [
   },
   {
     id: 'sky_temple_guardian_east',
-    name: '东辉创世守护神像',
+    name: '海洋之神·波塞冬神像',
     cardinal: 'east',
-    x: SKY_TEMPLE_PLATFORM_3.cx + 28.5,
+    x: SKY_TEMPLE_PLATFORM_3.cx + GUARDIAN_DIAG_OFFSET,
     y: SKY_TEMPLE_PLATFORM_3.y,
-    z: SKY_TEMPLE_PLATFORM_3.cz,
-    facingYaw: -Math.PI / 2,
+    z: SKY_TEMPLE_PLATFORM_3.cz - GUARDIAN_DIAG_OFFSET,
+    facingYaw: -Math.PI * 0.25,
     height: 17.5,
     pedestalRadius: 3.6,
     pedestalHeight: 2.8,
@@ -283,12 +285,12 @@ export const SKY_TEMPLE_GUARDIAN_SPECS: readonly SkyTempleGuardianSpec[] = [
   },
   {
     id: 'sky_temple_guardian_west',
-    name: '西冥时序守护神像',
+    name: '光明与太阳神·阿波罗神像',
     cardinal: 'west',
-    x: SKY_TEMPLE_PLATFORM_3.cx - 28.5,
+    x: SKY_TEMPLE_PLATFORM_3.cx - GUARDIAN_DIAG_OFFSET,
     y: SKY_TEMPLE_PLATFORM_3.y,
-    z: SKY_TEMPLE_PLATFORM_3.cz,
-    facingYaw: Math.PI / 2,
+    z: SKY_TEMPLE_PLATFORM_3.cz + GUARDIAN_DIAG_OFFSET,
+    facingYaw: Math.PI * 0.75,
     height: 17.5,
     pedestalRadius: 3.6,
     pedestalHeight: 2.8,
@@ -310,7 +312,7 @@ export const SKY_TEMPLE_CHECKPOINTS = [
 
 /**
  * 连续主探索路径：入口前庭出生点 -> 入口阶梯 -> 第一平台远古遗迹 -> 阶梯1->2 -> 第二平台石刻圣域 -> 阶梯2->3
- * -> 第三平台入口 -> 绕行南神像左侧 -> 第三平台中央最终圣域
+ * -> 第三平台入口直入中央最终圣域（四尊众神雕像位于斜向四方位，阶梯中轴全程畅通无阻）
  */
 export const SKY_TEMPLE_MAIN_ROUTE: ReadonlyArray<{ x: number; z: number }> = [
   { x: 0, z: 178 },
@@ -332,9 +334,8 @@ export const SKY_TEMPLE_MAIN_ROUTE: ReadonlyArray<{ x: number; z: number }> = [
   { x: 0, z: -51 },
   { x: 0, z: -66 },
   { x: 0, z: -78 },
-  { x: 0, z: -83 },
-  { x: -6.5, z: -89 },
-  { x: -7.5, z: -96 },
+  { x: 0, z: -86 },
+  { x: 0, z: -98 },
   { x: 0, z: -108 },
   { x: 0, z: -120 },
 ];

@@ -28,6 +28,7 @@ import {
   buildIceCrownWalkableDecks,
   iceCrownVoidTerrainSampler,
 } from './IceCrownLayout.ts';
+import { buildIceCrownSkyDragons } from './IceCrownSkyDragons.ts';
 import { createIceCrownTextureBundle } from './IceCrownTextures.ts';
 
 /**
@@ -134,6 +135,7 @@ export async function createIceCrownFortressScene(
   const colSpireGroup = buildPalaceColumnsAndSpires(mats);
   const interiorGroup = buildPalaceInteriorsAndProps(mats, animRefs);
   const polarVistaGroup = buildExteriorPolarVista(mats);
+  const skyFrostDragons = buildIceCrownSkyDragons();
   const snowPoints = buildPalaceSnowfall(animRefs, 320);
 
   // 清冷明亮极地三点补光：天光与冷灰蓝地面漫反射拉出白石立面与凹槽层次，杜绝白墙过曝发平
@@ -149,6 +151,7 @@ export async function createIceCrownFortressScene(
   lightGroup.add(palaceFillLight, arenaRimLight, atriumGlowLight);
 
   ctx.sceneManager.addToLayer('environment', polarVistaGroup);
+  ctx.sceneManager.addToLayer('environment', skyFrostDragons.group);
   ctx.sceneManager.addToLayer('environment', lightGroup);
   ctx.sceneManager.addToLayer('structures', floorGroup);
   ctx.sceneManager.addToLayer('structures', wallGroup);
@@ -255,11 +258,14 @@ export async function createIceCrownFortressScene(
         }
         posAttr.needsUpdate = true;
       }
+      // 5F 上空双巨型冰龙盘旋巡弋（纯视觉景观）
+      skyFrostDragons.update(elapsedSec);
     },
     applyQuality,
     dispose() {
       if (disposed) return;
       disposed = true;
+      skyFrostDragons.dispose();
       playerModel.dispose();
       mats.dispose();
       textures.dispose();

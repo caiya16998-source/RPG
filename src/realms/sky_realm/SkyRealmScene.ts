@@ -13,6 +13,7 @@ import {
   getSkyRealmTemporaryAssetRegistry,
   type SkyRealmObstacleSpec,
 } from './SkyRealmAssets.ts';
+import { buildSkyRealmDragons } from './SkyRealmDragons.ts';
 import { createSkyRealmEnvironment } from './SkyRealmEnvironment.ts';
 import {
   buildSkyRealmIslandsAndMountains,
@@ -190,7 +191,10 @@ export async function createSkyRealmScene(
     registerObstacleSpec(ctx.collisionWorld, obs);
   }
 
-  // 5. 明亮通透的天空苍穹光照
+  // 5. 明亮通透的天空苍穹光照 + 六只巨型异色天空飞龙巡弋（纯视觉景观）
+  const skyDragons = buildSkyRealmDragons();
+  ctx.sceneManager.addToLayer('environment', skyDragons.group);
+
   const skyFill = new THREE.HemisphereLight(0xaee2ff, 0xfff3d4, 0.84);
   ctx.sceneManager.addToLayer('environment', skyFill);
 
@@ -284,11 +288,13 @@ export async function createSkyRealmScene(
         }
         attr.needsUpdate = true;
       }
+      skyDragons.update(elapsedSec);
     },
     applyQuality,
     dispose() {
       if (disposed) return;
       disposed = true;
+      skyDragons.dispose();
       playerModel.dispose();
       env.dispose();
       textures.dispose();

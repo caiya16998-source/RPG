@@ -368,22 +368,22 @@ describe('PHASE 05-EXP-02: 镜光冰湖碰撞根治 + 湖畔东西冰岬骨龙�
       .normalize();
     expect(lForward.dot(lToDragon)).toBeGreaterThan(0.999);
 
-    // 3. 模型真实体量与三角面预算
+    // 3. 模型真实体量与三角面预算（5 倍巨像尺度 + 雕刻石头底座）
     const dDims = measureLocalDimensions(dragonRoot);
     const lDims = measureLocalDimensions(lichRoot);
-    expect(dDims.maxY).toBeGreaterThanOrEqual(14.0);
-    expect(dDims.maxY).toBeLessThanOrEqual(15.2);
-    expect(dDims.sizeX).toBeGreaterThanOrEqual(22.0);
-    expect(dDims.sizeX).toBeLessThanOrEqual(24.2);
-    expect(dDims.sizeZ).toBeGreaterThanOrEqual(17.5);
-    expect(dDims.sizeZ).toBeLessThanOrEqual(19.5);
+    expect(dDims.maxY).toBeGreaterThanOrEqual(72.0);
+    expect(dDims.maxY).toBeLessThanOrEqual(84.0);
+    expect(dDims.sizeX).toBeGreaterThanOrEqual(110.0);
+    expect(dDims.sizeX).toBeLessThanOrEqual(125.0);
+    expect(dDims.sizeZ).toBeGreaterThanOrEqual(85.0);
+    expect(dDims.sizeZ).toBeLessThanOrEqual(105.0);
     expect(dDims.tris).toBeGreaterThanOrEqual(11_000);
-    expect(dDims.tris).toBeLessThanOrEqual(13_500);
+    expect(dDims.tris).toBeLessThanOrEqual(15_000);
 
-    expect(lDims.maxY).toBeGreaterThanOrEqual(14.8);
-    expect(lDims.maxY).toBeLessThanOrEqual(15.6);
+    expect(lDims.maxY).toBeGreaterThanOrEqual(66.0);
+    expect(lDims.maxY).toBeLessThanOrEqual(78.0);
     expect(lDims.tris).toBeGreaterThanOrEqual(8_500);
-    expect(lDims.tris).toBeLessThanOrEqual(10_500);
+    expect(lDims.tris).toBeLessThanOrEqual(12_500);
 
     // 4. 南侧入口视角可见性 + 门柱不遮挡 + 视线走廊无随机树/晶簇阻塞
     const spawnCam = new THREE.PerspectiveCamera(58, 16 / 9, 0.2, 720);

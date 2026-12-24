@@ -1,5 +1,6 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import {spawnSync} from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import {fileURLToPath} from 'url';
@@ -74,6 +75,54 @@ export default defineConfig(() => {
               fs.mkdirSync(path.dirname(outPath), {recursive: true});
               fs.copyFileSync(assetFile, outPath);
             }
+          }
+        },
+      },
+      // Generates compressed runtime derivative JPEGs ONLY inside the regenerable
+      // dist/assets/concept-art output directory. All original images under public/
+      // and src/ remain 100% byte-for-byte untouched.
+      {
+        name: 'optimize-dist-concept-art-derivatives',
+        apply: 'build',
+        closeBundle(error?: Error): void {
+          if (error || process.env.SKIP_IMAGE_OPT === '1') {
+            return;
+          }
+          const distConceptArt = path.resolve(rootDir, 'dist/assets/concept-art');
+          if (!fs.existsSync(distConceptArt)) {
+            return;
+          }
+          const probe = spawnSync('which', ['mogrify'], {encoding: 'utf8'});
+          if (probe.status !== 0) {
+            return;
+          }
+          const jpgFiles = fs
+            .readdirSync(distConceptArt)
+            .filter((name) => /\.(?:jpe?g)$/i.test(name))
+            .map((name) => path.join(distConceptArt, name));
+          if (jpgFiles.length === 0) {
+            return;
+          }
+          // Process in bounded batches to avoid argv limits and keep quality crisp
+          const batchSize = 30;
+          for (let i = 0; i < jpgFiles.length; i += batchSize) {
+            const batch = jpgFiles.slice(i, i + batchSize);
+            spawnSync(
+              'mogrify',
+              [
+                '-strip',
+                '-interlace',
+                'Plane',
+                '-sampling-factor',
+                '4:2:0',
+                '-resize',
+                '1600x1600>',
+                '-quality',
+                '78',
+                ...batch,
+              ],
+              {stdio: 'ignore'},
+            );
           }
         },
       },

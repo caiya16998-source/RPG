@@ -685,15 +685,15 @@ ${potionRows}
 | --- | --- | --- |
 ${shopRows}
 
-## 4.5 二周目（NG+）继承与难度/奖励递进倍率
+## 4.5 二周目（NG+）继承与难度/奖励/装备递进倍率
 
-通关 S10 天空神殿三阶圣主或在开始画面切换至 **二周目** 后，角色全部等级、属性、技能、装备、背包与金币完整继承，等级上限提升至 **Lv.${getNgPlusMaxLevel(1)}**，各境怪物血量/攻击/防御、经验/金币与二周目进阶装备按以下倍率衔接一周目终章继续攀升：
+通关 S10 天空神殿三阶圣主或在开始画面切换至 **二周目** 后，角色全部等级、属性、技能、装备、背包与金币完整继承，等级上限提升至 **Lv.${getNgPlusMaxLevel(1)}**（累计 **99 点技能点**，刚好可将技能 1–4 升至 **Lv.20**、技能 5「星辉暴击终结」升至 **Lv.24**）。普通/精英怪、区域首领 BOSS 与六部位装备均无缝衔接一周目终章（S10 天空神殿）继续严格递增：
 
-| 境序 | 区域名称 | 二周目血量倍率 | 二周目攻击倍率 | 二周目防御倍率 | 二周目经验 / 金币倍率 | 二周目装备属性 / 价格倍率 |
+| 境序 | 区域名称 | 普通/精英（血/防/攻倍率） | BOSS 专属（血/防/攻倍率） | 经验 / 金币倍率 | 装备相对 S10 终章（攻/防/血系数） | 商店价格倍率 |
 | --- | --- | --- | --- | --- | --- | --- |
 ${DREAMLAND_REALMS.map((r) => {
   const m = getNgPlusMultipliers(r.id, 1);
-  return `| ${String(r.order).padStart(2, '0')} | **${r.name}** | ${m.hpMult}× | ${m.atkMult}× | ${m.defMult}× | ${m.xpMult}× / ${m.goldMult}× | ${m.equipStatMult}× / ${m.equipPriceMult}× |`;
+  return `| ${String(r.order).padStart(2, '0')} | **${r.name}** | ${m.hpMult}× / ${m.defMult}× / ${m.atkMult}× | ${m.bossHpMult}× / ${m.bossDefMult}× / ${m.bossAtkMult}× | ${m.xpMult}× / ${m.goldMult}× | ${m.equipAtkFactor}× / ${m.equipDefFactor}× / ${m.equipHpFactor}× | ${m.equipPriceMult}× |`;
 }).join('\n')}
 
 ## 4.6 完整 1–50 级确定性属性数值表

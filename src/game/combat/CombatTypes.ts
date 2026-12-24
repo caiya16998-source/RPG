@@ -335,6 +335,7 @@ export interface ActivePlayerCrowdControl {
 
 export interface IncomingAttackSpec {
   attackerId: string;
+  attackerTier?: 'dummy' | 'normal' | 'elite' | 'boss';
   attackerPosition: { x: number; y: number; z: number };
   baseDamage: number;
   label?: string;

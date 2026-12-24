@@ -14,6 +14,7 @@ import {
   getStellarDuneTemporaryAssetRegistry,
 } from './StellarDuneAssets.ts';
 import { buildStellarDuneMonuments } from './StellarDuneMonuments.ts';
+import { buildStellarDuneSandworms } from './StellarDuneSandworms.ts';
 import {
   STELLAR_DUNE_ASTROLABE_CENTER,
   STELLAR_DUNE_BOSS_ARENA,
@@ -235,6 +236,10 @@ export async function createStellarDuneSanctuaryScene(
   const flora = buildStellarDuneFlora();
   ctx.sceneManager.addToLayer('foliage', flora.group);
 
+  // 5.5 纯景观：四只不同颜色的巨型沙虫均匀分布沙海，缓慢穿梭起伏巡弋（零碰撞、无实体影响）
+  const sandworms = buildStellarDuneSandworms();
+  ctx.sceneManager.addToLayer('environment', sandworms.group);
+
   // 6. 明亮温暖的沙漠晴空光照 + 远景暖金大气透视（远雾界 355m 严格落于 Low 档裁剪距离内，杜绝远景切边）
   const skyFill = new THREE.HemisphereLight(0xc2e6ff, 0xf3cc7d, 0.8);
   ctx.sceneManager.addToLayer('environment', skyFill);
@@ -316,6 +321,9 @@ export async function createStellarDuneSanctuaryScene(
       // 云层柔和漂移
       vista.clouds.rotation.y = elapsedSec * 0.005;
 
+      // 四只巨型沙虫沙丘穿梭起伏动画
+      sandworms.update(elapsedSec);
+
       // 星尘微光飘浮
       const starAttr = flora.starMotes.geometry.getAttribute('position') as THREE.BufferAttribute;
       const starArr = starAttr.array as Float32Array;
@@ -342,6 +350,7 @@ export async function createStellarDuneSanctuaryScene(
     dispose() {
       if (disposed) return;
       disposed = true;
+      sandworms.dispose();
       playerModel.dispose();
       water.dispose();
       textures.dispose();

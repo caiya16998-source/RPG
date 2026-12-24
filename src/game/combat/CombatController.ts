@@ -95,8 +95,11 @@ export class CombatController {
   private heroOutgoingDamageMultiplier = 1.0;
   private heroIncomingDamageReduction = 0;
   private incomingDamageScale = 1.0;
+  private bossIncomingDamageScale = 1.0;
   private enemyHpScale = 1.0;
   private enemyDefScale = 1.0;
+  private bossHpScale = 1.0;
+  private bossDefScale = 1.0;
   private nextSkillInstanceId = 10000;
   private heroDefeatedTriggered = false;
 
@@ -144,8 +147,11 @@ export class CombatController {
 
   registerTarget(target: CombatTarget): void {
     if (!this.targets.some((t) => t.id === target.id)) {
-      if (this.enemyHpScale !== 1.0 || this.enemyDefScale !== 1.0) {
-        target.applyDifficultyScale?.(this.enemyHpScale, this.enemyDefScale);
+      const isBoss = target.tier === 'boss';
+      const hpScale = isBoss ? this.bossHpScale : this.enemyHpScale;
+      const defScale = isBoss ? this.bossDefScale : this.enemyDefScale;
+      if (hpScale !== 1.0 || defScale !== 1.0) {
+        target.applyDifficultyScale?.(hpScale, defScale);
       }
       this.targets.push(target);
     }
@@ -201,16 +207,36 @@ export class CombatController {
     }
   }
 
-  setIncomingDamageScale(scale: number): void {
+  setIncomingDamageScale(scale: number, bossScale?: number): void {
     this.incomingDamageScale = Number.isFinite(scale) && scale > 0 ? scale : 1.0;
+    this.bossIncomingDamageScale =
+      typeof bossScale === 'number' && Number.isFinite(bossScale) && bossScale > 0
+        ? bossScale
+        : this.incomingDamageScale;
   }
 
-  setEnemyDifficultyScale(hpMult: number, defMult: number): void {
+  setEnemyDifficultyScale(
+    hpMult: number,
+    defMult: number,
+    bossHpMult?: number,
+    bossDefMult?: number,
+  ): void {
     this.enemyHpScale = Number.isFinite(hpMult) && hpMult > 0 ? hpMult : 1.0;
     this.enemyDefScale = Number.isFinite(defMult) && defMult > 0 ? defMult : 1.0;
-    if (this.enemyHpScale !== 1.0 || this.enemyDefScale !== 1.0) {
-      for (const target of this.targets) {
-        target.applyDifficultyScale?.(this.enemyHpScale, this.enemyDefScale);
+    this.bossHpScale =
+      typeof bossHpMult === 'number' && Number.isFinite(bossHpMult) && bossHpMult > 0
+        ? bossHpMult
+        : this.enemyHpScale;
+    this.bossDefScale =
+      typeof bossDefMult === 'number' && Number.isFinite(bossDefMult) && bossDefMult > 0
+        ? bossDefMult
+        : this.enemyDefScale;
+    for (const target of this.targets) {
+      const isBoss = target.tier === 'boss';
+      const targetHpScale = isBoss ? this.bossHpScale : this.enemyHpScale;
+      const targetDefScale = isBoss ? this.bossDefScale : this.enemyDefScale;
+      if (targetHpScale !== 1.0 || targetDefScale !== 1.0) {
+        target.applyDifficultyScale?.(targetHpScale, targetDefScale);
       }
     }
   }
@@ -986,8 +1012,14 @@ export class CombatController {
       attack.attackerPosition,
     );
 
+    const isBossAttacker =
+      attack.attackerTier === 'boss' ||
+      this.targets.some((t) => t.id === attack.attackerId && t.tier === 'boss');
+    const appliedIncomingScale = isBossAttacker
+      ? this.bossIncomingDamageScale
+      : this.incomingDamageScale;
     const baseDmg = DamageCalculator.calculate({
-      baseAttack: attack.baseDamage * this.incomingDamageScale,
+      baseAttack: attack.baseDamage * appliedIncomingScale,
       attackMultiplier: 1.0,
       targetDefense: this.heroDefense,
       isFrontBlocked: evalBlock.effectiveBlock,

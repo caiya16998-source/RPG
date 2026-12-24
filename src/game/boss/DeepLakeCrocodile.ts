@@ -82,6 +82,7 @@ function dampYaw(current: number, target: number, lambda: number, dt: number): n
 export class DeepLakeCrocodile implements CombatTarget {
   public readonly id = DEEP_LAKE_CROC_CONFIG.id;
   public readonly name = DEEP_LAKE_CROC_CONFIG.name;
+  public readonly tier = 'boss' as const;
   public readonly isTemporaryTestTarget = false as const;
   public readonly position: { x: number; y: number; z: number };
   public readonly spawnPosition: { x: number; y: number; z: number };

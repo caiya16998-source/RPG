@@ -24,7 +24,7 @@ describe('《幻境之旅》设计文档下载中心生成器', () => {
     expect(bundle.stats.bossCount).toBe(10);
     expect(bundle.stats.placedEnemyCount).toBe(326);
     expect(bundle.stats.guardianStatueCount).toBe(4);
-    expect(bundle.stats.artAssetCount).toBe(137);
+    expect(bundle.stats.artAssetCount).toBe(143);
     expect(bundle.stats.artCatalogEntryCount).toBe(67);
     expect(bundle.stats.qualityTierCount).toBe(4);
 
@@ -89,19 +89,28 @@ describe('《幻境之旅》设计文档下载中心生成器', () => {
     expect(Object.keys(parsed.enemyDefinitions.s06_09)).toHaveLength(28);
     expect(Object.keys(parsed.enemyDefinitions.s10)).toHaveLength(4);
     expect(parsed.skyTempleGuardians).toHaveLength(4);
-    expect(parsed.characterArtAssets).toHaveLength(137);
+    expect(parsed.characterArtAssets).toHaveLength(143);
   });
 
-  it('完整保留全部 137 张主角、怪物、神像与 BOSS 原画/三视图/动作图资产及导出引用', () => {
+  it('完整保留方案 C 统一归档及后续补全后的 143 张视觉资产（10/10 BOSS 全齐），且与磁盘文件 1:1 一致无孤立文件', () => {
     const bundle = buildDesignDocBundle();
-    expect(CHARACTER_ART_ASSETS).toHaveLength(137);
+    expect(CHARACTER_ART_ASSETS).toHaveLength(143);
 
+    const referencedFiles = new Set<string>();
     for (const asset of CHARACTER_ART_ASSETS) {
       const diskPath = path.resolve(process.cwd(), 'public', asset.url.replace(/^\//, ''));
+      referencedFiles.add(path.basename(diskPath));
       expect(fs.existsSync(diskPath), `Missing artwork on disk: ${diskPath}`).toBe(true);
       expect(bundle.fullMarkdown, `Missing ${asset.filename} in fullMarkdown`).toContain(asset.url);
       expect(bundle.standaloneHtml, `Missing ${asset.filename} in standaloneHtml`).toContain(asset.url);
       expect(bundle.structuredJson, `Missing ${asset.filename} in structuredJson`).toContain(asset.url);
+    }
+
+    const artDir = path.resolve(process.cwd(), 'public', 'assets', 'concept-art');
+    const diskFiles = fs.readdirSync(artDir).filter((f) => !f.startsWith('.'));
+    expect(diskFiles).toHaveLength(143);
+    for (const f of diskFiles) {
+      expect(referencedFiles.has(f), `Orphan concept-art file on disk: ${f}`).toBe(true);
     }
   });
 });

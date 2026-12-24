@@ -1047,9 +1047,9 @@ export function buildSkyRealmStructures(textures: SkyRealmTextureBundle): SkyRea
 
   for (const side of [-1, 1] as const) {
     appendSkyColumnParts(
-      SKY_REALM_PORTAL_POS.x + side * 3.8,
-      SKY_REALM_PORTAL_POS.y + 2.2,
-      SKY_REALM_PORTAL_POS.z,
+      side * 3.8,
+      by + 2.2,
+      hallZ - 1.0,
       8.8,
       0.78,
       marbleParts,
@@ -1084,7 +1084,7 @@ export function buildSkyRealmStructures(textures: SkyRealmTextureBundle): SkyRea
 
   const portalRing = new THREE.Mesh(new THREE.TorusGeometry(2.8, 0.18, 10, 40), skyGlowMat);
   portalRing.name = 'sr_portal_ring';
-  portalRing.position.set(SKY_REALM_PORTAL_POS.x, SKY_REALM_PORTAL_POS.y + 7.0, SKY_REALM_PORTAL_POS.z);
+  portalRing.position.set(SKY_REALM_PORTAL_POS.x, SKY_REALM_PORTAL_POS.y + 8.6, SKY_REALM_PORTAL_POS.z);
   group.add(portalRing);
 
   const floatRockGeo = new THREE.DodecahedronGeometry(3.2, 1);

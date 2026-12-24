@@ -1,122 +1,206 @@
 import { EQUIPMENT_BY_ID } from './items.data.ts';
-import type { EquipmentItemDefinition, RealmId } from './types.ts';
+import type { EquipmentItemDefinition, EquipmentSlot, RealmId } from './types.ts';
 
 export interface NgPlusRealmScalingSpec {
+  /** 普通怪与精英怪血量倍率 */
   readonly hpMult: number;
+  /** 普通怪与精英怪攻击倍率 */
   readonly atkMult: number;
+  /** 普通怪与精英怪防御倍率 */
   readonly defMult: number;
+  /** BOSS 专属血量倍率（确保从一周目终章 S10 圣主三阶平滑递增至二周目终章） */
+  readonly bossHpMult: number;
+  /** BOSS 专属攻击倍率（匹配主角二周目防御与有效生命成长） */
+  readonly bossAtkMult: number;
+  /** BOSS 专属防御倍率 */
+  readonly bossDefMult: number;
   readonly xpMult: number;
   readonly goldMult: number;
+  /** 装备攻击相对于一周目终章 S10 同部位基准的成长系数 */
+  readonly equipAtkFactor: number;
+  /** 装备防御相对于一周目终章 S10 同部位基准的成长系数 */
+  readonly equipDefFactor: number;
+  /** 装备生命相对于一周目终章 S10 同部位基准的成长系数 */
+  readonly equipHpFactor: number;
+  /** 展示/兼容用综合装备成长倍率（相对当前区域一周目装备） */
   readonly equipStatMult: number;
   readonly equipPriceMult: number;
   readonly realmOrder: number;
 }
 
 /**
- * 二周目（NG+1）起各场景基准缩放倍率：
- * - 保证进入二周目后第 01 场景即平滑衔接一周目终章（天空神殿）强度，
- *   并在 01→10 全流程中血量、伤害、防御、经验、金币与装备数值稳步递增。
- * - 更高周目（三周目+）在此基础上按指数倍率平滑继续攀升。
+ * 二周目（NG+1）各场景精准缩放表：
+ * 1. 普通怪与精英怪（hpMult / defMult / atkMult）：
+ *    从一周目终章（S09 普通怪 / S10 精英怪）平滑起步，在二周目 S01→S10 全程严格单调递增，消除旧版倒挂。
+ * 2. 区域首领 BOSS（bossHpMult / bossDefMult / bossAtkMult）：
+ *    独立衔接一周目终章「星穹神殿圣主·三阶（HP 31,600 / Def 250 / ScaledAtk 17,776）」，
+ *    使二周目 S01 首领起即高于一周目最终 BOSS，并在 S01→S09→S10（一/二/三阶）全程阶梯式增强。
+ * 3. 经验与金币（xpMult / goldMult）：
+ *    二周目完整通关 S01→S10 可自然由 Lv.50 成长至 Lv.100（累计 99 技能点），
+ *    每境金币收益覆盖当境商店全套进阶装备与药水补给。
+ * 4. 装备成长（equipAtkFactor / equipDefFactor / equipHpFactor）：
+ *    以一周目 S10 终章各部位毕业装为 1.00× 基准，在二周目 S01→S10 全 6 个装备部位平滑攀升，
+ *    且每境商店武器严格超越上一境 BOSS 掉落武器。
  */
 const NG1_REALM_SCALING: Readonly<Record<RealmId, NgPlusRealmScalingSpec>> = {
   lake_secret: {
-    hpMult: 22.0,
-    atkMult: 5.6,
-    defMult: 14.0,
-    xpMult: 32.0,
-    goldMult: 16.0,
-    equipStatMult: 11.5,
-    equipPriceMult: 34.0,
+    hpMult: 5.71,
+    atkMult: 41.55,
+    defMult: 4.29,
+    bossHpMult: 16.51,
+    bossAtkMult: 213.41,
+    bossDefMult: 12.18,
+    xpMult: 91.43,
+    goldMult: 36.24,
+    equipAtkFactor: 1.25,
+    equipDefFactor: 1.15,
+    equipHpFactor: 1.15,
+    equipStatMult: 22.9,
+    equipPriceMult: 74.49,
     realmOrder: 1,
   },
   whisper_meadow: {
-    hpMult: 11.8,
-    atkMult: 4.2,
-    defMult: 9.2,
-    xpMult: 18.0,
-    goldMult: 10.5,
-    equipStatMult: 7.4,
-    equipPriceMult: 20.0,
+    hpMult: 4.02,
+    atkMult: 20.93,
+    defMult: 3.42,
+    bossHpMult: 10.03,
+    bossAtkMult: 93.26,
+    bossDefMult: 7.15,
+    xpMult: 29.85,
+    goldMult: 20.03,
+    equipAtkFactor: 1.438,
+    equipDefFactor: 1.276,
+    equipHpFactor: 1.282,
+    equipStatMult: 17.6,
+    equipPriceMult: 28.9,
     realmOrder: 2,
   },
   crystal_grove: {
-    hpMult: 7.8,
-    atkMult: 3.4,
-    defMult: 6.4,
-    xpMult: 11.5,
-    goldMult: 7.2,
-    equipStatMult: 5.2,
-    equipPriceMult: 13.0,
+    hpMult: 3.68,
+    atkMult: 13.14,
+    defMult: 3.0,
+    bossHpMult: 7.84,
+    bossAtkMult: 53.21,
+    bossDefMult: 5.45,
+    xpMult: 14.71,
+    goldMult: 14.64,
+    equipAtkFactor: 1.653,
+    equipDefFactor: 1.417,
+    equipHpFactor: 1.43,
+    equipStatMult: 12.6,
+    equipPriceMult: 16.79,
     realmOrder: 3,
   },
   amber_canyon: {
-    hpMult: 5.6,
-    atkMult: 2.85,
-    defMult: 4.8,
-    xpMult: 7.8,
-    goldMult: 5.2,
-    equipStatMult: 4.1,
-    equipPriceMult: 9.2,
+    hpMult: 3.45,
+    atkMult: 9.14,
+    defMult: 2.8,
+    bossHpMult: 6.6,
+    bossAtkMult: 33.13,
+    bossDefMult: 4.39,
+    xpMult: 9.36,
+    goldMult: 11.99,
+    equipAtkFactor: 1.901,
+    equipDefFactor: 1.573,
+    equipHpFactor: 1.594,
+    equipStatMult: 10.7,
+    equipPriceMult: 12.0,
     realmOrder: 4,
   },
   frost_mirror: {
-    hpMult: 4.5,
-    atkMult: 2.45,
-    defMult: 3.7,
-    xpMult: 5.5,
-    goldMult: 4.0,
-    equipStatMult: 3.3,
-    equipPriceMult: 6.8,
+    hpMult: 3.29,
+    atkMult: 7.54,
+    defMult: 2.7,
+    bossHpMult: 5.82,
+    bossAtkMult: 21.67,
+    bossDefMult: 3.6,
+    xpMult: 6.88,
+    goldMult: 9.95,
+    equipAtkFactor: 2.186,
+    equipDefFactor: 1.746,
+    equipHpFactor: 1.777,
+    equipStatMult: 8.7,
+    equipPriceMult: 9.37,
     realmOrder: 5,
   },
   moonlit_marsh: {
-    hpMult: 3.85,
-    atkMult: 2.15,
-    defMult: 2.55,
-    xpMult: 3.4,
-    goldMult: 2.9,
-    equipStatMult: 2.75,
-    equipPriceMult: 4.9,
+    hpMult: 3.12,
+    atkMult: 6.63,
+    defMult: 2.73,
+    bossHpMult: 5.15,
+    bossAtkMult: 15.16,
+    bossDefMult: 3.13,
+    xpMult: 5.36,
+    goldMult: 8.5,
+    equipAtkFactor: 2.514,
+    equipDefFactor: 1.938,
+    equipHpFactor: 1.982,
+    equipStatMult: 7.3,
+    equipPriceMult: 6.87,
     realmOrder: 6,
   },
   coral_coast: {
-    hpMult: 3.55,
-    atkMult: 1.98,
-    defMult: 2.25,
-    xpMult: 2.85,
-    goldMult: 2.5,
-    equipStatMult: 2.35,
-    equipPriceMult: 3.9,
+    hpMult: 3.22,
+    atkMult: 6.05,
+    defMult: 2.69,
+    bossHpMult: 4.67,
+    bossAtkMult: 12.04,
+    bossDefMult: 2.77,
+    xpMult: 4.45,
+    goldMult: 7.42,
+    equipAtkFactor: 2.891,
+    equipDefFactor: 2.151,
+    equipHpFactor: 2.21,
+    equipStatMult: 6.3,
+    equipPriceMult: 5.88,
     realmOrder: 7,
   },
   starlight_ruins: {
-    hpMult: 3.25,
-    atkMult: 1.84,
-    defMult: 2.02,
-    xpMult: 2.45,
-    goldMult: 2.2,
-    equipStatMult: 2.05,
-    equipPriceMult: 3.2,
+    hpMult: 3.53,
+    atkMult: 5.61,
+    defMult: 2.77,
+    bossHpMult: 4.27,
+    bossAtkMult: 9.0,
+    bossDefMult: 2.49,
+    xpMult: 3.87,
+    goldMult: 6.56,
+    equipAtkFactor: 3.325,
+    equipDefFactor: 2.388,
+    equipHpFactor: 2.464,
+    equipStatMult: 5.5,
+    equipPriceMult: 5.18,
     realmOrder: 8,
   },
   sky_realm: {
-    hpMult: 3.05,
-    atkMult: 1.74,
-    defMult: 1.88,
-    xpMult: 2.2,
-    goldMult: 2.0,
-    equipStatMult: 1.82,
-    equipPriceMult: 2.7,
+    hpMult: 3.56,
+    atkMult: 5.3,
+    defMult: 2.83,
+    bossHpMult: 3.94,
+    bossAtkMult: 6.9,
+    bossDefMult: 2.28,
+    xpMult: 3.42,
+    goldMult: 5.84,
+    equipAtkFactor: 3.824,
+    equipDefFactor: 2.65,
+    equipHpFactor: 2.747,
+    equipStatMult: 4.9,
+    equipPriceMult: 4.68,
     realmOrder: 9,
   },
   cloud_terrace: {
-    hpMult: 2.75,
-    atkMult: 1.65,
-    defMult: 1.75,
-    xpMult: 2.05,
-    goldMult: 1.85,
-    equipStatMult: 1.68,
-    equipPriceMult: 2.35,
+    hpMult: 3.21,
+    atkMult: 4.29,
+    defMult: 2.6,
+    bossHpMult: 3.61,
+    bossAtkMult: 5.29,
+    bossDefMult: 2.2,
+    xpMult: 2.82,
+    goldMult: 4.42,
+    equipAtkFactor: 4.397,
+    equipDefFactor: 2.942,
+    equipHpFactor: 3.063,
+    equipStatMult: 4.4,
+    equipPriceMult: 4.27,
     realmOrder: 10,
   },
 };
@@ -126,10 +210,44 @@ export interface ResolvedNgPlusMultipliers {
   readonly hpMult: number;
   readonly atkMult: number;
   readonly defMult: number;
+  readonly bossHpMult: number;
+  readonly bossAtkMult: number;
+  readonly bossDefMult: number;
   readonly xpMult: number;
   readonly goldMult: number;
+  readonly equipAtkFactor: number;
+  readonly equipDefFactor: number;
+  readonly equipHpFactor: number;
   readonly equipStatMult: number;
   readonly equipPriceMult: number;
+}
+
+/** 一周目终章（S10 天空神殿）各装备部位最高数值锚点（启动时从 EQUIPMENT_BY_ID 动态索引） */
+const S10_SLOT_BENCHMARKS: Record<EquipmentSlot, { attack: number; defense: number; maxHp: number }> = {
+  weapon: { attack: 0, defense: 0, maxHp: 0 },
+  shield: { attack: 0, defense: 0, maxHp: 0 },
+  helmet: { attack: 0, defense: 0, maxHp: 0 },
+  armor: { attack: 0, defense: 0, maxHp: 0 },
+  boots: { attack: 0, defense: 0, maxHp: 0 },
+  accessory: { attack: 0, defense: 0, maxHp: 0 },
+};
+
+/** 每个场景每个部位各属性的一周目峰值（用于保留同区域内品质阶梯） */
+const REALM_SLOT_STAT_MAX = new Map<string, number>();
+
+for (const item of Object.values(EQUIPMENT_BY_ID)) {
+  const stats = item.stats;
+  for (const statKey of ['attack', 'defense', 'maxHp'] as const) {
+    const val = stats[statKey];
+    if (typeof val !== 'number' || val <= 0) continue;
+    const key = `${item.realmId}:${item.slot}:${statKey}`;
+    if (val > (REALM_SLOT_STAT_MAX.get(key) ?? 0)) {
+      REALM_SLOT_STAT_MAX.set(key, val);
+    }
+    if (item.realmId === 'cloud_terrace' && val > S10_SLOT_BENCHMARKS[item.slot][statKey]) {
+      S10_SLOT_BENCHMARKS[item.slot][statKey] = val;
+    }
+  }
 }
 
 export function getCycleDisplayLabel(cycle: number): string {
@@ -145,9 +263,16 @@ export function getNgPlusMaxLevel(cycle: number): number {
   return 50 + safe * 50;
 }
 
+/**
+ * 技能上限周目加成：
+ * - 一周目（Lv.50）与二周目（Lv.100，共 99 点技能点）统一采用基础满级上限：
+ *   技能 1/2/3/4 满级 Lv.20（各需 19 点，共 76 点）+ 技能 5「星辉暴击终结」满级 Lv.24（需 23 点）= 99 点精确满配。
+ * - 三周目及以上（Lv.150+）每额外周目为全部 5 个技能各开放 +10 级上限（对应每多 50 级获得 50 技能点）。
+ */
 export function getNgPlusSkillMaxRankBonus(cycle: number): number {
   const safe = Math.max(0, Math.floor(cycle));
-  return safe * 4;
+  if (safe <= 1) return 0;
+  return (safe - 1) * 10;
 }
 
 export function getNgPlusMultipliers(
@@ -161,8 +286,14 @@ export function getNgPlusMultipliers(
       hpMult: 1,
       atkMult: 1,
       defMult: 1,
+      bossHpMult: 1,
+      bossAtkMult: 1,
+      bossDefMult: 1,
       xpMult: 1,
       goldMult: 1,
+      equipAtkFactor: 1,
+      equipDefFactor: 1,
+      equipHpFactor: 1,
       equipStatMult: 1,
       equipPriceMult: 1,
     };
@@ -172,18 +303,24 @@ export function getNgPlusMultipliers(
   const extraCycles = safeCycle - 1;
   return {
     cycle: safeCycle,
-    hpMult: Number((base.hpMult * Math.pow(1.65, extraCycles)).toFixed(3)),
-    atkMult: Number((base.atkMult * Math.pow(1.36, extraCycles)).toFixed(3)),
-    defMult: Number((base.defMult * Math.pow(1.32, extraCycles)).toFixed(3)),
-    xpMult: Number((base.xpMult * Math.pow(1.48, extraCycles)).toFixed(3)),
-    goldMult: Number((base.goldMult * Math.pow(1.42, extraCycles)).toFixed(3)),
-    equipStatMult: Number((base.equipStatMult * Math.pow(1.38, extraCycles)).toFixed(3)),
-    equipPriceMult: Number((base.equipPriceMult * Math.pow(1.45, extraCycles)).toFixed(3)),
+    hpMult: Number((base.hpMult * Math.pow(3.2, extraCycles)).toFixed(3)),
+    atkMult: Number((base.atkMult * Math.pow(4.0, extraCycles)).toFixed(3)),
+    defMult: Number((base.defMult * Math.pow(2.65, extraCycles)).toFixed(3)),
+    bossHpMult: Number((base.bossHpMult * Math.pow(3.6, extraCycles)).toFixed(3)),
+    bossAtkMult: Number((base.bossAtkMult * Math.pow(5.0, extraCycles)).toFixed(3)),
+    bossDefMult: Number((base.bossDefMult * Math.pow(2.25, extraCycles)).toFixed(3)),
+    xpMult: Number((base.xpMult * Math.pow(2.2, extraCycles)).toFixed(3)),
+    goldMult: Number((base.goldMult * Math.pow(2.5, extraCycles)).toFixed(3)),
+    equipAtkFactor: Number((base.equipAtkFactor * Math.pow(4.4, extraCycles)).toFixed(3)),
+    equipDefFactor: Number((base.equipDefFactor * Math.pow(2.9, extraCycles)).toFixed(3)),
+    equipHpFactor: Number((base.equipHpFactor * Math.pow(3.0, extraCycles)).toFixed(3)),
+    equipStatMult: Number((base.equipStatMult * Math.pow(3.3, extraCycles)).toFixed(3)),
+    equipPriceMult: Number((base.equipPriceMult * Math.pow(2.5, extraCycles)).toFixed(3)),
   };
 }
 
 /**
- * 解析装备在不同周目下的真实定义（一周目原样返回 EQUIPMENT_BY_ID，二周目及以上按难度曲线自动进阶）。
+ * 解析装备在不同周目下的真实定义（一周目原样返回 EQUIPMENT_BY_ID，二周目及以上无缝衔接一周目 S10 终章装备曲线继续成长）。
  */
 export function resolveEquipmentDefinition(
   itemId: string,
@@ -202,18 +339,24 @@ export function resolveEquipmentDefinition(
     50 + (safeCycle - 1) * 50 + Math.round((realmSpec.realmOrder - 1) * 4.5),
   );
 
-  const scaledAttack =
-    typeof base.stats.attack === 'number'
-      ? Math.max(base.stats.attack + 20, Math.round(base.stats.attack * mult.equipStatMult))
-      : undefined;
-  const scaledDefense =
-    typeof base.stats.defense === 'number'
-      ? Math.max(base.stats.defense + 12, Math.round(base.stats.defense * mult.equipStatMult))
-      : undefined;
-  const scaledMaxHp =
-    typeof base.stats.maxHp === 'number'
-      ? Math.max(base.stats.maxHp + 80, Math.round(base.stats.maxHp * mult.equipStatMult))
-      : undefined;
+  const scaleSlotStat = (
+    statKey: 'attack' | 'defense' | 'maxHp',
+    factor: number,
+    minBonus: number,
+  ): number | undefined => {
+    const rawVal = base.stats[statKey];
+    if (typeof rawVal !== 'number') return undefined;
+    const realmMax = REALM_SLOT_STAT_MAX.get(`${base.realmId}:${base.slot}:${statKey}`) ?? rawVal;
+    const rawRatio = realmMax > 0 ? rawVal / realmMax : 1;
+    // 保留同境品质高低顺序（普通 < 优秀 < 稀有 < 史诗 < 传说），并将早期多档武器差值平滑至终章 0.85~1.00 比例段
+    const effectiveRatio = rawRatio >= 0.999 ? 1.0 : 0.62 + 0.34 * rawRatio;
+    const s10Anchor = S10_SLOT_BENCHMARKS[base.slot][statKey] || rawVal;
+    return Math.max(rawVal + minBonus, Math.round(s10Anchor * factor * effectiveRatio));
+  };
+
+  const scaledAttack = scaleSlotStat('attack', mult.equipAtkFactor, 20);
+  const scaledDefense = scaleSlotStat('defense', mult.equipDefFactor, 12);
+  const scaledMaxHp = scaleSlotStat('maxHp', mult.equipHpFactor, 80);
   const scaledCritRate =
     typeof base.stats.critRate === 'number'
       ? Number(Math.min(0.24, base.stats.critRate + 0.015 * safeCycle).toFixed(4))

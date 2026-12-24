@@ -210,16 +210,20 @@ export class HeroProfileStore {
           : null;
       const baseBuffVal = sk.buffValue ?? 0;
       const buffValPerRank = sk.buffValuePerRank ?? 0;
+      const capBuffValue = (rawVal: number) =>
+        sk.buffKind === 'damage_reduction' ? Math.min(0.9, rawVal) : rawVal;
       const buffValue =
         baseBuffVal > 0
           ? unlocked
-            ? Number((baseBuffVal + rankIdx * buffValPerRank).toFixed(4))
-            : baseBuffVal
+            ? Number(capBuffValue(baseBuffVal + rankIdx * buffValPerRank).toFixed(4))
+            : capBuffValue(baseBuffVal)
           : 0;
-      const nextRankBuffValue =
+      const rawNextBuff =
         baseBuffVal > 0 && unlocked && rank < effectiveMaxRank && buffValPerRank > 0
-          ? Number((baseBuffVal + rank * buffValPerRank).toFixed(4))
+          ? Number(capBuffValue(baseBuffVal + rank * buffValPerRank).toFixed(4))
           : null;
+      const nextRankBuffValue =
+        rawNextBuff !== null && rawNextBuff > buffValue + 1e-5 ? rawNextBuff : null;
       const baseBuffDur = sk.buffDurationSec ?? 0;
       const buffDurPerRank = sk.buffDurationPerRankSec ?? 0;
       const buffDurationSec =
@@ -528,9 +532,11 @@ export class HeroProfileStore {
       sk.baseStunSec && sk.baseStunSec > 0
         ? Number((sk.baseStunSec + rankIdx * (sk.stunSecPerRank ?? 0)).toFixed(2))
         : 0;
+    const rawBuffValue =
+      sk.buffValue && sk.buffValue > 0 ? sk.buffValue + rankIdx * (sk.buffValuePerRank ?? 0) : 0;
     const buffValue =
-      sk.buffValue && sk.buffValue > 0
-        ? Number((sk.buffValue + rankIdx * (sk.buffValuePerRank ?? 0)).toFixed(4))
+      rawBuffValue > 0
+        ? Number((sk.buffKind === 'damage_reduction' ? Math.min(0.9, rawBuffValue) : rawBuffValue).toFixed(4))
         : 0;
     const buffDurationSec =
       sk.buffDurationSec && sk.buffDurationSec > 0
@@ -1133,7 +1139,7 @@ export class HeroProfileStore {
       const mappedKey = legacySkillIdMap[rawKey] ?? rawKey;
       if (SKILL_BY_ID[mappedKey] && typeof v === 'number' && Number.isFinite(v) && v >= 1) {
         const clamped = Math.min(
-          Math.max(this.getEffectiveSkillMaxRank(SKILL_BY_ID[mappedKey].maxRank), Math.min(20, Math.floor(v))),
+          Math.max(this.getEffectiveSkillMaxRank(SKILL_BY_ID[mappedKey].maxRank), Math.min(40, Math.floor(v))),
           Math.floor(v),
         );
         this.skillRanks[mappedKey] = Math.max(this.skillRanks[mappedKey] ?? 0, clamped);

@@ -586,6 +586,8 @@ describe('SCENE 10: 天空神殿（Sky Temple）完整环境、四项实机定�
         expect(g).toBeDefined();
         expect(g.getState()).toBe('dormant');
         expect(g.spec.glbPath).toContain(`${id}.glb`);
+        // 四尊雕像旋转 45° 至斜向四方位，确保不落在南侧阶梯中轴线 (x=0) 上
+        expect(Math.abs(g.spec.x)).toBeGreaterThan(15);
 
         let meshCount = 0;
         g.statueModelSlot.traverse((obj) => {
@@ -593,6 +595,19 @@ describe('SCENE 10: 天空神殿（Sky Temple）完整环境、四项实机定�
         });
         expect(meshCount).toBeGreaterThanOrEqual(12);
       }
+
+      // 校验四尊古希腊众神雕像（宙斯、雅典娜、波塞冬、阿波罗）及其标志性圣器雕刻均已实装
+      expect(instance.guardians.entities.map((e) => e.deity).sort()).toEqual([
+        'apollo',
+        'athena',
+        'poseidon',
+        'zeus',
+      ]);
+      expect(sceneManager.scene.getObjectByName('zeus_lightning_bolt')).toBeDefined();
+      expect(sceneManager.scene.getObjectByName('athena_corinthian_helmet')).toBeDefined();
+      expect(sceneManager.scene.getObjectByName('poseidon_trident')).toBeDefined();
+      expect(sceneManager.scene.getObjectByName('apollo_sunburst_halo')).toBeDefined();
+      expect(sceneManager.scene.getObjectByName('apollo_lyre')).toBeDefined();
 
       for (let i = 0; i < 20; i += 1) {
         instance.update(0.016, i * 0.12);

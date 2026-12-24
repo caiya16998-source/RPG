@@ -888,7 +888,7 @@ export const SKY_REALM_LAYOUT = {
     diameter: 44.0,
     reservedBossAnchor: { x: 0, y: 51.5, z: -234 } as Vec3Tuple,
   },
-  portalPosition: { x: 0, y: 51.5, z: -254.5 } as Vec3Tuple,
+  portalPosition: { x: 0, y: 51.5, z: -243.5 } as Vec3Tuple,
 } as const;
 
 /**

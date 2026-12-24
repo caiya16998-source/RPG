@@ -16,7 +16,7 @@ export const AZURE_SEA_MARINE_METRICS: MarineCreatureMetrics = {
   whaleLengthMeters: 36.0,
   whalePatrolCenter: { x: -152, z: 24 },
   whalePatrolRadii: { rx: 40, rz: 52 },
-  octopusSpanMeters: 22.0,
+  octopusSpanMeters: 57.2,
   octopusPatrolCenter: { x: 158, z: 24 },
   octopusPatrolRadii: { rx: 20, rz: 24 },
   octopusTentacleCount: 8,
@@ -26,6 +26,9 @@ export interface AzureSeaMarineLifeHandle {
   group: THREE.Group;
   whaleGroup: THREE.Group;
   octopusGroup: THREE.Group;
+  krakenGroup: THREE.Group;
+  cthulhuGroup: THREE.Group;
+  leviathanGroup: THREE.Group;
   update(dtSec: number, elapsedSec: number, cameraPos?: THREE.Vector3): void;
   applyQuality(preset: QualityPreset): void;
   getWhaleWorldPosition(): { x: number; y: number; z: number };
@@ -34,6 +37,62 @@ export interface AzureSeaMarineLifeHandle {
 
 /** 预分配复用向量，零渲染循环 GC 分配 */
 const _tmpCamDelta = new THREE.Vector3();
+
+function pushColoredGeo(
+  bucket: THREE.BufferGeometry[],
+  raw: THREE.BufferGeometry,
+  pos: [number, number, number],
+  rot: [number, number, number],
+  scl: [number, number, number],
+  hex: number,
+): void {
+  const mat = new THREE.Matrix4().compose(
+    new THREE.Vector3(...pos),
+    new THREE.Quaternion().setFromEuler(new THREE.Euler(...rot)),
+    new THREE.Vector3(...scl),
+  );
+  raw.applyMatrix4(mat);
+  const nonIdx = raw.index ? raw.toNonIndexed() : raw.clone();
+  if (!nonIdx.getAttribute('normal')) nonIdx.computeVertexNormals();
+  const posAttr = nonIdx.getAttribute('position');
+  const normAttr = nonIdx.getAttribute('normal');
+  const col = new THREE.Color(hex);
+  const colArr = new Float32Array(posAttr.count * 3);
+  for (let i = 0; i < posAttr.count; i += 1) {
+    colArr[i * 3] = col.r;
+    colArr[i * 3 + 1] = col.g;
+    colArr[i * 3 + 2] = col.b;
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', posAttr.clone());
+  out.setAttribute('normal', normAttr.clone());
+  out.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
+  nonIdx.dispose();
+  raw.dispose();
+  bucket.push(out);
+}
+
+function mergeColoredBucket(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  let total = 0;
+  for (const p of parts) total += p.getAttribute('position').count;
+  const posArr = new Float32Array(total * 3);
+  const normArr = new Float32Array(total * 3);
+  const colArr = new Float32Array(total * 3);
+  let cursor = 0;
+  for (const p of parts) {
+    const cnt = p.getAttribute('position').count;
+    posArr.set(p.getAttribute('position').array as Float32Array, cursor * 3);
+    normArr.set(p.getAttribute('normal').array as Float32Array, cursor * 3);
+    colArr.set(p.getAttribute('color').array as Float32Array, cursor * 3);
+    cursor += cnt;
+    p.dispose();
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normArr, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
+  return geo;
+}
 
 /**
  * 构建碧海群岛两大巨型海洋生物景观（纯生态奇观，无战斗/攻击/伤害/捕捉逻辑）：
@@ -225,10 +284,11 @@ export function buildAzureSeaMarineLife(): AzureSeaMarineLifeHandle {
   group.add(whaleMist);
 
   // =========================================================================
-  // 二、巨型章鱼（触手展幅 22m，完整球形头体 + 金眼 + 8 条 5 段带吸盘独立波浪触手）
+  // 二、巨型章鱼（巨大化 2.6 倍，触手展幅 57.2m，球形头体 + 金眼 + 8 条铰接触手）
   // =========================================================================
   const octopusGroup = new THREE.Group();
   octopusGroup.name = 'azure_sea_giant_octopus';
+  octopusGroup.scale.setScalar(2.6);
 
   // 1. 巨型球状外套膜（头部）与卡通眉脊
   const mantle = new THREE.Mesh(new THREE.SphereGeometry(3.4, 18, 14), octoHeadMat);
@@ -333,6 +393,16 @@ export function buildAzureSeaMarineLife(): AzureSeaMarineLifeHandle {
   }
 
   const tentacleChains: Array<{ baseAngle: number; phase: number; joints: THREE.Group[] }> = [];
+  const tentacleSegInsts: THREE.InstancedMesh[] = [];
+  for (let s = 0; s < segCount; s += 1) {
+    const inst = new THREE.InstancedMesh(sharedSegGeos[s], octoTentacleSegMat, 8);
+    inst.name = `azure_sea_octopus_tentacle_seg_${s}`;
+    inst.castShadow = s < 2;
+    inst.frustumCulled = false;
+    octopusGroup.add(inst);
+    tentacleSegInsts.push(inst);
+  }
+
   for (let tIdx = 0; tIdx < 8; tIdx += 1) {
     const baseAngle = (tIdx / 8) * Math.PI * 2 + Math.PI * 0.125;
     const rootPivot = new THREE.Group();
@@ -348,10 +418,6 @@ export function buildAzureSeaMarineLife(): AzureSeaMarineLifeHandle {
       if (s > 0) {
         joint.position.set(segLengths[s - 1], 0, 0);
       }
-      const segMesh = new THREE.Mesh(sharedSegGeos[s], octoTentacleSegMat);
-      segMesh.castShadow = s < 2;
-      joint.add(segMesh);
-
       parent.add(joint);
       joints.push(joint);
       parent = joint;
@@ -365,12 +431,202 @@ export function buildAzureSeaMarineLife(): AzureSeaMarineLifeHandle {
   }
   group.add(octopusGroup);
 
-  // 章鱼海面扰动水花环
-  const octoSplashRing = new THREE.Mesh(new THREE.RingGeometry(3.8, 13.5, 28), octoFoamMat);
+  const _octoInvRoot = new THREE.Matrix4();
+  const _octoSegLocal = new THREE.Matrix4();
+
+  // 章鱼海面扰动水花环（配合 2.6 倍巨型章鱼扩大浪环）
+  const octoSplashRing = new THREE.Mesh(new THREE.RingGeometry(8.5, 29.0, 28), octoFoamMat);
   octoSplashRing.rotation.x = -Math.PI * 0.5;
   octoSplashRing.position.y = AZURE_SEA_SEA_LEVEL + 0.14;
   octoSplashRing.renderOrder = 3;
   group.add(octoSplashRing);
+
+  // =========================================================================
+  // 三、远古深海巨怪群（纯环境视觉景观，零碰撞/战斗，合并几何仅增 ~12 DrawCalls）
+  // 1) 克拉肯 Kraken (-68, -138)：西北深海盆地（灯塔岛/花草岛/圣环岛清晰可见）
+  // 2) 克苏鲁 Cthulhu (124, -170)：东北深海盆地（圣环岛/纪念碑岛清晰可见）
+  // 3) 利维坦 Leviathan (-14, 48)：中央内海盆地（蓝湾/金沙湾/珊瑚浅滩/棕榈岛极易观察）
+  // =========================================================================
+  const mythicMonsterMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.44,
+    metalness: 0.12,
+  });
+  const mythicFoamMat = new THREE.MeshBasicMaterial({
+    color: 0xeafaff,
+    transparent: true,
+    opacity: 0.48,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+
+  // --- 3.1 克拉肯（Kraken：深红紫尖冠乌贼霸主 + 8 条巨型倒刺卷曲触手） ---
+  const krakenGroup = new THREE.Group();
+  krakenGroup.name = 'azure_sea_kraken';
+  krakenGroup.position.set(-68, 0, -138);
+
+  const krakenCoreParts: THREE.BufferGeometry[] = [];
+  // 巨大尖塔状外套膜头冠 + 两侧巨鳍
+  pushColoredGeo(krakenCoreParts, new THREE.ConeGeometry(8.5, 26.0, 12), [0, 13.5, 0], [0.12, 0, 0], [1.05, 1, 0.92], 0x5c1a3a);
+  pushColoredGeo(krakenCoreParts, new THREE.SphereGeometry(8.4, 14, 10), [0, 4.5, 0], [0, 0, 0], [1.08, 0.85, 1.02], 0x481430);
+  for (const sx of [-1, 1]) {
+    pushColoredGeo(krakenCoreParts, new THREE.ConeGeometry(5.2, 13.5, 5), [sx * 8.2, 16.5, -1.2], [0.2, sx * 0.25, sx * -1.05], [0.32, 1, 0.9], 0x7a214b);
+    // 发光琥珀巨眼与厚重眉骨
+    pushColoredGeo(krakenCoreParts, new THREE.SphereGeometry(2.1, 10, 8), [sx * 4.4, 6.2, 6.2], [0, 0, 0], [1.15, 0.72, 0.9], 0x3b1026);
+    pushColoredGeo(krakenCoreParts, new THREE.SphereGeometry(1.55, 10, 8), [sx * 4.5, 5.4, 6.9], [0, 0, 0], [1.0, 0.95, 0.8], 0xffb72b);
+  }
+  const krakenBodyMesh = new THREE.Mesh(mergeColoredBucket(krakenCoreParts), mythicMonsterMat);
+  krakenBodyMesh.name = 'azure_sea_kraken_body';
+  krakenGroup.add(krakenBodyMesh);
+
+  // 克拉肯 8 条环绕破浪巨触手（合并为单一动态环，整体旋转与高低翻涌）
+  const krakenTentacleParts: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 8; i += 1) {
+    const a = (i / 8) * Math.PI * 2;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    const r1 = 11.5 + (i % 2) * 2.5;
+    const r2 = 19.5 + (i % 3) * 2.2;
+    const hPeak = 12.5 + (i % 3) * 4.2;
+    pushColoredGeo(krakenTentacleParts, new THREE.CylinderGeometry(1.65, 2.6, hPeak, 8), [ca * r1, hPeak * 0.42, sa * r1], [sa * 0.35, -a, -ca * 0.35], [1, 1, 1], 0x6b1d42);
+    pushColoredGeo(krakenTentacleParts, new THREE.ConeGeometry(1.65, 12.0, 8), [ca * r2, hPeak * 0.65, sa * r2], [sa * 0.88, -a, -ca * 0.88], [1, 1, 1], 0x8f2957);
+    // 触手外脊骨刺与亮粉吸盘带
+    pushColoredGeo(krakenTentacleParts, new THREE.ConeGeometry(0.65, 2.8, 5), [ca * (r1 + 1.8), hPeak * 0.72, sa * (r1 + 1.8)], [sa * 0.5, -a, -ca * 0.5], [1, 1, 1], 0xd98aa8);
+  }
+  const krakenTentacleCrown = new THREE.Mesh(mergeColoredBucket(krakenTentacleParts), mythicMonsterMat);
+  krakenTentacleCrown.name = 'azure_sea_kraken_tentacles';
+  krakenGroup.add(krakenTentacleCrown);
+
+  const krakenFoam = new THREE.Mesh(new THREE.RingGeometry(10.5, 27.5, 28), mythicFoamMat);
+  krakenFoam.rotation.x = -Math.PI * 0.5;
+  krakenFoam.position.y = AZURE_SEA_SEA_LEVEL + 0.16;
+  krakenFoam.renderOrder = 3;
+  krakenGroup.add(krakenFoam);
+  group.add(krakenGroup);
+
+  // --- 3.2 克苏鲁（Cthulhu：深海墨绿古神巨像 + 触须章鱼面首 + 巨大蝠翼缓缓舒展） ---
+  const cthulhuGroup = new THREE.Group();
+  cthulhuGroup.name = 'azure_sea_cthulhu';
+  cthulhuGroup.position.set(124, 0, -170);
+  cthulhuGroup.rotation.y = -Math.PI * 0.28; // 正面朝向圣环岛与群岛中心
+
+  const cthulhuBodyParts: THREE.BufferGeometry[] = [];
+  // 巍峨古神躯干与双肩、高举巨爪双臂
+  pushColoredGeo(cthulhuBodyParts, new THREE.CylinderGeometry(7.2, 10.5, 18.0, 12), [0, 7.5, 0], [0, 0, 0], [1.18, 1, 0.84], 0x184b44);
+  pushColoredGeo(cthulhuBodyParts, new THREE.SphereGeometry(7.8, 14, 10), [0, 15.5, 0.5], [0, 0, 0], [1.28, 0.92, 0.88], 0x1e5c52);
+  // 古神章鱼巨颅 + 6 只幽绿发光邪眼 + 满面垂落触须胡须
+  pushColoredGeo(cthulhuBodyParts, new THREE.SphereGeometry(5.6, 14, 10), [0, 24.5, 1.4], [-0.15, 0, 0], [0.95, 1.24, 1.08], 0x22685c);
+  for (const sx of [-1, 1]) {
+    for (let e = 0; e < 3; e += 1) {
+      pushColoredGeo(
+        cthulhuBodyParts,
+        new THREE.SphereGeometry(0.75 - e * 0.14, 8, 6),
+        [sx * (2.1 + e * 0.95), 24.8 - e * 0.9, 6.2 - e * 0.45],
+        [0, 0, 0],
+        [1.2, 0.7, 0.8],
+        0x7efcb8,
+      );
+    }
+    // 强壮双臂
+    pushColoredGeo(cthulhuBodyParts, new THREE.CylinderGeometry(2.1, 2.7, 13.5, 9), [sx * 11.2, 14.0, 2.6], [0.35, 0, sx * -0.42], [1, 1, 1], 0x1b544b);
+    pushColoredGeo(cthulhuBodyParts, new THREE.CylinderGeometry(1.6, 2.1, 11.0, 8), [sx * 13.6, 11.2, 8.8], [1.05, sx * -0.25, sx * -0.15], [1, 1, 1], 0x216459);
+  }
+  // 面部 9 条粗大垂须触手
+  for (let f = -4; f <= 4; f += 1) {
+    const fx = f * 1.15;
+    const len = 8.5 + (4 - Math.abs(f)) * 1.4;
+    pushColoredGeo(
+      cthulhuBodyParts,
+      new THREE.ConeGeometry(0.85, len, 7),
+      [fx, 20.4 - len * 0.42, 6.2 - Math.abs(f) * 0.42],
+      [Math.PI - 0.18, 0, f * 0.09],
+      [1, 1, 1],
+      f % 2 === 0 ? 0x29786a : 0x1d5b50,
+    );
+  }
+  const cthulhuBodyMesh = new THREE.Mesh(mergeColoredBucket(cthulhuBodyParts), mythicMonsterMat);
+  cthulhuBodyMesh.name = 'azure_sea_cthulhu_body';
+  cthulhuGroup.add(cthulhuBodyMesh);
+
+  // 克苏鲁左右巨大古龙蝠翼（铰接缓慢开合呼吸）
+  const cthulhuWings: THREE.Group[] = [];
+  for (const sx of [-1, 1] as const) {
+    const wp = new THREE.Group();
+    wp.position.set(sx * 6.8, 17.5, -3.4);
+    const wParts: THREE.BufferGeometry[] = [];
+    pushColoredGeo(wParts, new THREE.CylinderGeometry(0.95, 1.35, 16.0, 7), [sx * 7.5, 5.2, -3.5], [0.22, sx * -0.35, sx * -1.15], [1, 1, 1], 0x153e38);
+    pushColoredGeo(wParts, new THREE.CylinderGeometry(0.55, 0.95, 18.0, 7), [sx * 19.5, 9.2, -6.2], [0.18, sx * -0.22, sx * -1.32], [1, 1, 1], 0x1a4c44);
+    pushColoredGeo(wParts, new THREE.BoxGeometry(15.0, 14.0, 0.45), [sx * 10.5, 4.5, -4.6], [0.15, sx * -0.28, sx * 0.22], [1, 1, 1], 0x0f332e);
+    pushColoredGeo(wParts, new THREE.BoxGeometry(13.5, 11.5, 0.38), [sx * 21.0, 6.0, -7.0], [0.12, sx * -0.35, sx * 0.14], [1, 1, 1], 0x133f39);
+    const wMesh = new THREE.Mesh(mergeColoredBucket(wParts), mythicMonsterMat);
+    wp.add(wMesh);
+    cthulhuGroup.add(wp);
+    cthulhuWings.push(wp);
+  }
+
+  const cthulhuFoam = new THREE.Mesh(new THREE.RingGeometry(9.5, 25.0, 28), mythicFoamMat);
+  cthulhuFoam.rotation.x = -Math.PI * 0.5;
+  cthulhuFoam.position.y = AZURE_SEA_SEA_LEVEL + 0.16;
+  cthulhuFoam.renderOrder = 3;
+  cthulhuGroup.add(cthulhuFoam);
+  group.add(cthulhuGroup);
+
+  // --- 3.3 利维坦（Leviathan：中央内海巨型海龙蛇怪，多段弓背破浪蜿蜒巡游，极易观察） ---
+  const leviathanGroup = new THREE.Group();
+  leviathanGroup.name = 'azure_sea_leviathan';
+  leviathanGroup.position.set(-14, 0, 48);
+
+  // 利维坦龙头段
+  const levHeadParts: THREE.BufferGeometry[] = [];
+  pushColoredGeo(levHeadParts, new THREE.CylinderGeometry(2.2, 3.1, 9.5, 10), [0, 3.6, -2.5], [Math.PI * 0.34, 0, 0], [1, 1, 1], 0x0f6b7d);
+  pushColoredGeo(levHeadParts, new THREE.BoxGeometry(4.4, 3.2, 6.2), [0, 7.6, 2.4], [0.12, 0, 0], [1, 1, 1], 0x128196);
+  pushColoredGeo(levHeadParts, new THREE.BoxGeometry(3.2, 1.9, 5.4), [0, 7.0, 6.8], [0.14, 0, 0], [1, 1, 1], 0x1999ad);
+  pushColoredGeo(levHeadParts, new THREE.BoxGeometry(2.8, 1.0, 4.8), [0, 5.4, 6.1], [0.32, 0, 0], [1, 1, 1], 0x72e6f0);
+  for (const sx of [-1, 1]) {
+    pushColoredGeo(levHeadParts, new THREE.ConeGeometry(0.62, 6.5, 6), [sx * 2.1, 10.6, 0.2], [-0.88, sx * 0.2, sx * -0.22], [1, 1, 1], 0x6ef2ff);
+    pushColoredGeo(levHeadParts, new THREE.SphereGeometry(0.62, 8, 6), [sx * 2.1, 7.9, 4.6], [0, 0, 0], [1, 1, 1], 0xffe45c);
+  }
+  // 颈背发光青蓝鳍帆
+  pushColoredGeo(levHeadParts, new THREE.ConeGeometry(1.1, 5.8, 5), [0, 9.8, -2.8], [-0.45, 0, 0], [0.28, 1, 1.6], 0x52ebff);
+  const levHeadMesh = new THREE.Mesh(mergeColoredBucket(levHeadParts), mythicMonsterMat);
+  levHeadMesh.name = 'azure_sea_leviathan_head';
+  leviathanGroup.add(levHeadMesh);
+
+  // 利维坦 3 段破浪拱起海龙躯干与尾鳍（各自随正弦波浪起伏）
+  const levCoils: THREE.Mesh[] = [];
+  for (let c = 0; c < 3; c += 1) {
+    const cParts: THREE.BufferGeometry[] = [];
+    const rPipe = 2.75 - c * 0.55;
+    // 弓形破浪躯干拱圈 + 高耸青蓝背鳍
+    pushColoredGeo(cParts, new THREE.TorusGeometry(6.8 - c * 0.9, rPipe, 9, 18, Math.PI * 1.08), [0, -1.2, 0], [0, Math.PI * 0.5, 0], [1, 1.08, 1], c % 2 === 0 ? 0x11748a : 0x188fa6);
+    for (let s = 0; s < 5; s += 1) {
+      const sa = 0.22 * Math.PI + (s / 4) * 0.56 * Math.PI;
+      const archR = 6.8 - c * 0.9 + rPipe * 0.9;
+      pushColoredGeo(
+        cParts,
+        new THREE.ConeGeometry(0.62 - c * 0.1, 3.8 - c * 0.55, 5),
+        [0, -1.2 + Math.sin(sa) * archR, Math.cos(sa) * archR],
+        [sa - Math.PI * 0.5, 0, 0],
+        [0.32, 1, 1.4],
+        0x5ceeff,
+      );
+    }
+    if (c === 2) {
+      // 尾端双叉月牙海龙尾鳍
+      pushColoredGeo(cParts, new THREE.ConeGeometry(2.6, 8.8, 5), [0, 5.2, -7.8], [-0.65, 0, 0], [0.24, 1, 1.35], 0x62f2ff);
+    }
+    const coilMesh = new THREE.Mesh(mergeColoredBucket(cParts), mythicMonsterMat);
+    coilMesh.name = `azure_sea_leviathan_coil_${c}`;
+    leviathanGroup.add(coilMesh);
+    levCoils.push(coilMesh);
+  }
+
+  const leviathanFoam = new THREE.Mesh(new THREE.RingGeometry(7.5, 19.5, 24), mythicFoamMat);
+  leviathanFoam.rotation.x = -Math.PI * 0.5;
+  leviathanFoam.position.y = AZURE_SEA_SEA_LEVEL + 0.16;
+  leviathanFoam.renderOrder = 3;
+  leviathanGroup.add(leviathanFoam);
+  group.add(leviathanGroup);
 
   // =========================================================================
   // 动态动画更新（带相机距离 LOD 降频与零临时对象分配）
@@ -485,9 +741,21 @@ export function buildAzureSeaMarineLife(): AzureSeaMarineLifeHandle {
         const j = ch.joints[s];
         const wave = Math.sin(elapsedSec * 1.85 + ch.phase - s * 0.72);
         const sway = Math.cos(elapsedSec * 1.25 + ch.phase * 1.3 - s * 0.55);
-        j.rotation.z = (s === 0 ? baseLift : -0.18 + wave * (0.28 + s * 0.07));
+        j.rotation.z = s === 0 ? baseLift : -0.18 + wave * (0.28 + s * 0.07);
         j.rotation.y = sway * (0.14 + s * 0.04);
       }
+    }
+    octopusGroup.updateMatrixWorld(true);
+    _octoInvRoot.copy(octopusGroup.matrixWorld).invert();
+    for (let t = 0; t < tentacleChains.length; t += 1) {
+      const joints = tentacleChains[t].joints;
+      for (let s = 0; s < segCount; s += 1) {
+        _octoSegLocal.multiplyMatrices(_octoInvRoot, joints[s].matrixWorld);
+        tentacleSegInsts[s].setMatrixAt(t, _octoSegLocal);
+      }
+    }
+    for (let s = 0; s < segCount; s += 1) {
+      tentacleSegInsts[s].instanceMatrix.needsUpdate = true;
     }
 
     // 章鱼浮出水面水花扰动环
@@ -498,14 +766,69 @@ export function buildAzureSeaMarineLife(): AzureSeaMarineLifeHandle {
     octoFoamMat.opacity = foamVis * 0.56;
   };
 
+  const updateMythicSeaMonsters = (elapsedSec: number): void => {
+    // 1. 克拉肯：深海起伏浮沉 + 触手冠缓慢旋涌翻腾
+    const krakenBob = -1.8 + Math.sin(elapsedSec * 0.46) * 2.4;
+    krakenGroup.position.set(
+      -68 + Math.cos(elapsedSec * 0.12) * 5.0,
+      krakenBob,
+      -138 + Math.sin(elapsedSec * 0.11) * 5.0,
+    );
+    krakenBodyMesh.rotation.y = Math.sin(elapsedSec * 0.24) * 0.25;
+    krakenBodyMesh.rotation.z = Math.sin(elapsedSec * 0.52) * 0.06;
+    krakenTentacleCrown.rotation.y = elapsedSec * 0.18;
+    krakenTentacleCrown.position.y = Math.sin(elapsedSec * 1.15) * 1.1;
+    const kfScale = 0.92 + Math.sin(elapsedSec * 1.35) * 0.1;
+    krakenFoam.position.y = AZURE_SEA_SEA_LEVEL + 0.16 - krakenBob;
+    krakenFoam.scale.set(kfScale, kfScale, 1);
+
+    // 2. 克苏鲁：巍然矗立于深海微沉呼吸 + 巨大蝠翼缓慢开合威慑
+    const cthBob = -2.2 + Math.sin(elapsedSec * 0.36 + 1.2) * 1.65;
+    cthulhuGroup.position.y = cthBob;
+    cthulhuBodyMesh.rotation.z = Math.sin(elapsedSec * 0.32) * 0.035;
+    const wingSpread = 0.12 + Math.sin(elapsedSec * 0.62) * 0.22;
+    cthulhuWings[0].rotation.y = wingSpread;
+    cthulhuWings[1].rotation.y = -wingSpread;
+    cthulhuWings[0].rotation.z = Math.sin(elapsedSec * 0.62) * 0.08;
+    cthulhuWings[1].rotation.z = -Math.sin(elapsedSec * 0.62) * 0.08;
+    cthulhuFoam.position.y = AZURE_SEA_SEA_LEVEL + 0.16 - cthBob;
+
+    // 3. 利维坦：中央内海椭圆缓缓游弋 + 龙头昂首与 3 段蛇身拱背依次波浪翻涌
+    const levAng = elapsedSec * 0.14;
+    const lx = -14 + Math.cos(levAng) * 14.0;
+    const lz = 48 + Math.sin(levAng) * 11.5;
+    const lvx = -Math.sin(levAng) * 14.0;
+    const lvz = Math.cos(levAng) * 11.5;
+    leviathanGroup.position.set(lx, 0, lz);
+    leviathanGroup.rotation.y = Math.atan2(lvx, lvz);
+    levHeadMesh.position.set(0, Math.sin(elapsedSec * 1.25) * 1.65, 11.5);
+    levHeadMesh.rotation.x = Math.cos(elapsedSec * 1.25) * 0.14;
+    levHeadMesh.rotation.y = Math.sin(elapsedSec * 0.85) * 0.18;
+    for (let c = 0; c < levCoils.length; c += 1) {
+      const phase = elapsedSec * 1.45 - (c + 1) * 1.15;
+      levCoils[c].position.set(
+        Math.sin(phase * 0.6) * (1.2 + c * 0.45),
+        -0.4 + Math.sin(phase) * 2.1,
+        -c * 13.2,
+      );
+      levCoils[c].rotation.z = Math.cos(phase * 0.6) * 0.09;
+    }
+    const lfScale = 0.92 + Math.sin(elapsedSec * 1.8) * 0.12;
+    leviathanFoam.scale.set(lfScale, lfScale, 1);
+  };
+
   // 初始化首帧姿态（确保一进场景即位于真实海洋轨迹上）
   updateWhalePose(6.5);
   updateOctopusPose(8.0);
+  updateMythicSeaMonsters(0);
 
   return {
     group,
     whaleGroup,
     octopusGroup,
+    krakenGroup,
+    cthulhuGroup,
+    leviathanGroup,
     update(dtSec: number, elapsedSec: number, cameraPos?: THREE.Vector3) {
       let whaleInterval = 0;
       let octoInterval = 0;
@@ -527,6 +850,8 @@ export function buildAzureSeaMarineLife(): AzureSeaMarineLifeHandle {
         octoAccum = 0;
         updateOctopusPose(elapsedSec);
       }
+
+      updateMythicSeaMonsters(elapsedSec);
     },
     applyQuality(preset: QualityPreset) {
       mistEnabled = preset.maxParticles >= 40;
@@ -536,7 +861,13 @@ export function buildAzureSeaMarineLife(): AzureSeaMarineLifeHandle {
         if ((o as THREE.Mesh).isMesh) o.castShadow = cast;
       });
       octopusGroup.traverse((o) => {
-        if ((o as THREE.Mesh).isMesh) o.castShadow = cast;
+        if ((o as THREE.Mesh).isMesh) {
+          o.castShadow =
+            cast &&
+            (!o.name.startsWith('azure_sea_octopus_tentacle_seg_') ||
+              o.name.endsWith('_0') ||
+              o.name.endsWith('_1'));
+        }
       });
     },
     getWhaleWorldPosition() {

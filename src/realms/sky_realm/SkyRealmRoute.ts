@@ -15,7 +15,7 @@ export const SKY_REALM_WORLD_BOUNDS = {
 export const SKY_REALM_SPAWN: Vec3Tuple = { x: 0, y: 2.0, z: 162 };
 export const SKY_REALM_LAKE_CENTER: Vec3Tuple = { x: 96, y: SKY_REALM_LAKE_WATER_Y, z: -38 };
 export const SKY_REALM_GAZEBO_POS: Vec3Tuple = { x: 86, y: 30.0, z: -19 };
-export const SKY_REALM_PORTAL_POS: Vec3Tuple = { x: 0, y: 51.5, z: -254.5 };
+export const SKY_REALM_PORTAL_POS: Vec3Tuple = { x: 0, y: 51.5, z: -243.5 };
 
 export const SKY_REALM_BOSS_ARENA = {
   name: '天空神殿圣环广场',

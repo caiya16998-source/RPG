@@ -166,7 +166,7 @@ export function ConceptArtCenter({ onBackToGame, onOpenDesignDocs }: ConceptArtC
                 </span>
               </div>
               <p className="hidden sm:block text-xs text-slate-500">
-                全十境正式图鉴 · 实时关联 S01–S09 已实装怪物/首领数值与 S10 神殿守护神像（已归档 {catalog.totals.totalArtSheets} 张视觉资产）
+                全十境正式图鉴 · 实时关联 S01–S10 全部已实装怪物与首领数值（已归档 {catalog.totals.totalArtSheets} 张视觉资产）
               </p>
             </div>
           </div>
@@ -224,13 +224,13 @@ export function ConceptArtCenter({ onBackToGame, onOpenDesignDocs }: ConceptArtC
             <div className="space-y-2 max-w-2xl">
               <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700">
                 <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                实时同步 S01–S09 全部 {catalog.totals.implementedEntries} 个实装怪物/首领 + S10 天空神殿图鉴档案
+                实时同步 S01–S10 全部 {catalog.totals.implementedEntries} 个实装怪物与十境首领档案
               </div>
               <h2 className="text-xl sm:text-2xl font-bold text-slate-900">
                 全十境共收录 {catalog.totals.total} 个角色，已配图 {catalog.totals.completed} 个（{catalog.totals.totalArtSheets} 张原画资产）
               </h2>
               <p className="text-sm leading-relaxed text-slate-600">
-                <strong>S06–S10</strong> 全部 37 个后期角色达成 <strong>100% 概念图覆盖</strong>；已实装后期四境 <strong>S06 冰冠堡垒</strong>、<strong>S07 碧海群岛</strong>、<strong>S08 星沙圣域</strong>与 <strong>S09 天空之境</strong>（32/32 角色 · 100 张资产）已全部达成全套满配，<strong>S10 天空神殿</strong>已完成 5/5 概念图及终局首领四件套。
+                <strong>S06–S10</strong> 全部 37 个后期角色达成 <strong>100% 图鉴覆盖</strong>（108 张资产，含 S10 四大精英与三阶终局首领「星穹神殿圣主」）；<strong>S01–S03</strong> 完整保留原有 17 张初版设定图，剩余 <strong>{catalog.totals.pending}</strong> 个 S02–S05 角色待严格沿用游戏内实际 3D 形象统一归档。
               </p>
             </div>
 
@@ -298,7 +298,10 @@ export function ConceptArtCenter({ onBackToGame, onOpenDesignDocs }: ConceptArtC
                 {catalog.totals.completed}
               </div>
               <div className="mt-0.5 text-[11px] text-emerald-700/80">
-                S01(5) + S06(8) + S07(8) + S08(8) + S09(8) + S10(5)
+                {catalog.scenes
+                  .filter((s) => s.completed > 0)
+                  .map((s) => `${s.sceneCode}(${s.completed})`)
+                  .join(' + ')}
               </div>
             </div>
             <div className="rounded-xl border border-sky-100 bg-sky-50/70 p-3.5">
@@ -307,7 +310,7 @@ export function ConceptArtCenter({ onBackToGame, onOpenDesignDocs }: ConceptArtC
                 {catalog.totals.implementedEntries}
               </div>
               <div className="mt-0.5 text-[11px] text-sky-700/80">
-                S01–S09 全部怪物与 9 只首领
+                S01–S10 全部怪物与 10 位区域首领
               </div>
             </div>
             <div className="rounded-xl border border-amber-100 bg-amber-50/70 p-3.5">
@@ -481,6 +484,7 @@ export function ConceptArtCenter({ onBackToGame, onOpenDesignDocs }: ConceptArtC
                         src={entry.imageUrl}
                         alt={`${entry.code} ${entry.name} 视觉设定图`}
                         loading="lazy"
+                        decoding="async"
                         referrerPolicy="no-referrer"
                         className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                       />
@@ -595,7 +599,7 @@ export function ConceptArtCenter({ onBackToGame, onOpenDesignDocs }: ConceptArtC
                 S06–S10 后期区域实装与图鉴关联总览
               </h2>
               <p className="mt-1 text-xs text-slate-500">
-                S06–S09 已全部实装普通怪、递增精英怪与三阶段区域首领并直接绑定图鉴；S10 天空神殿已录入 4 尊守护神像与最终首领档案。点击任意卡片可筛选查看该场景图鉴。
+                S06–S10 已全部实装普通怪、高阶精英与三阶段区域首领并直接绑定图鉴（S10 同步关联 4 尊圣域守护巨像与三阶终局首领「星穹神殿圣主」）。点击任意卡片可筛选查看该场景图鉴。
               </p>
             </div>
           </div>

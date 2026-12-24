@@ -2,7 +2,23 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { REGION_COSTUMES, getHeroLevelEntry } from '../src/data/hero.data.ts';
+import { HERO_SKILLS, REGION_COSTUMES, getHeroLevelEntry } from '../src/data/hero.data.ts';
+import { S01_V2_ENEMY_DEFINITIONS } from '../src/data/enemies.data.ts';
+import { S02_ENEMY_DEFINITIONS } from '../src/data/s02Enemies.data.ts';
+import { S03_ENEMY_DEFINITIONS } from '../src/data/s03Enemies.data.ts';
+import { S04_ENEMY_DEFINITIONS } from '../src/data/s04Enemies.data.ts';
+import { S05_ENEMY_DEFINITIONS } from '../src/data/s05Enemies.data.ts';
+import { LATE_REALM_ROSTERS } from '../src/data/s06_09Enemies.data.ts';
+import { DEEP_LAKE_CROC_CONFIG } from '../src/game/boss/BossTypes.ts';
+import { S02_WATER_WYRM_CONFIG } from '../src/game/boss/S02WaterWyrm.ts';
+import { S03_TREANT_CONFIG } from '../src/game/boss/S03Treant.ts';
+import { S04_DRAKE_CONFIG } from '../src/game/boss/S04Drake.ts';
+import { S05_YETI_CONFIG } from '../src/game/boss/S05Yeti.ts';
+import { S01_V2_ROSTER } from '../src/game/enemies/s01RosterV2.ts';
+import { S02_ROSTER } from '../src/game/enemies/s02Roster.ts';
+import { S03_ROSTER } from '../src/game/enemies/s03Roster.ts';
+import { S04_ROSTER } from '../src/game/enemies/s04Roster.ts';
+import { S05_ROSTER } from '../src/game/enemies/s05Roster.ts';
 import {
   EQUIPMENT_BY_ID,
   EQUIPMENT_CATALOG,
@@ -209,7 +225,8 @@ describe('13-Item Optimization, S10 Sky Temple Combat & New Game+ Suite', () => 
     expect(ngSnap.campaignClears).toBe(1);
     expect(ngSnap.maxLevel).toBe(getNgPlusMaxLevel(1));
     expect(ngSnap.maxLevel).toBe(100);
-    expect(getNgPlusSkillMaxRankBonus(1)).toBe(4);
+    expect(getNgPlusSkillMaxRankBonus(1)).toBe(0);
+    expect(getNgPlusSkillMaxRankBonus(2)).toBe(10);
     expect(ngSnap.level).toBe(preLevel);
     expect(ngSnap.gold).toBe(preGold);
     expect(ngSnap.equipmentBag.length).toBe(preBagCount);
@@ -487,5 +504,268 @@ describe('13-Item Optimization, S10 Sky Temple Combat & New Game+ Suite', () => 
       prevP3 = p3;
     }
   });
+
+  it('二周目 100 级（99 技能点）技能上限：技能 1–4 满级 Lv.20，技能 5 星辉暴击终结满级 Lv.24，坚毅减伤上限 90%', () => {
+    const byId = Object.fromEntries(HERO_SKILLS.map((s) => [s.id, s]));
+    expect(byId.skill_shield_bash.maxRank).toBe(20);
+    expect(byId.skill_azure_thrust.maxRank).toBe(20);
+    expect(byId.skill_fortitude.maxRank).toBe(20);
+    expect(byId.skill_berserk.maxRank).toBe(20);
+    expect(byId.skill_dreamlight_finisher.maxRank).toBe(24);
+
+    // 5 个技能初始均为 Lv.1，满级共需 (20-1)*4 + (24-1) = 76 + 23 = 99 技能点（与 Lv.100 恰好一致）
+    const totalPointsToMaxAll = HERO_SKILLS.reduce((sum, s) => sum + (s.maxRank - 1), 0);
+    expect(totalPointsToMaxAll).toBe(99);
+
+    const store = new HeroProfileStore(null);
+    store.recordCampaignClear();
+    store.startNewGamePlus();
+
+    // 升级至 Lv.100（获得 99 点技能点）
+    let guard = 0;
+    while (store.getSnapshot().level < 100 && guard < 200) {
+      store.grantXp(500000);
+      guard += 1;
+    }
+    expect(store.getSnapshot().level).toBe(100);
+    expect(store.getSnapshot().skillPoints).toBe(99);
+
+    // 逐级点满全部 5 个技能：技能 1–4 到 20，技能 5 到 24，消耗恰好 99 点
+    for (const sk of HERO_SKILLS) {
+      for (let r = 2; r <= sk.maxRank; r += 1) {
+        const res = store.upgradeSkill(sk.id as Parameters<typeof store.upgradeSkill>[0]);
+        expect(res.ok, `upgrade ${sk.id} to Lv.${r}`).toBe(true);
+      }
+    }
+
+    const maxedSnap = store.getSnapshot();
+    expect(maxedSnap.skillPoints).toBe(0);
+    expect(maxedSnap.spentSkillPoints).toBe(99);
+
+    const fortitude = maxedSnap.skills.find((s) => s.id === 'skill_fortitude')!;
+    expect(fortitude.rank).toBe(20);
+    expect(fortitude.maxRank).toBe(20);
+    expect(fortitude.buffValue).toBeCloseTo(0.9, 4);
+    expect(fortitude.cooldownSec).toBe(63);
+
+    const finisher = maxedSnap.skills.find((s) => s.id === 'skill_dreamlight_finisher')!;
+    expect(finisher.rank).toBe(24);
+    expect(finisher.maxRank).toBe(24);
+    expect(finisher.damageMultiplier).toBeCloseTo(7.4, 2);
+  });
+
+  it('二周目普通/精英怪与 BOSS 血量、防御、伤害平滑衔接一周目终章并严格单调递增，且 CombatController 独立应用 BOSS 倍率', () => {
+    const realmOrder = DREAMLAND_REALMS.map((r) => r.id);
+    const resolveRoster = (r: (typeof realmOrder)[number]): Array<{ tier: string; maxHp: number; defense: number; attack: number }> => {
+      if (r === 'lake_secret') return S01_V2_ROSTER.map((e) => ({ ...e, ...S01_V2_ENEMY_DEFINITIONS[e.speciesId] }));
+      if (r === 'whisper_meadow') return S02_ROSTER.map((e) => ({ ...e, ...S02_ENEMY_DEFINITIONS[e.speciesId] }));
+      if (r === 'crystal_grove') return S03_ROSTER.map((e) => ({ ...e, ...S03_ENEMY_DEFINITIONS[e.speciesId] }));
+      if (r === 'amber_canyon') return S04_ROSTER.map((e) => ({ ...e, ...S04_ENEMY_DEFINITIONS[e.speciesId] }));
+      if (r === 'frost_mirror') return S05_ROSTER.map((e) => ({ ...e, ...S05_ENEMY_DEFINITIONS[e.speciesId] }));
+      if (r === 'cloud_terrace') return S10_SKY_TEMPLE_ROSTER.map((e) => ({ ...e, ...S10_MONSTER_SPECIES[e.speciesId] }));
+      return LATE_REALM_ROSTERS[r].map((e) => ({ ...e, ...LATE_MONSTER_SPECIES[e.speciesId] }));
+    };
+    const getBoss = (r: (typeof realmOrder)[number]) => {
+      if (r === 'lake_secret') return DEEP_LAKE_CROC_CONFIG;
+      if (r === 'whisper_meadow') return S02_WATER_WYRM_CONFIG;
+      if (r === 'crystal_grove') return S03_TREANT_CONFIG;
+      if (r === 'amber_canyon') return S04_DRAKE_CONFIG;
+      if (r === 'frost_mirror') return S05_YETI_CONFIG;
+      if (r === 'cloud_terrace') return S10_BOSS_STAGES[2].bossConfig;
+      return LATE_REALM_BOSS_CONFIGS[r];
+    };
+    const avg = (arr: number[]) => arr.reduce((s, v) => s + v, 0) / arr.length;
+
+    // 一周目终章基线：S09 普通怪、S10 精英怪、S10 三阶圣主 BOSS
+    const ng0S09Norms = resolveRoster('sky_realm').filter((e) => e.tier === 'normal');
+    const ng0S09Scale = getRealmIncomingAttackScale('sky_realm');
+    let prevNormHp = avg(ng0S09Norms.map((e) => e.maxHp));
+    let prevNormDef = avg(ng0S09Norms.map((e) => e.defense));
+    let prevNormAtk = avg(ng0S09Norms.map((e) => e.attack)) * ng0S09Scale;
+
+    const ng0S10Elites = resolveRoster('cloud_terrace').filter((e) => e.tier === 'elite');
+    const ng0S10Scale = getRealmIncomingAttackScale('cloud_terrace');
+    let prevEliteHp = avg(ng0S10Elites.map((e) => e.maxHp));
+    let prevEliteDef = avg(ng0S10Elites.map((e) => e.defense));
+    let prevEliteAtk = avg(ng0S10Elites.map((e) => e.attack)) * ng0S10Scale;
+
+    const ng0S10Boss = S10_BOSS_STAGES[2].bossConfig;
+    let prevBossHp = ng0S10Boss.maxHp;
+    let prevBossDef = ng0S10Boss.defense;
+    let prevBossAtk = ng0S10Boss.attack * ng0S10Scale;
+
+    for (const r of realmOrder) {
+      const m = getNgPlusMultipliers(r, 1);
+      const scale = getRealmIncomingAttackScale(r);
+      const list = resolveRoster(r);
+      const norms = list.filter((e) => e.tier === 'normal');
+      const elts = list.filter((e) => e.tier === 'elite');
+
+      if (norms.length > 0) {
+        const nHp = avg(norms.map((e) => e.maxHp)) * m.hpMult;
+        const nDef = avg(norms.map((e) => e.defense)) * m.defMult;
+        const nAtk = avg(norms.map((e) => e.attack)) * scale * m.atkMult;
+        expect(nHp, `NG1 ${r} normal HP > prev`).toBeGreaterThan(prevNormHp);
+        expect(nDef, `NG1 ${r} normal Def > prev`).toBeGreaterThan(prevNormDef);
+        expect(nAtk, `NG1 ${r} normal ScaledAtk > prev`).toBeGreaterThan(prevNormAtk);
+        prevNormHp = nHp;
+        prevNormDef = nDef;
+        prevNormAtk = nAtk;
+      }
+
+      const eHp = avg(elts.map((e) => e.maxHp)) * m.hpMult;
+      const eDef = avg(elts.map((e) => e.defense)) * m.defMult;
+      const eAtk = avg(elts.map((e) => e.attack)) * scale * m.atkMult;
+      expect(eHp, `NG1 ${r} elite HP > prev`).toBeGreaterThan(prevEliteHp);
+      expect(eDef, `NG1 ${r} elite Def > prev`).toBeGreaterThan(prevEliteDef);
+      expect(eAtk, `NG1 ${r} elite ScaledAtk > prev`).toBeGreaterThan(prevEliteAtk);
+      prevEliteHp = eHp;
+      prevEliteDef = eDef;
+      prevEliteAtk = eAtk;
+
+      if (r === 'cloud_terrace') {
+        for (const st of S10_BOSS_STAGES) {
+          const bHp = st.bossConfig.maxHp * m.bossHpMult;
+          const bDef = st.bossConfig.defense * m.bossDefMult;
+          const bAtk = st.bossConfig.attack * scale * m.bossAtkMult;
+          expect(bHp, `NG1 S10 st${st.stage} boss HP > prev`).toBeGreaterThan(prevBossHp);
+          expect(bDef, `NG1 S10 st${st.stage} boss Def > prev`).toBeGreaterThan(prevBossDef);
+          expect(bAtk, `NG1 S10 st${st.stage} boss ScaledAtk > prev`).toBeGreaterThan(prevBossAtk);
+          prevBossHp = bHp;
+          prevBossDef = bDef;
+          prevBossAtk = bAtk;
+        }
+      } else {
+        const b = getBoss(r);
+        const bHp = b.maxHp * m.bossHpMult;
+        const bDef = b.defense * m.bossDefMult;
+        const bAtk = b.attack * scale * m.bossAtkMult;
+        expect(bHp, `NG1 ${r} boss HP > prev`).toBeGreaterThan(prevBossHp);
+        expect(bDef, `NG1 ${r} boss Def > prev`).toBeGreaterThan(prevBossDef);
+        expect(bAtk, `NG1 ${r} boss ScaledAtk > prev`).toBeGreaterThan(prevBossAtk);
+        prevBossHp = bHp;
+        prevBossDef = bDef;
+        prevBossAtk = bAtk;
+      }
+    }
+
+    // 校验 CombatController 对 tier='boss' 与非 boss 目标分别应用独立血/防/来袭伤害倍率
+    const lakeNg1 = getNgPlusMultipliers('lake_secret', 1);
+    const combat = new CombatController();
+    combat.setHeroStats({ maxHp: 50000, attack: 500, defense: 100, critRate: 0.2 }, { healToFull: true });
+    combat.setEnemyDifficultyScale(lakeNg1.hpMult, lakeNg1.defMult, lakeNg1.bossHpMult, lakeNg1.bossDefMult);
+    combat.setIncomingDamageScale(lakeNg1.atkMult, lakeNg1.bossAtkMult);
+
+    let mobHp = 100;
+    let mobDef = 10;
+    let bossHp = 100;
+    let bossDef = 10;
+    const makeTarget = (id: string, tier: 'elite' | 'boss', onScale: (h: number, d: number) => void): CombatTarget => ({
+      id,
+      name: id,
+      tier,
+      isTemporaryTestTarget: true,
+      position: { x: 0, y: 0, z: 0 },
+      maxHp: 100,
+      defense: 10,
+      hitRadius: 1,
+      hitHeight: 1.5,
+      getHp: () => 100,
+      isAlive: () => true,
+      applyDamage: () => {},
+      applyDifficultyScale: onScale,
+      reset: () => {},
+      update: () => {},
+      dispose: () => {},
+      getSnapshot: () => ({
+        id,
+        name: id,
+        hp: 100,
+        maxHp: 100,
+        defeated: false,
+        position: { x: 0, y: 0, z: 0 },
+        lastDamage: 0,
+        isTemporaryTestTarget: true,
+      }),
+    });
+    combat.registerTarget(makeTarget('test_mob', 'elite', (h, d) => { mobHp = Math.round(100 * h); mobDef = Math.round(10 * d); }));
+    combat.registerTarget(makeTarget('test_boss', 'boss', (h, d) => { bossHp = Math.round(100 * h); bossDef = Math.round(10 * d); }));
+
+    expect(mobHp).toBe(Math.round(100 * lakeNg1.hpMult));
+    expect(mobDef).toBe(Math.round(10 * lakeNg1.defMult));
+    expect(bossHp).toBe(Math.round(100 * lakeNg1.bossHpMult));
+    expect(bossDef).toBe(Math.round(10 * lakeNg1.bossDefMult));
+
+    const mobHit = combat.receiveIncomingAttack({ attackerId: 'test_mob', attackerPosition: { x: 0, y: 0, z: 2 }, baseDamage: 10 }, { x: 0, y: 0, z: 0 }, 0);
+    const bossHit = combat.receiveIncomingAttack({ attackerId: 'test_boss', attackerPosition: { x: 0, y: 0, z: 2 }, baseDamage: 10 }, { x: 0, y: 0, z: 0 }, 0);
+    expect(bossHit.finalDamage).toBeGreaterThan(mobHit.finalDamage * 4);
+  });
+
+  it('二周目全 6 部位装备属性无缝衔接一周目 S10 并严格递增（每境商店武器超越上境 BOSS 武器，三周目继续递增）', () => {
+    const realmOrder = DREAMLAND_REALMS.map((r) => r.id);
+    const slots = ['helmet', 'armor', 'boots', 'shield'] as const;
+
+    // 一周目 S10 终章装备基线
+    const ng0S10Items = EQUIPMENT_CATALOG.filter((it) => it.realmId === 'cloud_terrace');
+    const ng0S10BossWpn = ng0S10Items.find((it) => it.slot === 'weapon' && it.quality === 'legendary')!;
+    const ng0S10Acc = ng0S10Items.find((it) => it.slot === 'accessory')!;
+    let prevBossWpnAtk = ng0S10BossWpn.stats.attack!;
+    let prevAccAtk = ng0S10Acc.stats.attack!;
+    let prevAccDef = ng0S10Acc.stats.defense!;
+    let prevAccHp = ng0S10Acc.stats.maxHp!;
+    const prevArmorDef: Record<string, number> = {};
+    const prevArmorHp: Record<string, number> = {};
+    for (const s of slots) {
+      const piece = ng0S10Items.find((it) => it.slot === s)!;
+      prevArmorDef[s] = piece.stats.defense!;
+      prevArmorHp[s] = piece.stats.maxHp!;
+    }
+
+    for (const cycle of [1, 2]) {
+      for (const r of realmOrder) {
+        const ngItems = EQUIPMENT_CATALOG.filter((it) => it.realmId === r).map(
+          (it) => resolveEquipmentDefinition(it.id, cycle)!,
+        );
+        const wpns = ngItems
+          .filter((it) => it.slot === 'weapon')
+          .sort((a, b) => (a.stats.attack ?? 0) - (b.stats.attack ?? 0));
+        // 同境武器按品质严格递增
+        for (let i = 1; i < wpns.length; i += 1) {
+          expect(wpns[i].stats.attack!, `NG${cycle} ${r} wpn quality order`).toBeGreaterThan(
+            wpns[i - 1].stats.attack!,
+          );
+        }
+        const bestShopWpn = wpns[wpns.length - 2];
+        const bossWpn = wpns[wpns.length - 1];
+        expect(bestShopWpn.stats.attack!, `NG${cycle} ${r} shop wpn > prev boss wpn`).toBeGreaterThan(
+          prevBossWpnAtk,
+        );
+        expect(bossWpn.stats.attack!, `NG${cycle} ${r} boss wpn > shop wpn`).toBeGreaterThan(
+          bestShopWpn.stats.attack!,
+        );
+        prevBossWpnAtk = bossWpn.stats.attack!;
+
+        const acc = ngItems.find((it) => it.slot === 'accessory')!;
+        expect(acc.stats.attack!, `NG${cycle} ${r} acc atk > prev`).toBeGreaterThan(prevAccAtk);
+        expect(acc.stats.defense!, `NG${cycle} ${r} acc def > prev`).toBeGreaterThan(prevAccDef);
+        expect(acc.stats.maxHp!, `NG${cycle} ${r} acc hp > prev`).toBeGreaterThan(prevAccHp);
+        prevAccAtk = acc.stats.attack!;
+        prevAccDef = acc.stats.defense!;
+        prevAccHp = acc.stats.maxHp!;
+
+        for (const s of slots) {
+          const candidates = ngItems
+            .filter((it) => it.slot === s)
+            .sort((a, b) => (a.stats.defense ?? 0) - (b.stats.defense ?? 0));
+          const best = candidates[candidates.length - 1];
+          expect(best.stats.defense!, `NG${cycle} ${r} ${s} def > prev`).toBeGreaterThan(prevArmorDef[s]);
+          expect(best.stats.maxHp!, `NG${cycle} ${r} ${s} hp > prev`).toBeGreaterThan(prevArmorHp[s]);
+          prevArmorDef[s] = best.stats.defense!;
+          prevArmorHp[s] = best.stats.maxHp!;
+        }
+      }
+    }
+  });
 });
+
 

@@ -245,12 +245,15 @@ function disposeMeshResources(root: THREE.Object3D, skipMaterials?: Set<THREE.Ma
  */
 function buildBoneDragonEntity(shared: {
   iceRockMat: THREE.MeshStandardMaterial;
+  carvedStoneMat: THREE.MeshStandardMaterial;
   boneMat: THREE.MeshStandardMaterial;
   crystalMat: THREE.MeshStandardMaterial;
   membraneMat: THREE.MeshStandardMaterial;
   soulGlowMat: THREE.MeshStandardMaterial;
 }): IceKingdomLandmarkEntity {
   const spec = ICE_KINGDOM_LAKESIDE_DRAGON;
+  const STATUE_SCALE = 5.0;
+  const STONE_PEDESTAL_TOP_Y = 5.2;
   const root = new THREE.Group();
   root.name = spec.id;
   root.position.set(spec.position.x, spec.position.y, spec.position.z);
@@ -260,31 +263,53 @@ function buildBoneDragonEntity(shared: {
     glbPath: spec.glbPath,
     replaceableByGlb: true,
     modelSource: 'procedural',
+    visualScale: STATUE_SCALE,
   };
 
-  // --- A. 冰岩碎晶底座 (接地 skirt 至 -0.55m 杜绝任何坡面悬空) ---
+  // --- A. 宏伟雕刻石头底座 + 顶层冰岩碎晶装饰 (深埋 skirt 至 -4.5m，绝不悬空，纯视觉不扩大碰撞) ---
   const pedestalGroup = new THREE.Group();
   pedestalGroup.name = `${spec.id}_pedestal`;
+  const stoneParts: THREE.BufferGeometry[] = [];
   const rockParts: THREE.BufferGeometry[] = [];
   const daisCrystalParts: THREE.BufferGeometry[] = [];
 
-  pushPart(rockParts, new THREE.CylinderGeometry(5.6, 6.7, 0.95, 10, 2), [0, -0.1, 0.2], [0, 0.2, 0], [1.02, 1, 1.18], '#A6CCE4');
-  pushPart(rockParts, new THREE.CylinderGeometry(4.4, 5.2, 0.55, 9, 1), [0, 0.42, 0.2], [0, -0.15, 0], [1.0, 1, 1.16], '#C9E4F6');
+  // 三层台阶式雕刻花岗岩巨型底座（底宽 ~40m 稳托 5 倍冰骨龙爪部与尾躯）
+  pushPart(stoneParts, new THREE.CylinderGeometry(19.5, 22.5, 6.2, 8, 2), [0, -1.4, 0.6], [0, Math.PI / 8, 0], [1.05, 1, 1.18], '#737F8D');
+  pushPart(stoneParts, new THREE.CylinderGeometry(17.2, 18.8, 2.2, 8, 2), [0, 2.6, 0.6], [0, Math.PI / 8, 0], [1.04, 1, 1.16], '#8794A3');
+  pushPart(stoneParts, new THREE.CylinderGeometry(15.6, 16.6, 1.5, 8, 1), [0, 4.45, 0.6], [0, Math.PI / 8, 0], [1.02, 1, 1.14], '#9CA8B6');
+  // 顶缘石雕檐口与八角石墩扶壁
+  pushPart(stoneParts, new THREE.TorusGeometry(16.2, 0.45, 6, 16), [0, 5.15, 0.6], [Math.PI / 2, 0, 0], [1.03, 1.15, 1], '#A9B5C2');
+  for (let i = 0; i < 8; i += 1) {
+    const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+    const px = Math.cos(a) * 18.6;
+    const pz = Math.sin(a) * 20.6 + 0.6;
+    pushPart(stoneParts, new THREE.BoxGeometry(2.6, 6.4, 2.6), [px, 1.6, pz], [0, -a, 0], [1, 1, 1], '#6C7886');
+    pushPart(stoneParts, new THREE.BoxGeometry(3.1, 0.9, 3.1), [px, 5.0, pz], [0, -a, 0], [1, 1, 1], '#9AA7B5');
+  }
+
+  // 石座顶部覆冰岩盘与环绕寒冰晶簇
+  pushPart(rockParts, new THREE.CylinderGeometry(14.0, 15.2, 0.95, 10, 2), [0, STONE_PEDESTAL_TOP_Y + 0.15, 0.6], [0, 0.2, 0], [1.02, 1, 1.14], '#A6CCE4');
+  pushPart(rockParts, new THREE.CylinderGeometry(12.2, 13.4, 0.55, 9, 1), [0, STONE_PEDESTAL_TOP_Y + 0.62, 0.6], [0, -0.15, 0], [1.0, 1, 1.12], '#C9E4F6');
 
   for (let i = 0; i < 14; i += 1) {
     const a = (i / 14) * Math.PI * 2;
-    const rx = Math.cos(a) * (4.9 + (i % 3) * 0.48);
-    const rz = Math.sin(a) * (5.6 + (i % 2) * 0.55) + 0.2;
-    const h = 1.1 + (i % 4) * 0.55;
+    const rx = Math.cos(a) * (13.4 + (i % 3) * 0.95);
+    const rz = Math.sin(a) * (15.2 + (i % 2) * 1.1) + 0.6;
+    const h = 3.2 + (i % 4) * 1.55;
     pushPart(
       daisCrystalParts,
-      new THREE.ConeGeometry(0.42 + (i % 3) * 0.14, h, 5),
-      [rx, 0.25 + h * 0.36, rz],
+      new THREE.ConeGeometry(0.95 + (i % 3) * 0.32, h, 5),
+      [rx, STONE_PEDESTAL_TOP_Y + 0.4 + h * 0.36, rz],
       [Math.sin(a) * 0.26, a, -Math.cos(a) * 0.26],
       [1, 1, 1],
       i % 2 === 0 ? '#78D0F5' : '#A9E8FF',
     );
   }
+  const pedestalStoneMesh = new THREE.Mesh(mergeBucket(stoneParts, true), shared.carvedStoneMat);
+  pedestalStoneMesh.name = `${spec.id}_stone_pedestal`;
+  pedestalStoneMesh.castShadow = true;
+  pedestalStoneMesh.receiveShadow = true;
+
   const pedestalRockMesh = new THREE.Mesh(mergeBucket(rockParts, true), shared.iceRockMat);
   pedestalRockMesh.name = `${spec.id}_rock_dais`;
   pedestalRockMesh.castShadow = true;
@@ -294,12 +319,14 @@ function buildBoneDragonEntity(shared: {
   pedestalCrystalMesh.name = `${spec.id}_dais_crystals`;
   pedestalCrystalMesh.castShadow = true;
   pedestalCrystalMesh.receiveShadow = true;
-  pedestalGroup.add(pedestalRockMesh, pedestalCrystalMesh);
+  pedestalGroup.add(pedestalStoneMesh, pedestalRockMesh, pedestalCrystalMesh);
   root.add(pedestalGroup);
 
-  // --- B. 模型槽位 ---
+  // --- B. 模型槽位（5 倍宏伟巨像尺度，稳踏于石头底座台面） ---
   const modelSlot = new THREE.Group();
   modelSlot.name = `${spec.id}_model_slot`;
+  modelSlot.position.y = STONE_PEDESTAL_TOP_Y;
+  modelSlot.scale.setScalar(STATUE_SCALE);
   root.add(modelSlot);
 
   const proceduralBody = new THREE.Group();
@@ -606,6 +633,7 @@ function buildBoneDragonEntity(shared: {
 
   const sharedMats = new Set<THREE.Material>([
     shared.iceRockMat,
+    shared.carvedStoneMat,
     shared.boneMat,
     shared.crystalMat,
     shared.membraneMat,
@@ -639,7 +667,7 @@ function buildBoneDragonEntity(shared: {
       z: spec.position.z,
       radius: spec.colliderRadius,
       minY: spec.position.y - 1.0,
-      maxY: spec.position.y + spec.totalHeight + 2.0,
+      maxY: spec.position.y + spec.totalHeight * STATUE_SCALE + STONE_PEDESTAL_TOP_Y + 2.0,
       label: spec.name,
     },
     isUsingGlb() {
@@ -647,7 +675,7 @@ function buildBoneDragonEntity(shared: {
     },
     update(elapsedSec: number) {
       if (usingGlb) {
-        modelSlot.position.y = Math.sin(elapsedSec * 1.1) * 0.06;
+        modelSlot.position.y = STONE_PEDESTAL_TOP_Y + Math.sin(elapsedSec * 1.1) * 0.06;
         return;
       }
       const breath = Math.sin(elapsedSec * 1.15);
@@ -683,12 +711,15 @@ function buildBoneDragonEntity(shared: {
  */
 function buildLichKingEntity(shared: {
   iceRockMat: THREE.MeshStandardMaterial;
+  carvedStoneMat: THREE.MeshStandardMaterial;
   crystalMat: THREE.MeshStandardMaterial;
   armorMat: THREE.MeshStandardMaterial;
   clothMat: THREE.MeshStandardMaterial;
   soulGlowMat: THREE.MeshStandardMaterial;
 }): IceKingdomLandmarkEntity {
   const spec = ICE_KINGDOM_LAKESIDE_LICH;
+  const STATUE_SCALE = 5.0;
+  const STONE_PEDESTAL_TOP_Y = 7.4;
   const root = new THREE.Group();
   root.name = spec.id;
   root.position.set(spec.position.x, spec.position.y, spec.position.z);
@@ -698,40 +729,56 @@ function buildLichKingEntity(shared: {
     glbPath: spec.glbPath,
     replaceableByGlb: true,
     modelSource: 'procedural',
+    visualScale: STATUE_SCALE,
   };
 
-  // --- A. 阶梯八角冰晶王座底座 + 断裂冰柱王座靠背 (高度 Y=0..2.6m, skirt至-0.5m) ---
+  // --- A. 宏伟阶梯雕刻石头底座 + 顶层八角冰晶王座与断裂冰柱靠背 (深埋 skirt 至 -4.5m，纯视觉不扩大碰撞) ---
   const pedestalGroup = new THREE.Group();
   pedestalGroup.name = `${spec.id}_pedestal`;
+  const stoneParts: THREE.BufferGeometry[] = [];
   const rockParts: THREE.BufferGeometry[] = [];
   const spireParts: THREE.BufferGeometry[] = [];
 
-  pushPart(rockParts, new THREE.CylinderGeometry(4.6, 5.2, 1.35, 16, 3), [0, 0.2, 0], [0, Math.PI / 8, 0], [1, 1, 1], '#95BEDC');
-  pushPart(rockParts, new THREE.CylinderGeometry(3.8, 4.3, 0.85, 16, 2), [0, 1.3, 0], [0, Math.PI / 8, 0], [1, 1, 1], '#B8DAF0');
-  pushPart(rockParts, new THREE.CylinderGeometry(3.05, 3.35, 0.82, 16, 2), [0, 2.15, 0], [0, Math.PI / 8, 0], [1, 1, 1], '#D3ECFA');
-  pushPart(rockParts, new THREE.TorusGeometry(3.22, 0.14, 7, 22), [0, 2.55, 0], [Math.PI / 2, 0, 0], [1, 1, 1], '#7CC4E8');
-  pushPart(rockParts, new THREE.TorusGeometry(4.1, 0.16, 7, 22), [0, 1.72, 0], [Math.PI / 2, 0, 0], [1, 1, 1], '#6EB4DA');
-  // 正前方三段仪仗宽台阶 (+Z) + 台阶侧护柱
-  for (let s = 0; s < 3; s += 1) {
-    pushPart(rockParts, new THREE.BoxGeometry(3.6 - s * 0.35, 0.65, 1.15, 2, 2, 2), [0, 0.35 + s * 0.68, 4.55 - s * 0.92], [0, 0, 0], [1, 1, 1], '#CBE4F5');
+  // 三级厚重雕刻花岗岩石座（底宽 ~34m，顶面 Y = 6.2m，其上再覆冰晶王座台至 7.4m）
+  pushPart(stoneParts, new THREE.CylinderGeometry(16.2, 18.4, 6.4, 8, 2), [0, -1.1, 0], [0, Math.PI / 8, 0], [1, 1, 1], '#6E7A89');
+  pushPart(stoneParts, new THREE.CylinderGeometry(14.0, 15.4, 2.4, 8, 2), [0, 3.2, 0], [0, Math.PI / 8, 0], [1, 1, 1], '#8491A1');
+  pushPart(stoneParts, new THREE.CylinderGeometry(12.2, 13.2, 1.8, 8, 1), [0, 5.3, 0], [0, Math.PI / 8, 0], [1, 1, 1], '#9AA7B5');
+  pushPart(stoneParts, new THREE.TorusGeometry(12.8, 0.42, 6, 16), [0, 6.15, 0], [Math.PI / 2, 0, 0], [1, 1, 1], '#AAB6C4');
+  // 正前方宏伟石雕仪仗大阶梯 (+Z) 与两侧石雕方柱
+  for (let s = 0; s < 4; s += 1) {
+    pushPart(stoneParts, new THREE.BoxGeometry(10.8 - s * 0.9, 1.55, 2.6, 2, 1, 1), [0, 0.75 + s * 1.55, 16.4 - s * 2.15], [0, 0, 0], [1, 1, 1], '#8D9AA9');
   }
-  for (const sx of [-1, 1]) {
-    pushPart(rockParts, new THREE.CylinderGeometry(0.32, 0.42, 1.85, 8, 2), [sx * 2.15, 0.9, 4.3], [0, 0, 0], [1, 1, 1], '#A8CFE8');
-    pushPart(spireParts, new THREE.OctahedronGeometry(0.38, 1), [sx * 2.15, 2.15, 4.3], [0, 0, 0], [0.85, 1.4, 0.85], '#8BE4FF');
+  for (let i = 0; i < 8; i += 1) {
+    const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+    pushPart(stoneParts, new THREE.BoxGeometry(2.3, 7.0, 2.3), [Math.cos(a) * 15.2, 2.5, Math.sin(a) * 15.2], [0, -a, 0], [1, 1, 1], '#707D8C');
+    pushPart(stoneParts, new THREE.BoxGeometry(2.8, 0.85, 2.8), [Math.cos(a) * 15.2, 6.2, Math.sin(a) * 15.2], [0, -a, 0], [1, 1, 1], '#A2AFBD');
   }
 
-  // 背后断裂冰柱王座靠背（5根高耸不对称棱柱，烘托君王威严剪影，峰顶 <= 13.8m 以由皇冠居最高 15.2m）
+  // 石座顶部八角寒冰王座饰盘与仪仗护柱
+  pushPart(rockParts, new THREE.CylinderGeometry(11.4, 12.2, 1.25, 16, 2), [0, 6.8, 0], [0, Math.PI / 8, 0], [1, 1, 1], '#B8DAF0');
+  pushPart(rockParts, new THREE.TorusGeometry(11.6, 0.28, 7, 22), [0, 7.38, 0], [Math.PI / 2, 0, 0], [1, 1, 1], '#7CC4E8');
+  for (const sx of [-1, 1]) {
+    pushPart(rockParts, new THREE.CylinderGeometry(0.85, 1.15, 4.8, 8, 2), [sx * 6.4, 3.6, 14.8], [0, 0, 0], [1, 1, 1], '#A8CFE8');
+    pushPart(spireParts, new THREE.OctahedronGeometry(1.1, 1), [sx * 6.4, 6.8, 14.8], [0, 0, 0], [0.85, 1.4, 0.85], '#8BE4FF');
+  }
+
+  // 背后断裂冰柱王座靠背（按 5 倍巨像比例放大烘托君王威严剪影）
   const throneSpires: Array<[number, number, number, number, number]> = [
-    [0, 10.6, -2.55, 0.95, 0.0],
-    [-1.45, 9.2, -2.25, 0.78, 0.12],
-    [1.45, 9.0, -2.25, 0.76, -0.12],
-    [-2.55, 7.2, -1.65, 0.65, 0.22],
-    [2.55, 7.4, -1.65, 0.65, -0.22],
+    [0, 44.0, -10.5, 3.2, 0.0],
+    [-6.2, 38.0, -9.2, 2.6, 0.12],
+    [6.2, 37.0, -9.2, 2.5, -0.12],
+    [-10.8, 29.5, -6.8, 2.2, 0.22],
+    [10.8, 30.5, -6.8, 2.2, -0.22],
   ];
   for (const [tx, th, tz, tr, tilt] of throneSpires) {
-    pushPart(spireParts, new THREE.CylinderGeometry(tr * 0.32, tr, th, 8, 4), [tx, 1.8 + th * 0.45, tz], [-0.08, 0.2, tilt], [1, 1, 0.75], '#80D4F7');
-    pushPart(spireParts, new THREE.ConeGeometry(tr * 0.46, 1.75, 8, 2), [tx - Math.sin(tilt) * th * 0.42, 1.8 + th * 0.92, tz - 0.35], [-0.08, 0.2, tilt], [1, 1, 0.75], '#B9EEFF');
+    pushPart(spireParts, new THREE.CylinderGeometry(tr * 0.32, tr, th, 8, 4), [tx, STONE_PEDESTAL_TOP_Y - 1.2 + th * 0.45, tz], [-0.08, 0.2, tilt], [1, 1, 0.75], '#80D4F7');
+    pushPart(spireParts, new THREE.ConeGeometry(tr * 0.46, 6.5, 8, 2), [tx - Math.sin(tilt) * th * 0.42, STONE_PEDESTAL_TOP_Y - 1.2 + th * 0.92, tz - 1.4], [-0.08, 0.2, tilt], [1, 1, 0.75], '#B9EEFF');
   }
+
+  const pedStoneMesh = new THREE.Mesh(mergeBucket(stoneParts, true), shared.carvedStoneMat);
+  pedStoneMesh.name = `${spec.id}_stone_pedestal`;
+  pedStoneMesh.castShadow = true;
+  pedStoneMesh.receiveShadow = true;
 
   const pedRockMesh = new THREE.Mesh(mergeBucket(rockParts, true), shared.iceRockMat);
   pedRockMesh.name = `${spec.id}_dais`;
@@ -742,24 +789,26 @@ function buildLichKingEntity(shared: {
   pedSpireMesh.name = `${spec.id}_throne_spires`;
   pedSpireMesh.castShadow = true;
   pedSpireMesh.receiveShadow = true;
-  pedestalGroup.add(pedRockMesh, pedSpireMesh);
+  pedestalGroup.add(pedStoneMesh, pedRockMesh, pedSpireMesh);
   root.add(pedestalGroup);
 
-  // --- B. 巫妖王站立铠甲本体 (台面 Y=2.60m -> 王冠顶 Y=15.20m) ---
+  // --- B. 巫妖王站立铠甲本体（5 倍宏伟巨像，靴底稳立于石头底座台面 Y = 7.4m，王冠顶达 ~70.4m） ---
   const modelSlot = new THREE.Group();
   modelSlot.name = `${spec.id}_model_slot`;
+  modelSlot.position.y = STONE_PEDESTAL_TOP_Y;
+  modelSlot.scale.setScalar(STATUE_SCALE);
   root.add(modelSlot);
 
+  const baseY = 2.6;
   const proceduralBody = new THREE.Group();
   proceduralBody.name = `${spec.id}_procedural_model`;
+  proceduralBody.position.y = -baseY;
   modelSlot.add(proceduralBody);
 
   const armorParts: THREE.BufferGeometry[] = [];
   const trimCrystalParts: THREE.BufferGeometry[] = [];
   const clothParts: THREE.BufferGeometry[] = [];
   const soulParts: THREE.BufferGeometry[] = [];
-
-  const baseY = 2.6;
 
   // 1. 双腿、厚重战靴与尖刺护膝（雕刻棱脊与多段甲片）
   for (const sx of [-1, 1]) {
@@ -1014,6 +1063,7 @@ function buildLichKingEntity(shared: {
 
   const sharedMats = new Set<THREE.Material>([
     shared.iceRockMat,
+    shared.carvedStoneMat,
     shared.crystalMat,
     shared.armorMat,
     shared.clothMat,
@@ -1047,7 +1097,7 @@ function buildLichKingEntity(shared: {
       z: spec.position.z,
       radius: spec.colliderRadius,
       minY: spec.position.y - 1.0,
-      maxY: spec.position.y + spec.totalHeight + 2.0,
+      maxY: spec.position.y + spec.totalHeight * STATUE_SCALE + STONE_PEDESTAL_TOP_Y + 2.0,
       label: spec.name,
     },
     isUsingGlb() {
@@ -1055,7 +1105,7 @@ function buildLichKingEntity(shared: {
     },
     update(elapsedSec: number) {
       if (usingGlb) {
-        modelSlot.position.y = Math.sin(elapsedSec * 1.1) * 0.04;
+        modelSlot.position.y = STONE_PEDESTAL_TOP_Y + Math.sin(elapsedSec * 1.1) * 0.04;
         return;
       }
       capePivot.rotation.x = 0.08 + Math.sin(elapsedSec * 1.85) * 0.055;
@@ -1098,6 +1148,15 @@ export function buildIceKingdomLandmarks(
     map: textures.iceCliffColor,
     roughness: 0.54,
     metalness: 0.12,
+  });
+
+  const carvedStoneMat = new THREE.MeshStandardMaterial({
+    color: '#FFFFFF',
+    vertexColors: true,
+    bumpMap: textures.castleStoneBump,
+    bumpScale: 0.08,
+    roughness: 0.78,
+    metalness: 0.08,
   });
 
   const boneMat = new THREE.MeshStandardMaterial({
@@ -1159,6 +1218,7 @@ export function buildIceKingdomLandmarks(
 
   const boneDragon = buildBoneDragonEntity({
     iceRockMat,
+    carvedStoneMat,
     boneMat,
     crystalMat,
     membraneMat,
@@ -1166,6 +1226,7 @@ export function buildIceKingdomLandmarks(
   });
   const lichKing = buildLichKingEntity({
     iceRockMat,
+    carvedStoneMat,
     crystalMat,
     armorMat,
     clothMat,
@@ -1197,6 +1258,7 @@ export function buildIceKingdomLandmarks(
       boneDragon.dispose();
       lichKing.dispose();
       iceRockMat.dispose();
+      carvedStoneMat.dispose();
       boneMat.dispose();
       crystalMat.dispose();
       membraneMat.dispose();

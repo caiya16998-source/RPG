@@ -530,10 +530,17 @@ export class SceneLifecycle {
     );
     const canonicalRealmId = this.resolveCanonicalRealmId(realmConfig);
     const ngMult = getNgPlusMultipliers(canonicalRealmId, initialRpgSnap.newGamePlusCycle);
+    const realmIncomingScale = getRealmIncomingAttackScale(canonicalRealmId);
     this.combatController.setIncomingDamageScale(
-      getRealmIncomingAttackScale(canonicalRealmId) * ngMult.atkMult,
+      realmIncomingScale * ngMult.atkMult,
+      realmIncomingScale * ngMult.bossAtkMult,
     );
-    this.combatController.setEnemyDifficultyScale(ngMult.hpMult, ngMult.defMult);
+    this.combatController.setEnemyDifficultyScale(
+      ngMult.hpMult,
+      ngMult.defMult,
+      ngMult.bossHpMult,
+      ngMult.bossDefMult,
+    );
     this.unsubscribeHeroProfile?.();
     this.unsubscribeHeroProfile = this.heroProfile.subscribe((snap) => {
       if (!this.combatController) return;

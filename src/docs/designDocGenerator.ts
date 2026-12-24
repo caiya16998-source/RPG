@@ -272,7 +272,7 @@ function buildOverviewChapter(artCatalog: ConceptArtCatalog): DesignDocChapter {
 | 无硬性目标锁定 | \`HERO_RULES.hasEnemyLockOn = ${HERO_RULES.hasEnemyLockOn}\` | 保留自由视角控制与轻度攻击软朝向辅助（不劫持镜头） |
 | 禁止空中攻击与空中格挡 | \`allowAirAttack = ${HERO_RULES.allowAirAttack}\`, \`allowAirBlock = ${COMBAT_RULES.allowAirBlock}\` | 跳跃与二段跳专注地形攀爬与躲避冲击波/横扫 |
 | 闪避纯位移无无敌帧 | \`dodgeHasInvulnerability = ${HERO_RULES.dodgeHasInvulnerability}\` | 闪避依靠真实物理移速与碰撞位移脱离红圈预警区，不存在无敌穿伤 |
-| 正面举盾普通格挡 | \`blockDamageReduction = ${HERO_RULES.blockDamageReduction}\`（65%） | 盾牌仅做正面减伤格挡（盾击作为独立 1 号主动技能释放），无弹性弹反机制 |
+| 正面举盾普通格挡 | \`blockDamageReduction = ${HERO_RULES.blockDamageReduction}\`（65%）/ 全传说六件套 \`${HERO_RULES.fullLegendaryBlockDamageReduction}\`（75%） | 盾牌仅做正面减伤格挡（盾击作为独立 1 号主动技能释放），无弹性弹反机制；传说盾/盔/甲/靴仅限 S10 商店高价购买（二周目同理），全怪物金币掉落已下调 50% |
 | 装备不改外观 | \`equipmentChangesHeroAppearance = ${WORLD_GAMEPLAY_RULES.equipmentChangesHeroAppearance}\` | 穿脱任何品质装备仅影响四维属性；外观由所在区域自动切换专属服装 |
 | 严禁魔法与支线收集 | \`hasHiddenAreas = false, hasChests = false, hasSideQuests = false\` | 不使用元素魔法；无隐藏宝箱、采集物与支线任务，体验聚焦主线探索与单手剑盾动作战斗 |
 | 单机离线完整存档 | \`storageMode = 'browser_local'\` | 无需账号注册即可完整保存、重置、切换周目与继续冒险进度 |

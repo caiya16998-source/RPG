@@ -181,6 +181,7 @@ export class CombatController {
       critRate: number;
       outgoingDamageMultiplier?: number;
       incomingDamageReduction?: number;
+      blockDamageReduction?: number;
     },
     options?: { currentHp?: number; healToFull?: boolean },
   ): void {
@@ -194,6 +195,9 @@ export class CombatController {
     }
     if (typeof stats.incomingDamageReduction === 'number' && Number.isFinite(stats.incomingDamageReduction)) {
       this.heroIncomingDamageReduction = Math.max(0, Math.min(0.95, stats.incomingDamageReduction));
+    }
+    if (typeof stats.blockDamageReduction === 'number' && Number.isFinite(stats.blockDamageReduction)) {
+      this.shieldCombat.setBlockDamageReduction(stats.blockDamageReduction);
     }
 
     if (options?.healToFull) {

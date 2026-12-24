@@ -805,9 +805,18 @@ export class HeroProfileStore {
     };
   }
 
-  buyEquipment(itemId: string): SimpleActionResult {
+  buyEquipment(itemId: string, realmId?: RealmId): SimpleActionResult {
     const def = resolveEquipmentDefinition(itemId, this.newGamePlusCycle);
     if (!def) return { ok: false, reason: '商品不存在' };
+    const isLegendaryArmor =
+      def.quality === 'legendary' &&
+      (def.slot === 'shield' ||
+        def.slot === 'helmet' ||
+        def.slot === 'armor' ||
+        def.slot === 'boots');
+    if (isLegendaryArmor && realmId !== 'cloud_terrace') {
+      return { ok: false, reason: '传说级防具仅限天空神殿（S10）商店购买' };
+    }
     if (this.gold < def.buyPrice) {
       return { ok: false, reason: `金币不足（需要 ${def.buyPrice} 金币）` };
     }

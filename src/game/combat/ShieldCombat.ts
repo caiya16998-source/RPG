@@ -11,14 +11,24 @@ export interface ShieldBlockEvaluation {
  * 左手盾牌主动格挡系统（ShieldCombat）：
  * - 按住举盾、松开立即解除；
  * - 严格限制：仅地面可用（跳跃/下落时禁止格挡）、与攻击互斥、不被闪避错误覆盖；
- * - 依据攻击来源与主角朝向判定是否属于正面格挡：正面减伤 65%，背面攻击不享受盾牌减伤；
+ * - 依据攻击来源与主角朝向判定是否属于正面格挡：默认正面减伤 65%，全传说六件套提升至 75%，背面攻击不享受盾牌减伤；
  * - 严守阶段边界：不含弹反、盾击、格挡反击、盾牌耐久与破碎。
  */
 export class ShieldCombat {
   private blocking = false;
+  private blockDamageReduction: number = SHIELD_BLOCK_CONFIG.damageReduction;
 
   isBlocking(): boolean {
     return this.blocking;
+  }
+
+  getBlockDamageReduction(): number {
+    return this.blockDamageReduction;
+  }
+
+  setBlockDamageReduction(value: number): void {
+    if (!Number.isFinite(value)) return;
+    this.blockDamageReduction = Math.max(0, Math.min(0.95, value));
   }
 
   getMoveSpeedMultiplier(): number {
@@ -53,7 +63,7 @@ export class ShieldCombat {
   }
 
   /**
-   * 根据来袭攻击源位置与主角当前朝向，判定此次命中是否触发正面盾牌格挡（减伤 65%）
+   * 根据来袭攻击源位置与主角当前朝向，判定此次命中是否触发正面盾牌格挡（默认减伤 65%，六件全传说 75%）
    */
   evaluateIncomingAttack(
     heroPos: { x: number; y: number; z: number },
@@ -77,7 +87,7 @@ export class ShieldCombat {
         isBlocking: true,
         isFrontArc: true,
         effectiveBlock: true,
-        damageReduction: SHIELD_BLOCK_CONFIG.damageReduction,
+        damageReduction: this.blockDamageReduction,
       };
     }
 
@@ -91,7 +101,7 @@ export class ShieldCombat {
       isBlocking: true,
       isFrontArc,
       effectiveBlock: isFrontArc,
-      damageReduction: isFrontArc ? SHIELD_BLOCK_CONFIG.damageReduction : 0,
+      damageReduction: isFrontArc ? this.blockDamageReduction : 0,
     };
   }
 }

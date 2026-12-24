@@ -523,6 +523,7 @@ export class SceneLifecycle {
         ...initialRpgSnap.stats.total,
         outgoingDamageMultiplier: initialRpgSnap.stats.outgoingDamageMultiplier,
         incomingDamageReduction: initialRpgSnap.stats.incomingDamageReduction,
+        blockDamageReduction: initialRpgSnap.stats.blockDamageReduction,
       },
       {
         currentHp: initialRpgSnap.currentHp > 0 ? initialRpgSnap.currentHp : initialRpgSnap.maxHp,
@@ -549,6 +550,7 @@ export class SceneLifecycle {
           ...snap.stats.total,
           outgoingDamageMultiplier: snap.stats.outgoingDamageMultiplier,
           incomingDamageReduction: snap.stats.incomingDamageReduction,
+          blockDamageReduction: snap.stats.blockDamageReduction,
         },
         {
           currentHp: snap.currentHp,

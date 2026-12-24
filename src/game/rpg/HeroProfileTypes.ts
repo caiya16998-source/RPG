@@ -37,6 +37,8 @@ export interface ComputedHeroStats {
   readonly buffDefenseMultiplier: number;
   readonly outgoingDamageMultiplier: number;
   readonly incomingDamageReduction: number;
+  readonly fullLegendarySetActive: boolean;
+  readonly blockDamageReduction: number;
   readonly total: HeroStats;
   readonly combatPower: number;
 }

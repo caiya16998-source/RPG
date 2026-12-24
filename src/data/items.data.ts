@@ -27,10 +27,11 @@ export const EQUIPMENT_QUALITY_META: Readonly<
 };
 
 /**
- * 十境完整装备清单（S01–S10 共 75 件，覆盖全部 6 个部位与 5 种品质；不改变主角外观）
+ * 十境完整装备清单（S01–S10 共 79 件，覆盖全部 6 个部位与 5 种品质；不改变主角外观）
  * 数值成长严格对齐 S01–S10 怪物与 BOSS 的生命值、防御减伤（100 / (100 + 3.5 * Def)）及来袭伤害曲线：
  * - 武器与饰品攻击力采用平滑加速成长，彻底消除中后期对高防 BOSS 单击伤害停滞；
- * - 盾牌、头盔、盔甲、鞋子提供逐境稳步递增的防御与生命上限，保证清怪顺滑且 BOSS 战张力递进。
+ * - 盾牌、头盔、盔甲、鞋子提供逐境稳步递增的防御与生命上限，保证清怪顺滑且 BOSS 战张力递进；
+ * - 传说级盾牌、头盔、盔甲、鞋子仅于 S10 天空神殿商店高价发售（二周目及以后同理）。
  */
 export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
   // ── SCENE 01 湖泊秘境（Lv1–3）──────────────────────────────────────────
@@ -962,6 +963,54 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItemDefinition[] = [
     stats: { attack: 550, maxHp: 620, critRate: 0.16 },
     description: '汇聚十境星辉之力的终极传说神剑，足以引领英雄踏入二周目征途。',
   },
+  {
+    id: 'eq_s10_shield_legendary',
+    name: '创世星辉穹盾',
+    slot: 'shield',
+    quality: 'legendary',
+    realmId: 'cloud_terrace',
+    requiredLevel: 47,
+    buyPrice: 24000,
+    sellPrice: 9600,
+    stats: { defense: 112, maxHp: 740 },
+    description: '仅于天空神殿圣炉商店重金发售的传说重盾，集齐六件传说可使正面盾挡减伤提升至 75%。',
+  },
+  {
+    id: 'eq_s10_helmet_legendary',
+    name: '创世星辉战冠',
+    slot: 'helmet',
+    quality: 'legendary',
+    realmId: 'cloud_terrace',
+    requiredLevel: 47,
+    buyPrice: 21500,
+    sellPrice: 8600,
+    stats: { defense: 80, maxHp: 600, critRate: 0.075 },
+    description: '仅于天空神殿商店重金发售的传说战冠，白金圣辉加冕统御之光。',
+  },
+  {
+    id: 'eq_s10_armor_legendary',
+    name: '创世星辉圣铠',
+    slot: 'armor',
+    quality: 'legendary',
+    realmId: 'cloud_terrace',
+    requiredLevel: 48,
+    buyPrice: 29500,
+    sellPrice: 11800,
+    stats: { defense: 132, maxHp: 890 },
+    description: '仅于天空神殿商店重金发售的传说重铠，铭刻十境星轨与创世守护铭文。',
+  },
+  {
+    id: 'eq_s10_boots_legendary',
+    name: '创世星辉战靴',
+    slot: 'boots',
+    quality: 'legendary',
+    realmId: 'cloud_terrace',
+    requiredLevel: 48,
+    buyPrice: 20500,
+    sellPrice: 8200,
+    stats: { defense: 68, maxHp: 500, critRate: 0.075 },
+    description: '仅于天空神殿商店重金发售的传说战靴，轻踏星河亦能稳固千钧防线。',
+  },
 ] as const;
 
 export const EQUIPMENT_BY_ID: Readonly<Record<string, EquipmentItemDefinition>> = Object.fromEntries(
@@ -1193,6 +1242,10 @@ export const REALM_SHOP_ITEM_IDS: Readonly<
       'eq_s10_helmet_epic',
       'eq_s10_armor_epic',
       'eq_s10_boots_epic',
+      'eq_s10_shield_legendary',
+      'eq_s10_helmet_legendary',
+      'eq_s10_armor_legendary',
+      'eq_s10_boots_legendary',
     ],
     potions: [
       'potion_hp_supreme',

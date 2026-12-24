@@ -1,4 +1,4 @@
-import { getHeroLevelEntry } from '../../data/hero.data.ts';
+import { getHeroLevelEntry, HERO_RULES } from '../../data/hero.data.ts';
 import { resolveEquipmentDefinition } from '../../data/ngPlus.data.ts';
 import { computeSkillMasteryTotals } from '../../data/rpgBalance.data.ts';
 import type { EquipmentSlot, HeroStats } from '../../data/types.ts';
@@ -8,9 +8,19 @@ import type {
   EquipmentInstance,
 } from './HeroProfileTypes.ts';
 
+const REQUIRED_LEGENDARY_SET_SLOTS: readonly EquipmentSlot[] = [
+  'weapon',
+  'shield',
+  'helmet',
+  'armor',
+  'boots',
+  'accessory',
+];
+
 /**
  * 统一角色属性计算器（HeroStatCalculator）：
  * 聚合基础面板 + 6 槽穿戴装备（含二周目及以上进阶装备） + 技能加点永久修为加成 + 当前药水/技能增益 Buff
+ * 当全部 6 槽均穿戴传说品质装备时，激活「全传说六件套」，盾牌正面格挡减伤由 65% 提升至 75%。
  */
 export function computeHeroStats(params: {
   level: number;
@@ -26,8 +36,10 @@ export function computeHeroStats(params: {
   let eqAtk = 0;
   let eqDef = 0;
   let eqCrit = 0;
+  let legendarySlotCount = 0;
 
-  for (const instance of Object.values(params.equippedInstances)) {
+  for (const slot of REQUIRED_LEGENDARY_SET_SLOTS) {
+    const instance = params.equippedInstances[slot];
     if (!instance) continue;
     const def = resolveEquipmentDefinition(instance.itemId, instance.ngPlusCycle ?? 0);
     if (!def) continue;
@@ -35,7 +47,15 @@ export function computeHeroStats(params: {
     eqAtk += def.stats.attack ?? 0;
     eqDef += def.stats.defense ?? 0;
     eqCrit += def.stats.critRate ?? 0;
+    if (def.quality === 'legendary') {
+      legendarySlotCount += 1;
+    }
   }
+
+  const fullLegendarySetActive = legendarySlotCount === REQUIRED_LEGENDARY_SET_SLOTS.length;
+  const blockDamageReduction = fullLegendarySetActive
+    ? HERO_RULES.fullLegendaryBlockDamageReduction
+    : HERO_RULES.blockDamageReduction;
 
   const skillMasteryBonus: HeroStats = computeSkillMasteryTotals(params.skillRanks);
 
@@ -87,6 +107,8 @@ export function computeHeroStats(params: {
     buffDefenseMultiplier: Number(buffDefenseMultiplier.toFixed(2)),
     outgoingDamageMultiplier: Number(outgoingDamageMultiplier.toFixed(2)),
     incomingDamageReduction: Number(incomingDamageReduction.toFixed(2)),
+    fullLegendarySetActive,
+    blockDamageReduction,
     total: {
       maxHp: totalMaxHp,
       attack: totalAttack,

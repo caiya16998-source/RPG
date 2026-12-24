@@ -11,6 +11,7 @@ export const HERO_RULES = {
   dodgeHasInvulnerability: false,
   shieldHasActiveBashOrParry: false,
   blockDamageReduction: 0.65,
+  fullLegendaryBlockDamageReduction: 0.75,
   heavyAttackHoldMs: 240,
   critGaugeMax: 100,
   critHitsToFull: 25,

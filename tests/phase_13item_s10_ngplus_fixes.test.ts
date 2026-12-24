@@ -339,6 +339,13 @@ describe('13-Item Optimization, S10 Sky Temple Combat & New Game+ Suite', () => 
       entityName: '星穹神殿圣主',
       tier: 'boss',
     });
+    store.settleKillReward({
+      entityId: 's10_potion_test_gold_elite',
+      speciesOrBossId: 'S10-ELITE-001',
+      realmId: 'cloud_terrace',
+      entityName: '星穹辉光枪骑',
+      tier: 'elite',
+    });
     expect(store.buyPotion('potion_hp_celestial', 1).ok).toBe(true);
     expect(store.buyPotion('potion_hp_genesis', 1).ok).toBe(true);
 

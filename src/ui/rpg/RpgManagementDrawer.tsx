@@ -262,7 +262,7 @@ export function RpgManagementDrawer({
 
   const handleBuyEquipment = (itemId: string) => {
     const def = resolveEquipmentDefinition(itemId, snapshot.newGamePlusCycle);
-    const res = heroProfile.buyEquipment(itemId);
+    const res = heroProfile.buyEquipment(itemId, realmId);
     showActionFeedback(
       res.ok,
       res.ok ? `已购买「${def?.name ?? itemId}」并放入背包` : (res.reason ?? '购买失败'),
@@ -563,7 +563,8 @@ export function RpgManagementDrawer({
                       累计击败怪物 {snapshot.totalKills} 只 · 首领 {snapshot.totalBossKills} 只
                     </span>
                     <span>
-                      暴击条 {snapshot.critHits}/{snapshot.critHitsMax} 次伤害（{snapshot.critGauge}%） · 格挡减伤 65%
+                      暴击条 {snapshot.critHits}/{snapshot.critHitsMax} 次伤害（{snapshot.critGauge}%） · 格挡减伤 {Math.round(snapshot.stats.blockDamageReduction * 100)}%
+                      {snapshot.stats.fullLegendarySetActive ? '（全传说六件套）' : ''}
                     </span>
                   </div>
                   {snapshot.activeBuffs.length > 0 && (
@@ -942,7 +943,7 @@ export function RpgManagementDrawer({
                 <div>
                   <h3 className="text-sm font-bold text-white">{realmName} · 冒险补给商店</h3>
                   <p className="mt-0.5 text-xs text-slate-400">
-                    提供当前区域常规装备与补给药水；普通与精英怪物仅掉落丰厚金币，传说武器与专属首领饰品通过击败区域首领获得。
+                    提供当前区域常规装备与补给药水；传说级盾牌、头盔、盔甲、鞋子仅限天空神殿（S10）商店高价购买（二周目同理），穿齐 6 件传说装备正面盾挡减伤由 65% 升至 75%。
                   </p>
                 </div>
                 <div className="inline-flex items-center gap-1.5 text-sm font-bold text-amber-300 tabular-nums">

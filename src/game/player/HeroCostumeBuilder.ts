@@ -602,22 +602,22 @@ function populateHeadgear(mount: THREE.Group, costume: RegionCostumeConfig): voi
 
   if (style === 'headband_ribbons') {
     const bandMat = makeMat(costume.hatAccentColor, 0.76, 0.04);
-    addMesh(mount, new THREE.TorusGeometry(0.296, 0.028, 8, 24), bandMat, [0, 0.42, -0.005], [Math.PI / 2 - 0.16, 0, 0]);
+    addMesh(mount, new THREE.TorusGeometry(0.312, 0.028, 8, 24), bandMat, [0, 0.435, -0.008], [Math.PI / 2 - 0.16, 0, 0]);
     // 脑后结与双飘带
-    addMesh(mount, new THREE.SphereGeometry(0.042, 8, 8), bandMat, [0, 0.37, -0.305]);
-    addMesh(mount, new THREE.BoxGeometry(0.045, 0.24, 0.014), bandMat, [-0.055, 0.25, -0.33], [0.24, 0.18, -0.28]);
-    addMesh(mount, new THREE.BoxGeometry(0.042, 0.2, 0.014), bandMat, [0.06, 0.27, -0.32], [0.22, -0.18, 0.34]);
+    addMesh(mount, new THREE.SphereGeometry(0.042, 8, 8), bandMat, [0, 0.385, -0.324]);
+    addMesh(mount, new THREE.BoxGeometry(0.045, 0.24, 0.014), bandMat, [-0.055, 0.265, -0.348], [0.24, 0.18, -0.28]);
+    addMesh(mount, new THREE.BoxGeometry(0.042, 0.2, 0.014), bandMat, [0.06, 0.285, -0.338], [0.22, -0.18, 0.34]);
     return;
   }
 
   if (style === 'vine_circlet_gem') {
     const vineMat = makeMat('#8B5A3C', 0.74, 0.06);
-    addMesh(mount, new THREE.TorusGeometry(0.302, 0.022, 8, 24), vineMat, [0, 0.425, -0.005], [Math.PI / 2 - 0.14, 0, 0]);
-    addMesh(mount, new THREE.TorusGeometry(0.304, 0.014, 6, 24), vineMat, [0, 0.445, -0.005], [Math.PI / 2 - 0.08, 0.2, 0.08]);
+    addMesh(mount, new THREE.TorusGeometry(0.316, 0.022, 8, 24), vineMat, [0, 0.44, -0.008], [Math.PI / 2 - 0.14, 0, 0]);
+    addMesh(mount, new THREE.TorusGeometry(0.318, 0.014, 6, 24), vineMat, [0, 0.46, -0.008], [Math.PI / 2 - 0.08, 0.2, 0.08]);
     // 前后粉晶菱石 + 金托
     for (const zSign of [1, -1]) {
-      addMesh(mount, new THREE.OctahedronGeometry(0.046, 0), goldMat, [0, 0.445, zSign * 0.304], [0, 0, 0], [0.9, 1.25, 0.55]);
-      addMesh(mount, new THREE.OctahedronGeometry(0.036, 0), gemMat, [0, 0.445, zSign * 0.314], [0, 0, 0], [0.85, 1.22, 0.5]);
+      addMesh(mount, new THREE.OctahedronGeometry(0.046, 0), goldMat, [0, 0.46, zSign * 0.322], [0, 0, 0], [0.9, 1.25, 0.55]);
+      addMesh(mount, new THREE.OctahedronGeometry(0.036, 0), gemMat, [0, 0.46, zSign * 0.332], [0, 0, 0], [0.85, 1.22, 0.5]);
     }
     return;
   }

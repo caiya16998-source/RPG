@@ -39,6 +39,45 @@ export function getLegacyHeroXpToNext(level: number): number {
 }
 
 /**
+ * 角色基础属性（攻击、生命、防御）统一成长公式：
+ * - Lv.1–50：大幅提升每级基础成长，使 S10 毕业（Lv.48）时等级基础属性占总面板约 45%（暴击率与升级经验不变）。
+ * - Lv.51+：与二周目及以后怪物/装备缩放系数平滑衔接，在 NG+1 / NG+2 / NG+3 全程维持约 45% 等级占比且无跨周目数值断层。
+ */
+function computeHeroBaseStats(level: number, maxCritRate: number): HeroStats {
+  const safeLv = Math.max(1, Math.floor(level));
+  const critRate = Number(Math.min(maxCritRate, 0.08 + (safeLv - 1) * 0.003).toFixed(4));
+
+  if (safeLv <= HERO_RULES.maxLevel) {
+    const t = safeLv - 1;
+    return {
+      maxHp: Math.round(150 + t * 16 + Math.pow(t, 1.47) * 5.38),
+      attack: Math.round(18 + t * 2.5 + Math.pow(t, 1.505) * 0.96),
+      defense: Math.round(13 + t * 1.45 + Math.pow(t, 1.495) * 0.545),
+      critRate,
+    };
+  }
+
+  const base50 = computeHeroBaseStats(HERO_RULES.maxLevel, maxCritRate);
+  const k = (safeLv - HERO_RULES.maxLevel) / 50;
+  if (k <= 1) {
+    return {
+      maxHp: Math.round(base50.maxHp * Math.pow(2.68, k)),
+      attack: Math.round(base50.attack * Math.pow(3.62, k)),
+      defense: Math.round(base50.defense * Math.pow(2.63, k)),
+      critRate,
+    };
+  }
+
+  const extra = k - 1;
+  return {
+    maxHp: Math.round(base50.maxHp * 2.68 * Math.pow(3.0, extra)),
+    attack: Math.round(base50.attack * 3.62 * Math.pow(4.4, extra)),
+    defense: Math.round(base50.defense * 2.63 * Math.pow(2.9, extra)),
+    critRate,
+  };
+}
+
+/**
  * 1-50 级确定性成长曲线（仅包含四项正式属性：生命值、攻击力、防御力、暴击率）
  * - V1 平衡曲线：在保持 Lv.1–10 前期手感几乎不变的前提下，温和舒缓中后期经验增长斜率，
  *   配合 S01–S09 怪物与 BOSS 经验上调，确保全清 S01–S09 进入 S10 云巅圣坛时稳定达到 Lv.48。
@@ -51,12 +90,7 @@ export const HERO_LEVEL_TABLE: readonly HeroLevelEntry[] = Array.from(
     return {
       level,
       xpToNext: isMax ? 0 : Math.round(70 + (level - 1) * 66 + Math.pow(level - 1, 1.8) * 27),
-      baseStats: {
-        maxHp: Math.round(120 + (level - 1) * 15 + Math.pow(level - 1, 1.15) * 2.2),
-        attack: Math.round(18 + (level - 1) * 2.3 + Math.pow(level - 1, 1.08) * 0.45),
-        defense: Math.round(8 + (level - 1) * 1.15 + Math.pow(level - 1, 1.05) * 0.25),
-        critRate: Number(Math.min(0.3, 0.08 + (level - 1) * 0.003).toFixed(4)),
-      },
+      baseStats: computeHeroBaseStats(level, 0.3),
     };
   },
 );
@@ -84,12 +118,7 @@ export function getHeroLevelEntry(
   return {
     level: clamped,
     xpToNext,
-    baseStats: {
-      maxHp: Math.round(120 + (clamped - 1) * 15 + Math.pow(clamped - 1, 1.15) * 2.2),
-      attack: Math.round(18 + (clamped - 1) * 2.3 + Math.pow(clamped - 1, 1.08) * 0.45),
-      defense: Math.round(8 + (clamped - 1) * 1.15 + Math.pow(clamped - 1, 1.05) * 0.25),
-      critRate: Number(Math.min(0.42, 0.08 + (clamped - 1) * 0.003).toFixed(4)),
-    },
+    baseStats: computeHeroBaseStats(clamped, 0.42),
   };
 }
 

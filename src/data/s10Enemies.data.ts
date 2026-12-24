@@ -35,7 +35,7 @@ export type S10SpeciesId = (typeof S10_SPECIES_IDS)[number];
 
 /**
  * SCENE 10「天空神殿」（Sky Temple）四大高阶精英守卫物种（按 S01–S09 难度曲线平滑递进）：
- * - 全员均为神殿高阶精英单位，分布于三层递进圣殿平台（不含初始入口前庭），每层精确 10 只（共 30 只精英）。
+ * - 全员均为神殿高阶精英单位，分布于三层递进圣殿平台（不含初始入口前庭），每层中央整齐列阵 5×6 = 30 只（共 90 只精英），统一面向台阶方向（+Z），不主动巡逻。
  */
 export const S10_MONSTER_SPECIES: Readonly<Record<string, LateMonsterSpeciesDef>> = {
   'S10-ELITE-001': {
@@ -239,70 +239,91 @@ export const S10_MONSTER_SPECIES: Readonly<Record<string, LateMonsterSpeciesDef>
   },
 };
 
-function makePlatformElites(
+const S10_FORMATION_COLS = 6;
+const S10_FORMATION_ROWS = 5;
+const S10_FORMATION_COL_SPACING = 3.2;
+const S10_FORMATION_ROW_SPACING = 3.2;
+
+/**
+ * 5 行 × 6 列整齐阵列（由前排朝向台阶 +Z 至后排 -Z）：
+ * - 前排（row 0）：古碑星轨圣卫（重盾前阵）
+ * - 次排（row 1）：星穹辉光枪骑（长枪方阵）
+ * - 中排（row 2）：苍穹圣剑近卫（核心剑阵）
+ * - 第四排（row 3）：对称混编（枪骑/近卫/圣卫）
+ * - 后排（row 4）：天律星环祭司（后卫法阵）
+ */
+const S10_FORMATION_SPECIES_GRID: readonly (readonly S10SpeciesId[])[] = [
+  ['S10-ELITE-002', 'S10-ELITE-002', 'S10-ELITE-002', 'S10-ELITE-002', 'S10-ELITE-002', 'S10-ELITE-002'],
+  ['S10-ELITE-001', 'S10-ELITE-001', 'S10-ELITE-001', 'S10-ELITE-001', 'S10-ELITE-001', 'S10-ELITE-001'],
+  ['S10-ELITE-004', 'S10-ELITE-004', 'S10-ELITE-004', 'S10-ELITE-004', 'S10-ELITE-004', 'S10-ELITE-004'],
+  ['S10-ELITE-001', 'S10-ELITE-004', 'S10-ELITE-002', 'S10-ELITE-002', 'S10-ELITE-004', 'S10-ELITE-001'],
+  ['S10-ELITE-003', 'S10-ELITE-003', 'S10-ELITE-003', 'S10-ELITE-003', 'S10-ELITE-003', 'S10-ELITE-003'],
+];
+
+function makePlatformFormationElites(
   stage: SkyTemplePlatformStage,
   zoneName: string,
+  cx: number,
   y: number,
-  placements: readonly [S10SpeciesId, number, number][],
+  cz: number,
 ): SkyTempleRosterEntry[] {
-  return placements.map(([speciesId, x, z], idx) => ({
-    id: `s10_p${stage}_elite_${String(idx + 1).padStart(2, '0')}`,
-    speciesId,
-    tier: 'elite' as const,
-    platformStage: stage,
-    zoneName,
-    position: { x, y, z },
-    patrolRadius: 3.4,
-  }));
+  const entries: SkyTempleRosterEntry[] = [];
+  const halfSpanX = ((S10_FORMATION_COLS - 1) * S10_FORMATION_COL_SPACING) * 0.5;
+  const halfSpanZ = ((S10_FORMATION_ROWS - 1) * S10_FORMATION_ROW_SPACING) * 0.5;
+  let seq = 1;
+  for (let row = 0; row < S10_FORMATION_ROWS; row += 1) {
+    // row 0 在 +Z（最靠近来袭台阶），逐排向 -Z 排列，严格居中于 (cx, cz)
+    const z = Number((cz + halfSpanZ - row * S10_FORMATION_ROW_SPACING).toFixed(2));
+    for (let col = 0; col < S10_FORMATION_COLS; col += 1) {
+      const x = Number((cx - halfSpanX + col * S10_FORMATION_COL_SPACING).toFixed(2));
+      const speciesId = S10_FORMATION_SPECIES_GRID[row][col];
+      entries.push({
+        id: `s10_p${stage}_elite_${String(seq).padStart(2, '0')}`,
+        speciesId,
+        tier: 'elite' as const,
+        platformStage: stage,
+        zoneName,
+        position: { x, y, z },
+        patrolRadius: 0,
+      });
+      seq += 1;
+    }
+  }
+  return entries;
 }
 
 /**
- * 第一层平台（P1，Y=0.0m，cx=0, cz=109, halfW=30, halfD=27）：10 只精英守卫
+ * 第一层平台（P1，Y=0.0m，cx=0, cz=109, halfW=30, halfD=27）：中央 5×6 = 30 只精英守卫，面向 +Z 入口台阶
  */
-const P1_ELITES = makePlatformElites(1, '第一平台·古代遗迹广场', SKY_TEMPLE_ELEVATIONS.platform1Y, [
-  ['S10-ELITE-001', -18, 124],
-  ['S10-ELITE-002', 18, 124],
-  ['S10-ELITE-003', -22, 113],
-  ['S10-ELITE-001', 22, 113],
-  ['S10-ELITE-002', -12, 108],
-  ['S10-ELITE-004', 12, 108],
-  ['S10-ELITE-003', -20, 98],
-  ['S10-ELITE-001', 20, 98],
-  ['S10-ELITE-002', -11, 90],
-  ['S10-ELITE-004', 11, 90],
-]);
+const P1_ELITES = makePlatformFormationElites(
+  1,
+  '第一平台·古代遗迹广场',
+  SKY_TEMPLE_PLATFORM_1.cx,
+  SKY_TEMPLE_ELEVATIONS.platform1Y,
+  SKY_TEMPLE_PLATFORM_1.cz,
+);
 
 /**
- * 第二层平台（P2，Y=13.0m，cx=0, cz=3, halfW=32, halfD=27）：10 只精英守卫
+ * 第二层平台（P2，Y=13.0m，cx=0, cz=3, halfW=32, halfD=27）：中央 5×6 = 30 只精英守卫，面向 +Z 来袭台阶
  */
-const P2_ELITES = makePlatformElites(2, '第二平台·铭文古碑圣殿', SKY_TEMPLE_ELEVATIONS.platform2Y, [
-  ['S10-ELITE-002', -20, 19],
-  ['S10-ELITE-003', 20, 19],
-  ['S10-ELITE-004', -23, 8],
-  ['S10-ELITE-001', 23, 8],
-  ['S10-ELITE-003', -13, 3],
-  ['S10-ELITE-002', 13, 3],
-  ['S10-ELITE-004', -21, -8],
-  ['S10-ELITE-003', 21, -8],
-  ['S10-ELITE-001', -12, -16],
-  ['S10-ELITE-004', 12, -16],
-]);
+const P2_ELITES = makePlatformFormationElites(
+  2,
+  '第二平台·铭文古碑圣殿',
+  SKY_TEMPLE_PLATFORM_2.cx,
+  SKY_TEMPLE_ELEVATIONS.platform2Y,
+  SKY_TEMPLE_PLATFORM_2.cz,
+);
 
 /**
- * 第三层平台（P3，Y=28.0m，圆形 cx=0, cz=-120, radius=42；避让东西南北 R=28.5 四尊神像底座）：10 只精英守卫
+ * 第三层平台（P3，Y=28.0m，圆形 cx=0, cz=-120, radius=42；远避 R=28.5 四尊神像底座）：中央 5×6 = 30 只精英守卫，面向 +Z 来袭台阶
  */
-const P3_ELITES = makePlatformElites(3, '第三平台·天空神殿最终圣域', SKY_TEMPLE_ELEVATIONS.platform3Y, [
-  ['S10-ELITE-004', -16, -98],
-  ['S10-ELITE-003', 16, -98],
-  ['S10-ELITE-002', -26, -107],
-  ['S10-ELITE-004', 26, -107],
-  ['S10-ELITE-001', -17, -118],
-  ['S10-ELITE-004', 17, -118],
-  ['S10-ELITE-003', -25, -133],
-  ['S10-ELITE-002', 25, -133],
-  ['S10-ELITE-004', -14, -142],
-  ['S10-ELITE-003', 14, -142],
-]);
+const P3_ELITES = makePlatformFormationElites(
+  3,
+  '第三平台·天空神殿最终圣域',
+  SKY_TEMPLE_PLATFORM_3.cx,
+  SKY_TEMPLE_ELEVATIONS.platform3Y,
+  SKY_TEMPLE_PLATFORM_3.cz,
+);
 
 export const S10_SKY_TEMPLE_ROSTER: readonly SkyTempleRosterEntry[] = [
   ...P1_ELITES,

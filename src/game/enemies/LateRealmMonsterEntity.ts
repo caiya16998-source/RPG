@@ -79,6 +79,7 @@ export class LateRealmMonsterEntity implements CombatTarget {
   private lastDamage = 0;
   private aiState: EnemyAIState = 'Idle';
   private stateTimeSec = 0;
+  private readonly initialYaw: number;
   private facingYaw: number;
   private activeAttack: LateMonsterAttackSpec | null = null;
   private attackSubPhase: 'idle' | 'telegraph' | 'active' | 'recovery' = 'idle';
@@ -111,6 +112,7 @@ export class LateRealmMonsterEntity implements CombatTarget {
     this.bodyRadius = options.def.bodyRadius;
     this.hitRadius = options.def.hitRadius;
     this.hitHeight = options.def.hitHeight;
+    this.initialYaw = options.initialYaw;
     this.facingYaw = options.initialYaw;
     this.patrolAngle = (this.id.charCodeAt(this.id.length - 1) % 7) * 0.9;
     this.onDefeatedCb = options.onDefeated;
@@ -180,6 +182,7 @@ export class LateRealmMonsterEntity implements CombatTarget {
     this.position.x = this.homePosition.x;
     this.position.y = this.homePosition.y;
     this.position.z = this.homePosition.z;
+    this.facingYaw = this.initialYaw;
     this.transitionTo('Idle');
   }
 
@@ -289,7 +292,7 @@ export class LateRealmMonsterEntity implements CombatTarget {
       case 'Idle': {
         if (sameLevel && distToPlayer <= this.def.detectRange) {
           this.transitionTo('Alert');
-        } else if (this.stateTimeSec >= 2.2) {
+        } else if (this.patrolRadius > 0 && this.stateTimeSec >= 2.2) {
           this.transitionTo('Patrol');
         }
         break;
@@ -297,6 +300,10 @@ export class LateRealmMonsterEntity implements CombatTarget {
       case 'Patrol': {
         if (sameLevel && distToPlayer <= this.def.detectRange) {
           this.transitionTo('Alert');
+          break;
+        }
+        if (this.patrolRadius <= 0) {
+          this.transitionTo('Idle');
           break;
         }
         this.patrolAngle += dt * 0.55;
@@ -365,6 +372,7 @@ export class LateRealmMonsterEntity implements CombatTarget {
         );
         if (dHome < 0.85) {
           this.hp = this.maxHp;
+          this.facingYaw = this.initialYaw;
           this.transitionTo('Idle');
           break;
         }

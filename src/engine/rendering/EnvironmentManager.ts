@@ -146,20 +146,35 @@ export class EnvironmentManager {
     this.reflectionMode = options?.reflectionMode ?? 'outdoor_sky';
 
     // 1. PMREM 环境反射贴图（默认使用室外晴空-草地-湖泊环境，保留 room_legacy 对照模式）
-    const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    if (this.reflectionMode === 'outdoor_sky') {
-      const outdoorEnv = buildOutdoorEnvironmentScene(theme, this.sunDirection);
-      this.envRenderTarget = pmremGenerator.fromScene(outdoorEnv.scene, 0.035);
-      outdoorEnv.dispose();
-      scene.environmentIntensity = 0.50;
-    } else {
-      const roomEnv = new RoomEnvironment();
-      this.envRenderTarget = pmremGenerator.fromScene(roomEnv, 0.04);
-      roomEnv.dispose();
-      scene.environmentIntensity = 0.42;
+    try {
+      const gl = renderer.getContext?.();
+      if (!gl || !gl.isContextLost?.()) {
+        const pmremGenerator = new THREE.PMREMGenerator(renderer);
+        try {
+          if (this.reflectionMode === 'outdoor_sky') {
+            const outdoorEnv = buildOutdoorEnvironmentScene(theme, this.sunDirection);
+            this.envRenderTarget = pmremGenerator.fromScene(outdoorEnv.scene, 0.035);
+            outdoorEnv.dispose();
+            scene.environmentIntensity = 0.50;
+          } else {
+            const roomEnv = new RoomEnvironment();
+            this.envRenderTarget = pmremGenerator.fromScene(roomEnv, 0.04);
+            roomEnv.dispose();
+            scene.environmentIntensity = 0.42;
+          }
+          scene.environment = this.envRenderTarget.texture;
+        } finally {
+          pmremGenerator.dispose();
+        }
+      }
+    } catch {
+      // 某些移动端 WebView/老旧 GPU 不支持浮点离屏渲染目标时安全降级跳过 PMREM 烘焙
+      if (this.envRenderTarget) {
+        this.envRenderTarget.dispose();
+        this.envRenderTarget = null;
+      }
+      scene.environment = null;
     }
-    scene.environment = this.envRenderTarget.texture;
-    pmremGenerator.dispose();
 
     this.metrics = {
       mode: this.reflectionMode,

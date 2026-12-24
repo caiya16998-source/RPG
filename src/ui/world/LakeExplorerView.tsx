@@ -202,6 +202,8 @@ export function LakeExplorerView({
 
   const [telemetry, setTelemetry] = useState<WorldRuntimeTelemetry | null>(null);
   const [initError, setInitError] = useState<string | null>(null);
+  const [initErrorTitle, setInitErrorTitle] = useState<string>('3D 渲染引擎无法启动');
+  const [initRetryKey, setInitRetryKey] = useState(0);
   const [topMenuOpen, setTopMenuOpen] = useState(false);
   const [rpgDrawerTab, setRpgDrawerTab] = useState<RpgDrawerTab | null>(null);
   const [audioMuted, setAudioMuted] = useState(initialAudioMuted);
@@ -249,6 +251,8 @@ export function LakeExplorerView({
     const host = canvasHostRef.current;
     if (!host) return;
 
+    setInitError(null);
+    setInitErrorTitle('3D 渲染引擎无法启动');
     let disposed = false;
     let lifecycle: SceneLifecycle | null = null;
 
@@ -306,6 +310,7 @@ export function LakeExplorerView({
         })
         .catch((err: unknown) => {
           if (!disposed) {
+            setInitErrorTitle('3D 场景加载失败');
             setInitError(
               err instanceof Error
                 ? err.message
@@ -325,12 +330,13 @@ export function LakeExplorerView({
         lifecycleRef.current = null;
       };
     } catch (err: unknown) {
+      setInitErrorTitle('3D 渲染引擎无法启动');
       setInitError(
-        err instanceof Error ? err.message : '当前浏览器不支持 WebGL 渲染，请启用硬件加速后重试。',
+        err instanceof Error ? err.message : '当前浏览器不支持 WebGL2 渲染，请切换至 Chrome/Safari 或启用硬件加速后重试。',
       );
       return undefined;
     }
-  }, [realmId]);
+  }, [realmId, initRetryKey]);
 
   // PC 键盘控制（WASD / Space 跳跃 / Shift 闪避 / Q 格挡 / T 重置木桩 / G 试击测格挡 / Alt 慢走 / R 回观景台 / H 隐藏栏）
   useEffect(() => {
@@ -598,16 +604,26 @@ export function LakeExplorerView({
       {initError && (
         <div className="absolute inset-0 z-30 flex items-center justify-center bg-sky-50 p-6">
           <div className="max-w-md rounded-2xl bg-white border border-slate-200 p-8 text-center shadow-md">
-            <h2 className="text-lg font-bold text-slate-900">3D 渲染引擎无法启动</h2>
-            <p className="mt-2 text-sm text-slate-600">{initError}</p>
-            <button
-              type="button"
-              onClick={handleExitClick}
-              className="mt-6 inline-flex min-h-11 items-center gap-2 rounded-xl bg-sky-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-sky-700 cursor-pointer"
-            >
-              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-              返回世界地图
-            </button>
+            <h2 className="text-lg font-bold text-slate-900">{initErrorTitle}</h2>
+            <p className="mt-2 text-sm text-slate-600 leading-relaxed">{initError}</p>
+            <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => setInitRetryKey((k) => k + 1)}
+                className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-5 py-2.5 text-sm font-semibold text-sky-700 hover:bg-sky-100 cursor-pointer"
+              >
+                <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                重试启动
+              </button>
+              <button
+                type="button"
+                onClick={handleExitClick}
+                className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-sky-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-sky-700 cursor-pointer"
+              >
+                <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                返回世界地图
+              </button>
+            </div>
           </div>
         </div>
       )}

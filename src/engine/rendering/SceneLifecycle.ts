@@ -80,7 +80,11 @@ import { CameraManager, type CameraPreset } from './CameraManager.ts';
 import { EnvironmentManager } from './EnvironmentManager.ts';
 import { GameRenderer, type RendererStatsSnapshot } from './GameRenderer.ts';
 import { LightingManager } from './LightingManager.ts';
-import { QualityManager, type QualityRuntimeInfo } from './QualityManager.ts';
+import {
+  QualityManager,
+  detectDeviceProfile,
+  type QualityRuntimeInfo,
+} from './QualityManager.ts';
 import { RenderLoop, type RenderLoopMetrics } from './RenderLoop.ts';
 import { ResizeManager } from './ResizeManager.ts';
 import { SceneManager, type SceneDisposeStats } from './SceneManager.ts';
@@ -318,15 +322,14 @@ export class SceneLifecycle {
     this.assetManager = assetManager;
     this.saveManager = saveManager;
     this.heroProfile = heroProfile ?? new HeroProfileStore(this.saveManager);
-    this.qualityManager = new QualityManager();
-    const initialQuality = this.qualityManager.getInfo();
-
+    const device = detectDeviceProfile();
     this.sceneManager = new SceneManager();
     this.collisionWorld = new CollisionWorld();
     this.playerInput = new PlayerInput();
     this.combatInput = new CombatInput();
 
-    this.gameRenderer = new GameRenderer(container, initialQuality, {
+    // 单上下文创建 WebGL2，避免移动端 WebView 提前创建探测上下文再 loseContext 导致配额/驱动失败
+    this.gameRenderer = new GameRenderer(container, { device }, {
       onContextLost: () => {
         this.pause();
         this.emitTelemetry();
@@ -336,6 +339,15 @@ export class SceneLifecycle {
         this.emitTelemetry();
       },
     });
+
+    const glProbe = this.gameRenderer.getGlProbe();
+    this.qualityManager = new QualityManager({
+      device,
+      isSoftwareGl: glProbe.isSoftwareGl,
+      gpuRenderer: glProbe.gpuRenderer,
+    });
+    const initialQuality = this.qualityManager.getInfo();
+    this.gameRenderer.applyQuality(initialQuality);
 
     const stats = this.gameRenderer.getStats();
     this.cameraManager = new CameraManager(stats.width / Math.max(1, stats.height), initialQuality);

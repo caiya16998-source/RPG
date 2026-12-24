@@ -112,16 +112,31 @@ describe('13-Item Optimization, S10 Sky Temple Combat & New Game+ Suite', () => 
     expect(iceCrownSrc).not.toContain("loadPlayerModel(this.renderer, 'frost_mirror')");
   });
 
-  it('Item 9: S10 Sky Temple has exactly 30 elites (10 per platform across 3 platforms, none on entrance) and 3-stage BOSS with final-only rewards', () => {
-    expect(S10_SKY_TEMPLE_ROSTER.length).toBe(30);
+  it('Item 9: S10 Sky Temple has exactly 90 elites (30 per platform in neat center formation facing stairs, no patrol, none on entrance) and 3-stage BOSS with final-only rewards', () => {
+    expect(S10_SKY_TEMPLE_ROSTER.length).toBe(90);
     const p1 = S10_SKY_TEMPLE_ROSTER.filter((e) => e.platformStage === 1);
     const p2 = S10_SKY_TEMPLE_ROSTER.filter((e) => e.platformStage === 2);
     const p3 = S10_SKY_TEMPLE_ROSTER.filter((e) => e.platformStage === 3);
-    expect(p1.length).toBe(10);
-    expect(p2.length).toBe(10);
-    expect(p3.length).toBe(10);
+    expect(p1.length).toBe(30);
+    expect(p2.length).toBe(30);
+    expect(p3.length).toBe(30);
+
+    const checkFormation = (list: typeof p1, cx: number, cz: number) => {
+      const avgX = list.reduce((s, e) => s + e.position.x, 0) / list.length;
+      const avgZ = list.reduce((s, e) => s + e.position.z, 0) / list.length;
+      expect(avgX).toBeCloseTo(cx, 2);
+      expect(avgZ).toBeCloseTo(cz, 2);
+      const uniqueXs = new Set(list.map((e) => e.position.x));
+      const uniqueZs = new Set(list.map((e) => e.position.z));
+      expect(uniqueXs.size).toBe(6);
+      expect(uniqueZs.size).toBe(5);
+    };
+    checkFormation(p1, 0, 109);
+    checkFormation(p2, 0, 3);
+    checkFormation(p3, 0, -120);
 
     for (const entry of S10_SKY_TEMPLE_ROSTER) {
+      expect(entry.patrolRadius).toBe(0);
       expect(S10_MONSTER_SPECIES[entry.speciesId]).toBeDefined();
       expect(S10_MONSTER_SPECIES[entry.speciesId].tier).toBe('elite');
       const reward = resolveEnemyRewardSpec(entry.speciesId);

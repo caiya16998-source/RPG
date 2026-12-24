@@ -248,7 +248,7 @@ function buildOverviewChapter(artCatalog: ConceptArtCatalog): DesignDocChapter {
 | 主角技能体系 | **${HERO_SKILLS.length} 个主动技能** | 2 个剑术攻击技（盾击/突刺）+ 2 个强化增益技（坚毅/狂暴）+ 1 个满暴击条星辉终结技（均具独立动作，一周目可升至 Lv.10、二周目上限继续延伸） |
 | 装备系统 | **${EQUIPMENT_CATALOG.length} 件** | 覆盖 S01–S10 全 10 境商店与 BOSS 掉落，涵盖 6 大部位（武器/盾牌/头盔/盔甲/鞋子/饰品）与 5 种品质；攻击与防御/生命成长按全十境怪物血量防御曲线严格平滑标定 |
 | 药水系统 | **${POTION_CATALOG.length} 种生命恢复药水** | ${POTION_CATALOG.length} 档瞬间回血药水（含 S10 终章「星穹神殿圣泉 +2400」与「创世星辉神露 +4800」），共享 ${RPG_COMBAT_RULES.potionCooldownSec}s 冷却；已取消攻防增益药水，严禁设置精力药水 |
-| 怪物与首领生态 | **${totals.speciesCount} 个战斗物种（${totals.placedEnemyCount} 只） + ${totals.bossCount} 位实战 BOSS** | S01–S10 全部实装独立 AI、前摇预警、BOSS 局部加性受击反馈与全清唤醒机制；其中 S10 含三层平台 30 只高阶精英、三阶递进「${S10_FINAL_BOSS_NAME}」及 ${SKY_TEMPLE_GUARDIAN_SPECS.length} 尊 17.5m 守护巨像 |
+| 怪物与首领生态 | **${totals.speciesCount} 个战斗物种（${totals.placedEnemyCount} 只） + ${totals.bossCount} 位实战 BOSS** | S01–S10 全部实装独立 AI、前摇预警、BOSS 局部加性受击反馈与全清唤醒机制；其中 S10 含三层平台 90 只高阶精英（每层中央 5×6 整齐列阵面向台阶、不主动巡逻）、三阶递进「${S10_FINAL_BOSS_NAME}」及 ${SKY_TEMPLE_GUARDIAN_SPECS.length} 尊 17.5m 守护巨像 |
 | 美术原画档案馆 | **${CHARACTER_ART_ASSETS.length} 张成图资产** | 含主角十境总图与三视图 ${HERO_COSTUME_ART_ASSETS.length} 张、怪物/精英/BOSS/神像概念图、三视图、动作图与 BOSS 阶段图 ${monsterArtCount} 张（覆盖 ${artCatalog.totals.completed}/${artCatalog.totals.total} 个图鉴角色） |
 | 全局音频与混音 | **6 音频总线 + ${Object.keys(REALM_BGM_TRACKS).length} 境独立 BGM** | 支持主音量/BGM/音效/UI/BOSS 五路独立音量与静音，集中动态压缩器防爆音与 7 态 BGM 动态 Ducking 混音 |
 | 动态画质档位 | **${QUALITY_ORDER.length} 档 × 9 维参数** | 流畅 / 均衡 / 精致 / 梦幻，支持自适应硬件检测与运行期平滑降档 |
@@ -258,7 +258,7 @@ function buildOverviewChapter(artCatalog: ConceptArtCatalog): DesignDocChapter {
 1. **启程探索与立体穿越**：玩家进入 3D 幻境，沿盘山石径、溪流拱桥、悬空栈道、五层室内旋梯、珊瑚浅滩、星沙遗迹、高空浮岛与三层宇宙神殿推进，触发沿途检查点。
 2. **爽快近战与独立技战**：以 **三段轻击连斩 + 盾牌正面格挡（65% 减伤） + 方向闪避 + 跳跃/二段跳** 为核心骨架，衔接 **盾击（眩晕控制）/ 突刺（高速穿刺+打断眩晕）/ 坚毅（高额减伤）/ 狂暴（全伤害提升）/ 星辉暴击终结（4 秒十拍星斩必暴击）**。
 3. **打击反馈与全局连击**：每次命中均触发分级方向性星芒火花、暴击脉冲飘字与独立清脆音效，累计 25 次有效命中蓄满星辉暴击条；怪物/BOSS 血条右侧实时跃动非增益纯表现 **COMBO ×N** 连击计数。
-4. **清场永久化与十境首领决战**：S01–S09 全清区域守卫后唤醒当境 BOSS；S10 天空神殿分三层圣域，每层清光 10 只精英即唤醒对应阶段的 **「${S10_FINAL_BOSS_NAME}」**（一阶→二阶→三阶，前两阶击败不发奖励，第三阶彻底击败方结算终章大奖与通关）。
+4. **清场永久化与十境首领决战**：S01–S09 全清区域守卫后唤醒当境 BOSS；S10 天空神殿分三层圣域，每层清光 30 只列阵精英即唤醒对应阶段的 **「${S10_FINAL_BOSS_NAME}」**（一阶→二阶→三阶，前两阶击败不发奖励，第三阶彻底击败方结算终章大奖与通关）。
 5. **首领破局与二周目继承**：击败每境 BOSS 100% 必掉当境 **专属传说单手剑** 与 **史诗/传说饰品**；通关 S10 后弹出恭喜通关并可开启 **二周目**（全等级/属性/技能/装备/金币继承，怪物血攻防与装备/奖励沿难度曲线继续攀升，开始画面支持自由选择一周目/二周目）。
 6. **跨区成长继承**：角色等级、技能等级、未分配技能点、金币、装备穿戴、背包、药水库存、击杀进度、周目状态与音频音量设置全部跨区域无缝继承，并在浏览器本地自动保存。
 
@@ -393,7 +393,7 @@ function buildWorldRealmsChapter(): DesignDocChapter {
       arena: `三层递进圣域（P1 古代遗迹广场 / P2 铭文古碑圣殿 / P3 ${SKY_TEMPLE_LAYOUT.bossArena.name} ${fmtVec3(SKY_TEMPLE_LAYOUT.bossArena.center)} · 直径 ${SKY_TEMPLE_LAYOUT.bossArena.diameter}m）`,
       portal: '击败三阶终极首领后弹出恭喜通关与二周目入口',
       checkpoints: SKY_TEMPLE_LAYOUT.checkpoints.map((c) => `${c.name} \`${fmtVec3(c.position)}\``).join('、'),
-      details: `深空星云/星系/中子星/黑洞背景下的远古文明终极圣殿，含 **${SKY_TEMPLE_LAYOUT.platformCount} 层递进战斗平台**、**${SKY_TEMPLE_LAYOUT.staircaseCount} 座宏伟长阶**、**${SKY_TEMPLE_LAYOUT.glyphWallCount} 面未知文明星图石壁** 与 **东/南/西/北 ${SKY_TEMPLE_LAYOUT.guardianCount} 尊 17.5m 守护巨像**。除出生起始平台外，P1/P2/P3 每层均配置 **10 只高阶精英**（共 **${S10_EXPECTED_COUNTS.totalElites} 只精英**）；清空当层精英后，**「${S10_FINAL_BOSS_NAME}」** 依 **一阶→二阶→三阶** 逐层降临（前两阶击败不结算经验与装备掉落，第三层彻底击败后结算终章奖励、弹出恭喜通关并解锁二周目）。`,
+      details: `深空星云/星系/中子星/黑洞背景下的远古文明终极圣殿，含 **${SKY_TEMPLE_LAYOUT.platformCount} 层递进战斗平台**、**${SKY_TEMPLE_LAYOUT.staircaseCount} 座宏伟长阶**、**${SKY_TEMPLE_LAYOUT.glyphWallCount} 面未知文明星图石壁** 与 **东/南/西/北 ${SKY_TEMPLE_LAYOUT.guardianCount} 尊 17.5m 守护巨像**。除出生起始平台外，P1/P2/P3 每层中央均整齐列阵 **5×6 = 30 只高阶精英**（共 **${S10_EXPECTED_COUNTS.totalElites} 只精英**，统一面向台阶方向、不主动巡逻）；清空当层精英后，**「${S10_FINAL_BOSS_NAME}」** 依 **一阶→二阶→三阶** 逐层降临（前两阶击败不结算经验与装备掉落，第三层彻底击败后结算终章奖励、弹出恭喜通关并解锁二周目）。`,
       zones: '',
     },
   ];
@@ -1180,7 +1180,7 @@ ${s10BossStageRows}
 
 #### 2. S09 vs S10 精英怪与首领递进合理性说明
 
-- **精英怪平滑递增**：S09 天空之境精英（HP \`${s09EliteHpRange}\` / 攻 \`${s09EliteAtkRange}\` / 防 \`${s09EliteDefRange}\`，缩放 \`${s09Scale.toFixed(2)}×\`）→ S10 天空神殿精英（HP \`${s10EliteHpRange}\` / 攻 \`${s10EliteAtkRange}\` / 防 \`${s10EliteDefRange}\`，缩放 \`${s10Scale.toFixed(2)}×\`），血量增幅约 \`+22%\`、防御增幅约 \`+19%\`，匹配 30 只连续精英清场节奏且与全十境装备成长曲线契合。
+- **精英怪平滑递增**：S09 天空之境精英（HP \`${s09EliteHpRange}\` / 攻 \`${s09EliteAtkRange}\` / 防 \`${s09EliteDefRange}\`，缩放 \`${s09Scale.toFixed(2)}×\`）→ S10 天空神殿精英（HP \`${s10EliteHpRange}\` / 攻 \`${s10EliteAtkRange}\` / 防 \`${s10EliteDefRange}\`，缩放 \`${s10Scale.toFixed(2)}×\`），血量增幅约 \`+22%\`、防御增幅约 \`+19%\`，匹配 90 只列阵精英清场节奏且与全十境装备成长曲线契合。
 - **首领难度严格高于 S09 且三阶梯次增强**：在主角装备 S10 商店套并达到 Lv.50 的前提下，S10 一阶圣主在有效击杀耗时、P1 基础承伤占比与 P3 终结技威胁度上均严格高于 S09 雷霆山丘之王，随后二阶、三阶逐阶攀升（三阶未格挡大招约 52% MaxHP，正面举盾格挡约 18.2% MaxHP < 20% 公平上限），兼具终局压迫感与可操作性。
 
 #### 3. 第三圣域 4 尊 17.5m 守护巨像地标

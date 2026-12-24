@@ -57,7 +57,7 @@ export function computeHeroStats(params: {
     ? HERO_RULES.fullLegendaryBlockDamageReduction
     : HERO_RULES.blockDamageReduction;
 
-  const skillMasteryBonus: HeroStats = computeSkillMasteryTotals(params.skillRanks);
+  const skillMasteryBonus: HeroStats = computeSkillMasteryTotals(params.skillRanks, entry.level);
 
   let buffAttackMultiplier = 1;
   let buffDefenseMultiplier = 1;

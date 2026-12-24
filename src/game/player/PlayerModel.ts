@@ -53,6 +53,7 @@ function normalizeGeo(
   withSkinning: boolean,
   boneIndex = 0,
   vertexColorHex = '#FFFFFF',
+  preserveVertexColors = false,
 ): THREE.BufferGeometry {
   const geo = source.index ? source.toNonIndexed() : source.clone();
   if (!geo.attributes.normal) {
@@ -62,7 +63,9 @@ function normalizeGeo(
   if (!geo.attributes.uv) {
     geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(pos.count * 2), 2));
   }
-  paintVertexColor(geo, vertexColorHex);
+  if (!preserveVertexColors || !geo.attributes.color) {
+    paintVertexColor(geo, vertexColorHex);
+  }
   if (withSkinning) {
     const skinIndices = new Uint16Array(pos.count * 4);
     const skinWeights = new Float32Array(pos.count * 4);
@@ -73,6 +76,89 @@ function normalizeGeo(
     geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(skinIndices, 4));
     geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWeights, 4));
   }
+  return geo;
+}
+
+const _hairRootColor = new THREE.Color('#4B2B18');
+const _hairMidColor = new THREE.Color('#6F4326');
+const _hairHighlightColor = new THREE.Color('#96613A');
+const _hairTmpColor = new THREE.Color();
+
+/**
+ * 为短发几何体绘制从发根（深栗棕）到发中（暖栗棕）再到受光发梢（蜜栗高光）的柔和顶点色层次。
+ * 复用现有 staticMatteMat 材质桶，零额外 Draw Call。
+ */
+function paintHairGradient(
+  geo: THREE.BufferGeometry,
+  minY: number,
+  maxY: number,
+  highlightBias = 0.0,
+): void {
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const span = Math.max(0.001, maxY - minY);
+  const colors = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i += 1) {
+    const y = pos.getY(i);
+    const t = THREE.MathUtils.clamp((y - minY) / span, 0, 1);
+    const crownBump = THREE.MathUtils.clamp(Math.sin(t * Math.PI) * 0.65 + highlightBias, 0, 1);
+    if (t < 0.45) {
+      _hairTmpColor.copy(_hairRootColor).lerp(_hairMidColor, t / 0.45);
+    } else {
+      _hairTmpColor.copy(_hairMidColor).lerp(_hairHighlightColor, ((t - 0.45) / 0.55) * (0.45 + 0.55 * crownBump));
+    }
+    colors[i * 3] = _hairTmpColor.r;
+    colors[i * 3 + 1] = _hairTmpColor.g;
+    colors[i * 3 + 2] = _hairTmpColor.b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+}
+
+/**
+ * 生成圆润收尖的弧形雕塑发束（原点位于发根，沿 -Y 向下自然弯曲收尖）：
+ * 用于额前碎刘海、贴耳鬓角、头顶蓬松短簇与后颈短发层次，彻底杜绝方块/锯齿穿模。
+ */
+function createSculptedHairLockGeo(params: {
+  width: number;
+  length: number;
+  thickness: number;
+  curveZ: number;
+  curveX?: number;
+  tipTaper?: number;
+  widthSegs?: number;
+  heightSegs?: number;
+}): THREE.BufferGeometry {
+  const {
+    width,
+    length,
+    thickness,
+    curveZ,
+    curveX = 0,
+    tipTaper = 0.2,
+    widthSegs = 10,
+    heightSegs = 10,
+  } = params;
+  const geo = new THREE.SphereGeometry(0.5, widthSegs, heightSegs);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i += 1) {
+    const ux = pos.getX(i); // [-0.5, 0.5]
+    const uy = pos.getY(i); // [-0.5, 0.5], 0.5=root, -0.5=tip
+    const uz = pos.getZ(i); // [-0.5, 0.5]
+    const t = THREE.MathUtils.clamp(0.5 - uy, 0, 1); // 0=root -> 1=tip
+
+    // 发根饱满圆润、中段略厚、发梢优雅收尖为水滴弧面
+    const widthProfile = Math.pow(1 - t * 0.92, 0.62) * (1 - tipTaper * t) + (1 - t) * 0.24;
+    const thickProfile = (1 - t * 0.72) * (0.92 + 0.16 * Math.sin(t * Math.PI));
+    const bowOut = Math.sin(t * Math.PI) * 0.35 + t * t * 0.65;
+
+    const nx = ux * width * widthProfile + curveX * t * t;
+    const ny = -t * length;
+    // 内侧略微压平以便稳妥贴合头骨曲面，外侧保持饱满立体弧度
+    const zRound = uz < 0 ? uz * 0.72 : uz * 1.18;
+    const nz = zRound * thickness * thickProfile + curveZ * bowOut;
+
+    pos.setXYZ(i, nx, ny, nz);
+  }
+  geo.computeVertexNormals();
   return geo;
 }
 
@@ -509,10 +595,13 @@ function buildProceduralHeroBoyGroup(
     rawGeo: THREE.BufferGeometry,
     boneIdx: number,
     matIdx: number,
+    preserveVertexColors = false,
   ): void => {
     rawGeo.applyMatrix4(bones[boneIdx].matrixWorld);
     const vcHex = STATIC_MATTE_COLORS[matIdx] ?? '#FFFFFF';
-    buckets[matToBucketIndex(matIdx)].push(normalizeGeo(rawGeo, true, boneIdx, vcHex));
+    buckets[matToBucketIndex(matIdx)].push(
+      normalizeGeo(rawGeo, true, boneIdx, vcHex, preserveVertexColors),
+    );
     rawGeo.dispose();
   };
 
@@ -579,38 +668,136 @@ function buildProceduralHeroBoyGroup(
     addPartToBone(ear, BONE.head, MAT.skin);
   }
 
-  // 利落极短寸头短发（紧贴头骨轮廓，完全收纳于各场景头盔与兜帽内部，杜绝穿模）
-  const hairCrown = new THREE.SphereGeometry(0.292, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.58);
-  hairCrown.scale(1.01, 0.99, 1.01);
-  hairCrown.rotateX(-0.2);
-  hairCrown.translate(0, 0.275, -0.012);
-  addPartToBone(hairCrown, BONE.head, MAT.hair);
+  // 精致少年感蓬松短发（饱满圆润头冠 + 弧形层次碎刘海 + 贴耳收尖鬓角 + 后颈清爽短层，
+  // 彻底消除头皮穿模与方块感；发际前缘高于眉眼与双耳，全部轮廓严格收敛于 S04–S10 帽盔/兜帽内部）
+  const hairCrown = new THREE.SphereGeometry(0.312, 28, 22, 0, Math.PI * 2, 0, Math.PI * 0.44);
+  hairCrown.scale(1.02, 0.97, 1.015);
+  hairCrown.rotateX(-0.34);
+  hairCrown.translate(0, 0.288, -0.012);
+  paintHairGradient(hairCrown, 0.26, 0.59, 0.24);
+  addPartToBone(hairCrown, BONE.head, MAT.hair, true);
 
-  // 贴耳极短鬓角与后颈发际线
-  const napeCap = new THREE.SphereGeometry(0.286, 14, 10, 0, Math.PI * 2, Math.PI * 0.22, Math.PI * 0.42);
-  napeCap.scale(0.98, 0.94, 0.96);
-  napeCap.rotateX(-0.32);
-  napeCap.translate(0, 0.245, -0.024);
-  addPartToBone(napeCap, BONE.head, MAT.hair);
+  // 后脑与后颈贴合短发壳层（仅覆盖耳后与背面，绝不遮挡面部与双耳、绝不穿模）
+  const napeCap = new THREE.SphereGeometry(
+    0.308,
+    24,
+    16,
+    Math.PI * 1.04,
+    Math.PI * 0.92,
+    Math.PI * 0.32,
+    Math.PI * 0.42,
+  );
+  {
+    const pos = napeCap.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i += 1) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      // 越靠下越轻柔收拢贴近后颈，形成利落清爽的少年短发后际线
+      const lowT = THREE.MathUtils.clamp((-y - 0.05) / 0.18, 0, 1);
+      const taper = 1 - lowT * 0.1;
+      pos.setXYZ(i, x * taper, y, z * (1 - lowT * 0.06));
+    }
+    napeCap.computeVertexNormals();
+  }
+  napeCap.scale(1.01, 0.97, 1.0);
+  napeCap.translate(0, 0.282, -0.012);
+  paintHairGradient(napeCap, 0.08, 0.45, -0.05);
+  addPartToBone(napeCap, BONE.head, MAT.hair, true);
 
-  for (const side of [-1, 1]) {
-    const sideburn = new THREE.BoxGeometry(0.032, 0.085, 0.068);
-    sideburn.rotateZ(side * 0.08);
-    sideburn.translate(side * 0.264, 0.265, 0.045);
-    addPartToBone(sideburn, BONE.head, MAT.hair);
+  // 额前 7 缕弧形斜分碎刘海（发根隐入头冠，发梢柔和轻拂眉毛上方 y ≈ 0.345~0.375，不遮清澈双眸）
+  const sculptedBangs: Array<{
+    pos: [number, number, number];
+    rot: [number, number, number];
+    width: number;
+    length: number;
+    thickness: number;
+    curveZ: number;
+    curveX: number;
+  }> = [
+    // 主中分偏右碎刘海
+    { pos: [-0.015, 0.506, 0.215], rot: [-0.12, 0.02, 0.08], width: 0.118, length: 0.148, thickness: 0.064, curveZ: 0.064, curveX: 0.024 },
+    // 中左层次主刘海
+    { pos: [-0.095, 0.499, 0.205], rot: [-0.1, -0.2, 0.2], width: 0.112, length: 0.142, thickness: 0.06, curveZ: 0.06, curveX: -0.01 },
+    // 中右轻盈碎刘海
+    { pos: [0.082, 0.499, 0.205], rot: [-0.1, 0.22, -0.18], width: 0.114, length: 0.146, thickness: 0.06, curveZ: 0.06, curveX: 0.018 },
+    // 左额角过渡刘海
+    { pos: [-0.175, 0.484, 0.165], rot: [-0.06, -0.46, 0.28], width: 0.106, length: 0.142, thickness: 0.056, curveZ: 0.054, curveX: -0.012 },
+    // 右额角过渡刘海
+    { pos: [0.168, 0.484, 0.168], rot: [-0.06, 0.46, -0.26], width: 0.108, length: 0.144, thickness: 0.056, curveZ: 0.054, curveX: 0.012 },
+    // 太阳穴收边短缕（左/右）
+    { pos: [-0.236, 0.458, 0.108], rot: [0.0, -0.82, 0.2], width: 0.094, length: 0.144, thickness: 0.052, curveZ: 0.044, curveX: -0.008 },
+    { pos: [0.236, 0.458, 0.108], rot: [0.0, 0.82, -0.2], width: 0.094, length: 0.144, thickness: 0.052, curveZ: 0.044, curveX: 0.008 },
+  ];
+  for (const bang of sculptedBangs) {
+    const lockGeo = createSculptedHairLockGeo({
+      width: bang.width,
+      length: bang.length,
+      thickness: bang.thickness,
+      curveZ: bang.curveZ,
+      curveX: bang.curveX,
+      tipTaper: 0.18,
+    });
+    lockGeo.rotateX(bang.rot[0]);
+    lockGeo.rotateY(bang.rot[1]);
+    lockGeo.rotateZ(bang.rot[2]);
+    lockGeo.translate(bang.pos[0], bang.pos[1], bang.pos[2]);
+    paintHairGradient(lockGeo, 0.34, 0.52, 0.26);
+    addPartToBone(lockGeo, BONE.head, MAT.hair, true);
   }
 
-  // 额前极短平齐碎发边缘（严格位于头盔护额以内，z <= 0.275, y <= 0.43）
-  const shortFringeConfigs: Array<[number, number, number, number, number, number]> = [
-    [0.0, 0.395, 0.232, 0.13, 0.032, 0.042],
-    [-0.105, 0.382, 0.205, 0.085, 0.032, 0.04],
-    [0.105, 0.382, 0.205, 0.085, 0.032, 0.04],
+  // 贴耳弧形收尖短鬓角（清晰露出圆润小耳，告别直角方块）
+  for (const side of [-1, 1]) {
+    const sideburn = createSculptedHairLockGeo({
+      width: 0.072,
+      length: 0.155,
+      thickness: 0.048,
+      curveZ: 0.028,
+      curveX: -side * 0.012,
+      tipTaper: 0.22,
+    });
+    sideburn.rotateY(side * Math.PI * 0.44);
+    sideburn.rotateZ(side * 0.08);
+    sideburn.translate(side * 0.28, 0.388, 0.052);
+    paintHairGradient(sideburn, 0.22, 0.41, 0.05);
+    addPartToBone(sideburn, BONE.head, MAT.hair, true);
+  }
+
+  // 头顶与后脑短发蓬松层次簇（严格保持短发干练轮廓，背影视角生动立体，完全位于头盔以内）
+  const crownTufts: Array<{
+    pos: [number, number, number];
+    rot: [number, number, number];
+    width: number;
+    length: number;
+    thickness: number;
+    curveZ: number;
+  }> = [
+    { pos: [0.02, 0.558, 0.045], rot: [-1.18, 0.18, -0.06], width: 0.145, length: 0.19, thickness: 0.058, curveZ: 0.032 },
+    { pos: [-0.08, 0.542, 0.02], rot: [-1.25, -0.26, 0.12], width: 0.125, length: 0.175, thickness: 0.054, curveZ: 0.028 },
+    { pos: [0.095, 0.538, 0.01], rot: [-1.22, 0.32, -0.14], width: 0.125, length: 0.17, thickness: 0.052, curveZ: 0.028 },
+    // 后颈清爽层次短发梢（5 缕均匀贴合弧面）
+    { pos: [0.0, 0.245, -0.286], rot: [0.18, Math.PI, 0], width: 0.115, length: 0.115, thickness: 0.048, curveZ: 0.024 },
+    { pos: [-0.095, 0.252, -0.268], rot: [0.16, Math.PI + 0.36, 0.1], width: 0.105, length: 0.11, thickness: 0.045, curveZ: 0.022 },
+    { pos: [0.095, 0.252, -0.268], rot: [0.16, Math.PI - 0.36, -0.1], width: 0.105, length: 0.11, thickness: 0.045, curveZ: 0.022 },
+    { pos: [-0.185, 0.265, -0.21], rot: [0.12, Math.PI + 0.72, 0.14], width: 0.095, length: 0.105, thickness: 0.042, curveZ: 0.02 },
+    { pos: [0.185, 0.265, -0.21], rot: [0.12, Math.PI - 0.72, -0.14], width: 0.095, length: 0.105, thickness: 0.042, curveZ: 0.02 },
   ];
-  for (const [fx, fy, fz, sx, sy, sz] of shortFringeConfigs) {
-    const fringe = new THREE.BoxGeometry(sx, sy, sz);
-    fringe.rotateX(0.22);
-    fringe.translate(fx, fy, fz);
-    addPartToBone(fringe, BONE.head, MAT.hair);
+  for (const tuft of crownTufts) {
+    const tuftGeo = createSculptedHairLockGeo({
+      width: tuft.width,
+      length: tuft.length,
+      thickness: tuft.thickness,
+      curveZ: tuft.curveZ,
+      tipTaper: 0.2,
+      widthSegs: 8,
+      heightSegs: 8,
+    });
+    tuftGeo.rotateX(tuft.rot[0]);
+    tuftGeo.rotateY(tuft.rot[1]);
+    tuftGeo.rotateZ(tuft.rot[2]);
+    tuftGeo.translate(tuft.pos[0], tuft.pos[1], tuft.pos[2]);
+    paintHairGradient(tuftGeo, 0.12, 0.6, tuft.pos[1] > 0.4 ? 0.36 : -0.05);
+    addPartToBone(tuftGeo, BONE.head, MAT.hair, true);
   }
 
   // 左右上臂、袖口与旅人护手

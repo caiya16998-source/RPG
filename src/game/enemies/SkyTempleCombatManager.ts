@@ -49,10 +49,10 @@ export interface SkyTempleStageProgressSnapshot {
 
 /**
  * SCENE 10「天空神殿」专属三层精英 + 三阶递进首领管理器（SkyTempleCombatManager）：
- * - 严格不含初始入口前庭，第一/二/三层平台每层配置 10 只高阶精英怪（共 30 只精英）。
- * - 消灭第一层全部 10 只精英后，BOSS「星穹神殿圣主（一阶）」于第一层显现；击败后不发经验与装备，圣主升往第二层。
- * - 消灭第二层全部 10 只精英且一阶已击退后，圣主（二阶）于第二层显现；击败后同样不发经验与装备，圣主退守第三层。
- * - 消灭第三层全部 10 只精英且二阶已击退后，圣主（三阶终极形态）于第三层显现；击败后发放全额终章奖励并触发通关与二周目提示。
+ * - 严格不含初始入口前庭，第一/二/三层平台每层中央整齐列阵 30 只高阶精英怪（共 90 只精英），统一面向台阶且不主动巡逻。
+ * - 消灭第一层全部 30 只精英后，BOSS「星穹神殿圣主（一阶）」于第一层显现；击败后不发经验与装备，圣主升往第二层。
+ * - 消灭第二层全部 30 只精英且一阶已击退后，圣主（二阶）于第二层显现；击败后同样不发经验与装备，圣主退守第三层。
+ * - 消灭第三层全部 30 只精英且二阶已击退后，圣主（三阶终极形态）于第三层显现；击败后发放全额终章奖励并触发通关与二周目提示。
  */
 export class SkyTempleCombatManager {
   public readonly realmId = 'cloud_terrace' as const;
@@ -232,7 +232,7 @@ export class SkyTempleCombatManager {
       }
     }
 
-    // 检查是否刚清空了某个平台的全部 10 只精英，但上一层圣主尚未击退
+    // 检查是否刚清空了某个平台的全部 30 只精英，但上一层圣主尚未击退
     const nextStage = this.getNextPendingBossStage();
     if (nextStage !== null) {
       for (const checkStage of [2, 3] as const) {
@@ -592,7 +592,7 @@ export class SkyTempleCombatManager {
     return [
       {
         key: 'temp_s10_sky_temple_elites',
-        label: 'SCENE 10 天空神殿三层平台 30 只高阶精英守卫合批模型',
+        label: 'SCENE 10 天空神殿三层平台 90 只高阶精英守卫合批模型',
         category: 'enemy',
         replaceableByGlb: '/assets/models/cloud_terrace/',
         instanced: true,

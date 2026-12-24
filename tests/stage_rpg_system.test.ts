@@ -107,11 +107,11 @@ describe('RPG-01 ~ RPG-08：01–05 统一战斗、成长、技能加点、装�
       level: 10,
       equippedInstances: {},
       skillRanks: {
-        skill_shield_bash: 4, // +3 -> +6 ATK, +24 HP, +3 DEF
-        skill_azure_thrust: 4, // +3 -> +6 ATK, +1.2% Crit
-        skill_fortitude: 3, // +2 -> +2 ATK, +32 HP, +2 DEF
-        skill_berserk: 3, // +2 -> +4 ATK, +10 HP, +1.0% Crit
-        skill_dreamlight_finisher: 2, // +1 -> +2 ATK, +10 HP, +1 DEF, +0.5% Crit
+        skill_shield_bash: 4, // +3 -> +15 ATK, +90 HP, +12 DEF
+        skill_azure_thrust: 4, // +3 -> +21 ATK, +36 HP, +3 DEF, +1.2% Crit
+        skill_fortitude: 3, // +2 -> +6 ATK, +100 HP, +10 DEF
+        skill_berserk: 3, // +2 -> +12 ATK, +40 HP, +4 DEF, +1.0% Crit
+        skill_dreamlight_finisher: 2, // +1 -> +6 ATK, +32 HP, +3 DEF, +0.5% Crit
       },
       activeBuffs: [],
     });
@@ -123,13 +123,13 @@ describe('RPG-01 ~ RPG-08：01–05 统一战斗、成长、技能加点、装�
       skill_berserk: 3,
       skill_dreamlight_finisher: 2,
     });
-    expect(mastery.attack).toBe(20);
-    expect(mastery.maxHp).toBe(76);
-    expect(mastery.defense).toBe(6);
+    expect(mastery.attack).toBe(60);
+    expect(mastery.maxHp).toBe(298);
+    expect(mastery.defense).toBe(32);
     expect(mastery.critRate).toBeCloseTo(0.027, 4);
-    expect(investedLv10.total.attack).toBe(baseLv10.total.attack + 20);
-    expect(investedLv10.total.maxHp).toBe(baseLv10.total.maxHp + 76);
-    expect(investedLv10.total.defense).toBe(baseLv10.total.defense + 6);
+    expect(investedLv10.total.attack).toBe(baseLv10.total.attack + 60);
+    expect(investedLv10.total.maxHp).toBe(baseLv10.total.maxHp + 298);
+    expect(investedLv10.total.defense).toBe(baseLv10.total.defense + 32);
     expect(investedLv10.combatPower).toBeGreaterThan(baseLv10.combatPower);
   });
 
@@ -176,7 +176,7 @@ describe('RPG-01 ~ RPG-08：01–05 统一战斗、成长、技能加点、装�
 
     const afterUpgrade = profile.getSnapshot();
     expect(afterUpgrade.skillPoints).toBe(beforeUpgrade.skillPoints - 4);
-    expect(afterUpgrade.stats.total.attack).toBe(atkBefore + 4 + 1 + 2);
+    expect(afterUpgrade.stats.total.attack).toBe(atkBefore + 10 + 3 + 6);
     const bashAfter = afterUpgrade.skills.find((s) => s.id === 'skill_shield_bash')!;
     expect(bashAfter.damageMultiplier).toBeGreaterThan(bashBefore.damageMultiplier);
     expect(bashAfter.stunSec).toBeCloseTo(2.5, 4);

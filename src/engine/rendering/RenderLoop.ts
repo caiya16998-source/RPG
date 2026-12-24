@@ -165,26 +165,35 @@ export class RenderLoop {
 
   private afterSoftwareDraw(cb: () => void): void {
     const gl = this.getGlContext();
-    if (gl && 'fenceSync' in gl && typeof gl.fenceSync === 'function') {
+    if (
+      gl &&
+      !gl.isContextLost?.() &&
+      'fenceSync' in gl &&
+      typeof gl.fenceSync === 'function'
+    ) {
       const gl2 = gl as WebGL2RenderingContext;
-      const sync = gl2.fenceSync(gl2.SYNC_GPU_COMMANDS_COMPLETE, 0);
-      gl2.flush();
-      const poll = () => {
-        if (!this.isActive()) {
-          if (sync) gl2.deleteSync(sync);
-          return;
-        }
-        const status = sync ? gl2.getSyncParameter(sync, gl2.SYNC_STATUS) : gl2.SIGNALED;
-        if (status === gl2.UNSIGNALED) {
-          this.timeoutId = setTimeout(poll, 5);
-        } else {
-          if (sync) gl2.deleteSync(sync);
-          this.timeoutId = setTimeout(cb, 75);
-        }
-      };
-      this.timeoutId = setTimeout(poll, 5);
-    } else {
-      this.timeoutId = setTimeout(cb, 80);
+      try {
+        const sync = gl2.fenceSync(gl2.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        gl2.flush();
+        const poll = () => {
+          if (!this.isActive() || gl2.isContextLost?.()) {
+            if (sync && !gl2.isContextLost?.()) gl2.deleteSync(sync);
+            return;
+          }
+          const status = sync ? gl2.getSyncParameter(sync, gl2.SYNC_STATUS) : gl2.SIGNALED;
+          if (status === gl2.UNSIGNALED) {
+            this.timeoutId = setTimeout(poll, 5);
+          } else {
+            if (sync) gl2.deleteSync(sync);
+            this.timeoutId = setTimeout(cb, 75);
+          }
+        };
+        this.timeoutId = setTimeout(poll, 5);
+        return;
+      } catch {
+        // 降级为固定延时节流
+      }
     }
+    this.timeoutId = setTimeout(cb, 80);
   }
 }

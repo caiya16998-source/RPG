@@ -49,21 +49,23 @@ describe('传说防具 S10 独占商店、全传说六件套 75% 盾挡与金币
       }
     }
 
-    // 校验属性与售价大幅高于对应 S10 史诗防具，且二周目平滑进阶
-    const pairs: Array<[string, string]> = [
-      ['eq_s10_shield_epic', 'eq_s10_shield_legendary'],
-      ['eq_s10_helmet_epic', 'eq_s10_helmet_legendary'],
-      ['eq_s10_armor_epic', 'eq_s10_armor_legendary'],
-      ['eq_s10_boots_epic', 'eq_s10_boots_legendary'],
+    // 校验属性与售价高于对应 S10 史诗防具（售价已上调 50% 至约史诗 3.24–3.31 倍），且二周目平滑进阶
+    const pairs: Array<[string, string, number, number]> = [
+      ['eq_s10_shield_epic', 'eq_s10_shield_legendary', 18000, 7200],
+      ['eq_s10_helmet_epic', 'eq_s10_helmet_legendary', 16125, 6450],
+      ['eq_s10_armor_epic', 'eq_s10_armor_legendary', 22125, 8850],
+      ['eq_s10_boots_epic', 'eq_s10_boots_legendary', 15375, 6150],
     ];
-    for (const [epicId, legId] of pairs) {
+    for (const [epicId, legId, expectedBuy, expectedSell] of pairs) {
       const epic = EQUIPMENT_BY_ID[epicId];
       const leg = EQUIPMENT_BY_ID[legId];
       const legNg1 = resolveEquipmentDefinition(legId, 1)!;
       expect(leg.quality).toBe('legendary');
       expect(leg.stats.defense!).toBeGreaterThan(epic.stats.defense!);
       expect(leg.stats.maxHp!).toBeGreaterThan(epic.stats.maxHp!);
-      expect(leg.buyPrice).toBeGreaterThanOrEqual(epic.buyPrice * 4);
+      expect(leg.buyPrice).toBe(expectedBuy);
+      expect(leg.sellPrice).toBe(expectedSell);
+      expect(leg.buyPrice).toBeGreaterThanOrEqual(epic.buyPrice * 3);
       expect(legNg1.stats.defense!).toBeGreaterThan(leg.stats.defense!);
       expect(legNg1.buyPrice).toBeGreaterThan(leg.buyPrice * 3);
     }

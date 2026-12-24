@@ -19,47 +19,51 @@ export interface SkillMasteryPerRankBonus {
 /**
  * 技能加点永久属性成长表（替代装备强化）：
  * 每次消耗 1 技能点升级技能，除提升该技能的实战倍率外，还永久提供对应的剑术修为面板加成。
- * （Lv1 默认解锁等级为 1 级，额外加点次数 = rank - 1）
+ * （Lv1 默认解锁等级为 1 级，额外加点次数 = rank - 1；暴击率加成保持不变）
+ * - S10 毕业（Lv.48）时技能修为总占比约 25%，Lv.51+ 二周目及以后随等级平滑缩放以维持约 25% 占比。
  */
 export const SKILL_MASTERY_PER_UPGRADE: Readonly<Record<string, SkillMasteryPerRankBonus>> = {
   skill_shield_bash: {
-    attack: 2,
-    defense: 1,
-    maxHp: 8,
+    attack: 5,
+    defense: 4,
+    maxHp: 30,
     critRate: 0,
-    label: '每级永久 +2 攻击、+8 生命、+1 防御',
+    label: '每级永久 +5 攻击、+30 生命、+4 防御',
   },
   skill_azure_thrust: {
-    attack: 2,
-    defense: 0,
-    maxHp: 0,
+    attack: 7,
+    defense: 1,
+    maxHp: 12,
     critRate: 0.004,
-    label: '每级永久 +2 攻击、+0.4% 暴击',
+    label: '每级永久 +7 攻击、+12 生命、+1 防御、+0.4% 暴击',
   },
   skill_fortitude: {
-    attack: 1,
-    defense: 1,
-    maxHp: 16,
+    attack: 3,
+    defense: 5,
+    maxHp: 50,
     critRate: 0,
-    label: '每级永久 +16 生命、+1 防御、+1 攻击',
+    label: '每级永久 +50 生命、+5 防御、+3 攻击',
   },
   skill_berserk: {
-    attack: 2,
-    defense: 0,
-    maxHp: 5,
+    attack: 6,
+    defense: 2,
+    maxHp: 20,
     critRate: 0.005,
-    label: '每级永久 +2 攻击、+5 生命、+0.5% 暴击',
+    label: '每级永久 +6 攻击、+20 生命、+2 防御、+0.5% 暴击',
   },
   skill_dreamlight_finisher: {
-    attack: 2,
-    defense: 1,
-    maxHp: 10,
+    attack: 6,
+    defense: 3,
+    maxHp: 32,
     critRate: 0.005,
-    label: '每级永久 +2 攻击、+10 生命、+1 防御、+0.5% 暴击',
+    label: '每级永久 +6 攻击、+32 生命、+3 防御、+0.5% 暴击',
   },
 };
 
-export function computeSkillMasteryTotals(skillRanks: Readonly<Record<string, number>>): HeroStats {
+export function computeSkillMasteryTotals(
+  skillRanks: Readonly<Record<string, number>>,
+  heroLevel = 50,
+): HeroStats {
   let maxHp = 0;
   let attack = 0;
   let defense = 0;
@@ -74,6 +78,17 @@ export function computeSkillMasteryTotals(skillRanks: Readonly<Record<string, nu
     attack += bonus.attack * upgrades;
     defense += bonus.defense * upgrades;
     critRate += bonus.critRate * upgrades;
+  }
+
+  // 二周目及以后（Lv.51+）仅平滑缩放攻击、生命、防御，暴击率严格不变
+  if (heroLevel > 50) {
+    const k = (heroLevel - 50) / 50;
+    const atkMult = k <= 1 ? Math.pow(1.78, k) : 1.78 * Math.pow(2.92, k - 1);
+    const defMult = k <= 1 ? Math.pow(1.31, k) : 1.31 * Math.pow(1.93, k - 1);
+    const hpMult = k <= 1 ? Math.pow(1.34, k) : 1.34 * Math.pow(1.99, k - 1);
+    attack = Math.round(attack * atkMult);
+    defense = Math.round(defense * defMult);
+    maxHp = Math.round(maxHp * hpMult);
   }
 
   return {

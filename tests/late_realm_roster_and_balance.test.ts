@@ -217,11 +217,11 @@ describe('S06–S09 怪物增编（递增精英数量）与 S01–S09 锁定技�
     expect(HERO_SKILLS[3].buffValuePerRank).toBe(0.05);
     expect(HERO_SKILLS[4].baseDamageMultiplier).toBe(2.8);
     expect(HERO_SKILLS[4].damageMultiplierPerRank).toBe(0.2);
-    expect(SKILL_MASTERY_PER_UPGRADE.skill_shield_bash).toMatchObject({ attack: 2, defense: 1, maxHp: 8, critRate: 0 });
-    expect(SKILL_MASTERY_PER_UPGRADE.skill_azure_thrust).toMatchObject({ attack: 2, defense: 0, maxHp: 0, critRate: 0.004 });
-    expect(SKILL_MASTERY_PER_UPGRADE.skill_fortitude).toMatchObject({ attack: 1, defense: 1, maxHp: 16, critRate: 0 });
-    expect(SKILL_MASTERY_PER_UPGRADE.skill_berserk).toMatchObject({ attack: 2, defense: 0, maxHp: 5, critRate: 0.005 });
-    expect(SKILL_MASTERY_PER_UPGRADE.skill_dreamlight_finisher).toMatchObject({ attack: 2, defense: 1, maxHp: 10, critRate: 0.005 });
+    expect(SKILL_MASTERY_PER_UPGRADE.skill_shield_bash).toMatchObject({ attack: 5, defense: 4, maxHp: 30, critRate: 0 });
+    expect(SKILL_MASTERY_PER_UPGRADE.skill_azure_thrust).toMatchObject({ attack: 7, defense: 1, maxHp: 12, critRate: 0.004 });
+    expect(SKILL_MASTERY_PER_UPGRADE.skill_fortitude).toMatchObject({ attack: 3, defense: 5, maxHp: 50, critRate: 0 });
+    expect(SKILL_MASTERY_PER_UPGRADE.skill_berserk).toMatchObject({ attack: 6, defense: 2, maxHp: 20, critRate: 0.005 });
+    expect(SKILL_MASTERY_PER_UPGRADE.skill_dreamlight_finisher).toMatchObject({ attack: 6, defense: 3, maxHp: 32, critRate: 0.005 });
 
     // 验证 S02–S05 BOSS 技能倍率在数据层与运行层完全同步
     for (const atk of S02_BOSS_DEFINITION.attacks) {

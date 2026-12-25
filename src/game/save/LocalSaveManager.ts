@@ -452,6 +452,19 @@ export class LocalSaveManager {
     }
   }
 
+  /**
+   * 清理已到期的 BOSS 5 分钟刷新时间戳（仅清理 bossRespawnAtByRealm，绝不触碰任何普通怪/精英怪永久击败记录）。
+   */
+  clearExpiredBossRespawn(realmId: RealmId | string, now = Date.now()): boolean {
+    const ts = this.getBossRespawnAt(realmId);
+    if (ts !== null && ts <= now) {
+      delete this.data.bossRespawnAtByRealm[realmId];
+      this.save();
+      return true;
+    }
+    return false;
+  }
+
   setRealmNormalEnemiesCleared(realmId: RealmId | string, cleared: boolean): void {
     if (this.data.realmClearedNormalEnemies[realmId] !== cleared) {
       this.data.realmClearedNormalEnemies[realmId] = cleared;
@@ -589,6 +602,9 @@ export class LocalSaveManager {
       p.totalBossKills > 0 ||
       p.equipmentBag.length > 0 ||
       p.gold !== 60 ||
+      (p.permanentStatBonus?.maxHp ?? 0) > 0 ||
+      (p.permanentStatBonus?.attack ?? 0) > 0 ||
+      (p.permanentStatBonus?.defense ?? 0) > 0 ||
       (p.newGamePlusCycle ?? 0) > 0 ||
       (p.campaignClears ?? 0) > 0 ||
       typeof this.data.extra.lastVisitedRealmId === 'string'

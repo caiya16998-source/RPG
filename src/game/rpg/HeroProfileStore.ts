@@ -12,6 +12,8 @@ import {
   POTION_CATALOG,
   REALM_SHOP_ITEM_IDS,
   rollBossRealmChestItemIds,
+  STAT_BOOST_BY_ID,
+  STAT_BOOST_CATALOG,
 } from '../../data/items.data.ts';
 import {
   getCycleDisplayLabel,
@@ -117,6 +119,11 @@ export class HeroProfileStore {
   private newGamePlusCycle = 0;
   private campaignClears = 0;
   private pendingBossChests: PendingBossLootChest[] = [];
+  private permanentStatBonus: { maxHp: number; attack: number; defense: number } = {
+    maxHp: 0,
+    attack: 0,
+    defense: 0,
+  };
   private nextToastId = 1;
   private recentToasts: RpgToastEvent[] = [];
   private cachedSnapshot: HeroProfileSnapshot | null = null;
@@ -181,6 +188,7 @@ export class HeroProfileStore {
       equippedInstances: this.getEquippedInstanceMap(),
       skillRanks: this.skillRanks,
       activeBuffs: this.activeBuffs,
+      permanentStatBonus: this.permanentStatBonus,
     });
   }
 
@@ -313,6 +321,7 @@ export class HeroProfileStore {
       equippedInstances,
       skillRanks: this.skillRanks,
       activeBuffs: this.activeBuffs,
+      permanentStatBonus: this.permanentStatBonus,
     });
     const xpToNext = entry.xpToNext;
     const xpProgressRatio =
@@ -953,7 +962,48 @@ export class HeroProfileStore {
       potions: potionIds
         .map((id) => POTION_BY_ID[id])
         .filter((x): x is NonNullable<typeof x> => Boolean(x)),
+      statBoosts: STAT_BOOST_CATALOG,
     };
+  }
+
+  /**
+   * 商店购买永久基础属性秘果（固定单价 15,000 金币）：
+   * - +20 基础攻击 / +100 基础生命 / +10 基础防御
+   * - 购买后立即生效并跨场景、跨周目永久保留。
+   */
+  buyPermanentStatBoost(itemId: string): SimpleActionResult {
+    const def = STAT_BOOST_BY_ID[itemId];
+    if (!def) {
+      return { ok: false, reason: '属性道具不存在' };
+    }
+    if (this.gold < def.buyPrice) {
+      return {
+        ok: false,
+        reason: `金币不足（需要 ${def.buyPrice.toLocaleString('en-US')} 金币）`,
+      };
+    }
+
+    this.gold -= def.buyPrice;
+    this.permanentStatBonus[def.statKey] += def.bonusAmount;
+    if (def.statKey === 'maxHp') {
+      const nextMaxHp = this.getComputedStats().total.maxHp;
+      this.currentHp = Math.min(nextMaxHp, this.currentHp + def.bonusAmount);
+    }
+
+    const statLabel =
+      def.statKey === 'attack'
+        ? `基础攻击 +${def.bonusAmount}`
+        : def.statKey === 'maxHp'
+          ? `基础生命 +${def.bonusAmount}`
+          : `基础防御 +${def.bonusAmount}`;
+    this.pushToast(
+      'shop',
+      `服用「${def.name}」`,
+      `永久获得 ${statLabel}（花费 ${def.buyPrice.toLocaleString('en-US')} 金币）`,
+    );
+    this.persist();
+    this.emit();
+    return { ok: true };
   }
 
   buyEquipment(_itemId: string, _realmId?: RealmId): SimpleActionResult {
@@ -1295,6 +1345,7 @@ export class HeroProfileStore {
         items: c.items.map((i) => ({ ...i })),
         position: { ...c.position },
       })),
+      permanentStatBonus: { ...this.permanentStatBonus },
     };
   }
 
@@ -1412,6 +1463,21 @@ export class HeroProfileStore {
       typeof data.xpCurveVersion === 'number' && Number.isFinite(data.xpCurveVersion)
         ? Math.floor(data.xpCurveVersion)
         : 0;
+    const rawPerm = data.permanentStatBonus;
+    this.permanentStatBonus = {
+      maxHp:
+        rawPerm && typeof rawPerm.maxHp === 'number' && Number.isFinite(rawPerm.maxHp)
+          ? Math.max(0, Math.floor(rawPerm.maxHp))
+          : 0,
+      attack:
+        rawPerm && typeof rawPerm.attack === 'number' && Number.isFinite(rawPerm.attack)
+          ? Math.max(0, Math.floor(rawPerm.attack))
+          : 0,
+      defense:
+        rawPerm && typeof rawPerm.defense === 'number' && Number.isFinite(rawPerm.defense)
+          ? Math.max(0, Math.floor(rawPerm.defense))
+          : 0,
+    };
 
     const computed = this.getComputedStats();
     const rawHp = typeof data.currentHp === 'number' && Number.isFinite(data.currentHp) ? data.currentHp : computed.total.maxHp;
@@ -1507,6 +1573,7 @@ export class HeroProfileStore {
     this.newGamePlusCycle = 0;
     this.campaignClears = 0;
     this.pendingBossChests = [];
+    this.permanentStatBonus = { maxHp: 0, attack: 0, defense: 0 };
     this.recentToasts = [];
     this.currentHp = getHeroLevelEntry(HERO_RULES.startingLevel).baseStats.maxHp;
     this.cachedSnapshot = null;

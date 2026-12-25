@@ -520,13 +520,22 @@ export function smoothstep01(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
+export interface CloudFormationTransformResult {
+  x: number;
+  y: number;
+  z: number;
+  along: number;
+  edgeAlpha: number;
+}
+
 /**
- * 纯函数计算单朵云在任意时间点的世界锚点与回绕边缘淡入淡出系数（供运行时与自动化测试共享）
+ * 零分配版本：将单朵云在任意时间点的世界锚点与边缘淡入淡出系数写入复用对象（运行时每帧零 GC）
  */
-export function evaluateCloudFormationTransform(
+export function evaluateCloudFormationTransformInto(
   spec: CloudFormationSpec,
   elapsedSec: number,
-): { x: number; y: number; z: number; along: number; edgeAlpha: number } {
+  out: CloudFormationTransformResult,
+): CloudFormationTransformResult {
   const span = CLOUD_WIND_SPEC.wrapSpanMeters;
   const half = CLOUD_WIND_SPEC.halfWrapSpanMeters;
   const fade = CLOUD_WIND_SPEC.edgeFadeMeters;
@@ -536,13 +545,29 @@ export function evaluateCloudFormationTransform(
 
   const fadeIn = smoothstep01(-half, -half + fade, wrapped);
   const fadeOut = 1.0 - smoothstep01(half - fade, half, wrapped);
-  const edgeAlpha = fadeIn * fadeOut;
 
-  const x = CLOUD_WIND_SPEC.dirX * wrapped + CLOUD_WIND_SPEC.perpX * spec.crossOffset;
-  const z = CLOUD_WIND_SPEC.dirZ * wrapped + CLOUD_WIND_SPEC.perpZ * spec.crossOffset;
-  const y = spec.anchorY + Math.sin(elapsedSec * spec.bobFreq + spec.bobPhase) * spec.bobAmp;
+  out.x = CLOUD_WIND_SPEC.dirX * wrapped + CLOUD_WIND_SPEC.perpX * spec.crossOffset;
+  out.z = CLOUD_WIND_SPEC.dirZ * wrapped + CLOUD_WIND_SPEC.perpZ * spec.crossOffset;
+  out.y = spec.anchorY + Math.sin(elapsedSec * spec.bobFreq + spec.bobPhase) * spec.bobAmp;
+  out.along = wrapped;
+  out.edgeAlpha = fadeIn * fadeOut;
+  return out;
+}
 
-  return { x, y, z, along: wrapped, edgeAlpha };
+/**
+ * 纯函数计算单朵云在任意时间点的世界锚点与回绕边缘淡入淡出系数（供运行时与自动化测试共享）
+ */
+export function evaluateCloudFormationTransform(
+  spec: CloudFormationSpec,
+  elapsedSec: number,
+): CloudFormationTransformResult {
+  return evaluateCloudFormationTransformInto(spec, elapsedSec, {
+    x: 0,
+    y: 0,
+    z: 0,
+    along: 0,
+    edgeAlpha: 0,
+  });
 }
 
 /**
@@ -991,27 +1016,51 @@ export function buildTwoLayerDynamicClouds(
   instancedMesh.renderOrder = 1;
   group.add(instancedMesh);
 
-  // 复用变换辅助对象，运行时零 GC 分配
+  // 预计算全部 78 个云瓣的静态旋转+缩放矩阵，运行时每帧仅更新平移列，彻底消除 78 次四元数与 18 次对象分配
   const dummy = new THREE.Object3D();
+  const baseMatrices = new Float32Array(maxInstances * 16);
+  {
+    let initIdx = 0;
+    for (let c = 0; c < LAKE_CLOUD_FORMATIONS.length; c += 1) {
+      const cloud = LAKE_CLOUD_FORMATIONS[c];
+      for (let p = 0; p < cloud.puffs.length && initIdx < maxInstances; p += 1) {
+        const puff = cloud.puffs[p];
+        dummy.position.set(0, 0, 0);
+        dummy.rotation.set(0, puff.rotY, puff.rotZ);
+        dummy.scale.set(puff.sx, puff.sy, puff.sz);
+        dummy.updateMatrix();
+        baseMatrices.set(dummy.matrix.elements, initIdx * 16);
+        initIdx += 1;
+      }
+    }
+  }
+  const transformScratch: CloudFormationTransformResult = {
+    x: 0,
+    y: 0,
+    z: 0,
+    along: 0,
+    edgeAlpha: 0,
+  };
   let cloudClockSec = 0;
   let activeInstanceCount = CLOUD_INSTANCE_COUNT_BY_TIER[initialQuality.tier];
   let disposed = false;
 
   const syncInstances = () => {
     if (disposed) return;
+    const matArray = instancedMesh.instanceMatrix.array as Float32Array;
     let instanceIdx = 0;
     for (let c = 0; c < LAKE_CLOUD_FORMATIONS.length; c += 1) {
       if (instanceIdx >= activeInstanceCount) break;
       const cloud = LAKE_CLOUD_FORMATIONS[c];
-      const tr = evaluateCloudFormationTransform(cloud, cloudClockSec);
+      const tr = evaluateCloudFormationTransformInto(cloud, cloudClockSec, transformScratch);
 
       for (let p = 0; p < cloud.puffs.length && instanceIdx < activeInstanceCount; p += 1) {
         const puff = cloud.puffs[p];
-        dummy.position.set(tr.x + puff.ox, tr.y + puff.oy, tr.z + puff.oz);
-        dummy.rotation.set(0, puff.rotY, puff.rotZ);
-        dummy.scale.set(puff.sx, puff.sy, puff.sz);
-        dummy.updateMatrix();
-        instancedMesh.setMatrixAt(instanceIdx, dummy.matrix);
+        const offset = instanceIdx * 16;
+        matArray.set(baseMatrices.subarray(offset, offset + 16), offset);
+        matArray[offset + 12] = tr.x + puff.ox;
+        matArray[offset + 13] = tr.y + puff.oy;
+        matArray[offset + 14] = tr.z + puff.oz;
         cloudAlphaArray[instanceIdx] = tr.edgeAlpha;
         instanceIdx += 1;
       }

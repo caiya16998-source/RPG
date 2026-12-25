@@ -101,27 +101,66 @@ export function computeSkillMasteryTotals(
 /**
  * 统一 RPG 战斗数值规则
  * - 暴击伤害倍率 1.45x（星辉暴击终结必触发暴击）
- * - 01–10 区域来袭攻击缩放：随主角防御与有效生命指数增长平滑递增，与普通/精英及 BOSS 独立攻击曲线配合实现“后期清怪愈发爽快、BOSS 挑战逐步升级”
+ * - realmIncomingAttackScale：01–10 首领 BOSS 来袭攻击缩放（方案 A 渐进增强 +15%～+20%，保持严格递增）
+ * - realmBossStatScale：01–10 首领 BOSS 独立生命与防御渐进增强（方案 A：生命 +20%～+48%、防御 +15%～+25%，仅作用于首领）
+ * - realmMobIncomingAttackScale：01–10 普通/精英怪独立来袭攻击缩放（保持不变：前中期温和下调 15%–21%、中后期渐进削弱 30%–48%，核心压力集中于首领战）
  */
+export interface RealmBossStatScale {
+  readonly hpMult: number;
+  readonly defMult: number;
+}
+
 export const RPG_COMBAT_RULES = {
   critDamageMultiplier: 1.45,
   potionCooldownSec: 20,
   realmIncomingAttackScale: {
-    lake_secret: 1.55,
-    whisper_meadow: 4.8,
-    crystal_grove: 6.4,
-    amber_canyon: 6.5,
-    frost_mirror: 6.8,
-    moonlit_marsh: 8.2,
-    coral_coast: 8.8,
-    starlight_ruins: 9.2,
-    sky_realm: 14.2,
-    cloud_terrace: 14.5,
+    lake_secret: 1.78,
+    whisper_meadow: 5.52,
+    crystal_grove: 7.36,
+    amber_canyon: 7.61,
+    frost_mirror: 8.02,
+    moonlit_marsh: 9.68,
+    coral_coast: 10.47,
+    starlight_ruins: 11.04,
+    sky_realm: 17.04,
+    cloud_terrace: 17.4,
+  } as Readonly<Record<RealmId, number>>,
+  realmBossStatScale: {
+    lake_secret: { hpMult: 1.2, defMult: 1.15 },
+    whisper_meadow: { hpMult: 1.22, defMult: 1.15 },
+    crystal_grove: { hpMult: 1.25, defMult: 1.16 },
+    amber_canyon: { hpMult: 1.32, defMult: 1.18 },
+    frost_mirror: { hpMult: 1.35, defMult: 1.2 },
+    moonlit_marsh: { hpMult: 1.38, defMult: 1.2 },
+    coral_coast: { hpMult: 1.4, defMult: 1.22 },
+    starlight_ruins: { hpMult: 1.44, defMult: 1.24 },
+    sky_realm: { hpMult: 1.46, defMult: 1.25 },
+    cloud_terrace: { hpMult: 1.48, defMult: 1.25 },
+  } as Readonly<Record<RealmId, RealmBossStatScale>>,
+  realmMobIncomingAttackScale: {
+    lake_secret: 1.32,
+    whisper_meadow: 3.95,
+    crystal_grove: 5.05,
+    amber_canyon: 4.55,
+    frost_mirror: 4.45,
+    moonlit_marsh: 5.2,
+    coral_coast: 5.35,
+    starlight_ruins: 5.45,
+    sky_realm: 7.25,
+    cloud_terrace: 7.3,
   } as Readonly<Record<RealmId, number>>,
 } as const;
 
 export function getRealmIncomingAttackScale(realmId: RealmId): number {
   return RPG_COMBAT_RULES.realmIncomingAttackScale[realmId] ?? 1.0;
+}
+
+export function getRealmBossStatScale(realmId: RealmId): RealmBossStatScale {
+  return RPG_COMBAT_RULES.realmBossStatScale[realmId] ?? { hpMult: 1.0, defMult: 1.0 };
+}
+
+export function getRealmMobIncomingAttackScale(realmId: RealmId): number {
+  return RPG_COMBAT_RULES.realmMobIncomingAttackScale[realmId] ?? getRealmIncomingAttackScale(realmId);
 }
 
 /**

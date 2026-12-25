@@ -41,7 +41,14 @@ export class CollisionWorld {
   private waterRule: WaterCollisionRule | null = null;
   private worldBounds: WorldBounds | null = null;
   private readonly decks: WalkableDeck[] = [];
+  private readonly deckById = new Map<string, WalkableDeck>();
   private readonly obstacles: StaticObstacle[] = [];
+  private readonly obstacleGrid = new Map<number, number[]>();
+  private readonly obstacleCellSize = 12;
+  private obstacleVisitToken = 0;
+  private obstacleVisitMarks = new Uint32Array(256);
+  private readonly candidateObstacleIndices: number[] = [];
+  private readonly waterProbeScratch = { isDeep: false, waterDepth: 0 };
   private readonly dynamicActors: DynamicActorCollider[] = [];
 
   setTerrainSampler(sampler: TerrainSampler): void {
@@ -58,10 +65,37 @@ export class CollisionWorld {
 
   addWalkableDeck(deck: WalkableDeck): void {
     this.decks.push(deck);
+    this.deckById.set(deck.id, deck);
   }
 
   addObstacle(obstacle: StaticObstacle): void {
+    const idx = this.obstacles.length;
     this.obstacles.push(obstacle);
+    if (idx >= this.obstacleVisitMarks.length) {
+      const nextMarks = new Uint32Array(Math.max(this.obstacleVisitMarks.length * 2, idx + 64));
+      nextMarks.set(this.obstacleVisitMarks);
+      this.obstacleVisitMarks = nextMarks;
+    }
+    const minX = obstacle.kind === 'cylinder' ? obstacle.x - obstacle.radius : obstacle.minX;
+    const maxX = obstacle.kind === 'cylinder' ? obstacle.x + obstacle.radius : obstacle.maxX;
+    const minZ = obstacle.kind === 'cylinder' ? obstacle.z - obstacle.radius : obstacle.minZ;
+    const maxZ = obstacle.kind === 'cylinder' ? obstacle.z + obstacle.radius : obstacle.maxZ;
+    const inv = 1 / this.obstacleCellSize;
+    const cMinX = Math.floor(minX * inv);
+    const cMaxX = Math.floor(maxX * inv);
+    const cMinZ = Math.floor(minZ * inv);
+    const cMaxZ = Math.floor(maxZ * inv);
+    for (let cx = cMinX; cx <= cMaxX; cx += 1) {
+      for (let cz = cMinZ; cz <= cMaxZ; cz += 1) {
+        const key = ((cx + 32768) << 16) | ((cz + 32768) & 0xffff);
+        let bucket = this.obstacleGrid.get(key);
+        if (!bucket) {
+          bucket = [];
+          this.obstacleGrid.set(key, bucket);
+        }
+        bucket.push(idx);
+      }
+    }
   }
 
   setDynamicActors(actors: readonly DynamicActorCollider[]): void {
@@ -121,8 +155,98 @@ export class CollisionWorld {
     this.waterRule = null;
     this.worldBounds = null;
     this.decks.length = 0;
+    this.deckById.clear();
     this.obstacles.length = 0;
+    this.obstacleGrid.clear();
+    this.obstacleVisitToken = 0;
+    this.obstacleVisitMarks.fill(0);
+    this.candidateObstacleIndices.length = 0;
     this.dynamicActors.length = 0;
+  }
+
+  /**
+   * 从二维空间网格收集与查询矩形相交的静态障碍物索引（去重并保持原始插入顺序，碰撞结果与全量扫描严格一致）
+   */
+  private collectNearbyObstacleIndices(x: number, z: number, queryRadius: number): number {
+    const candidates = this.candidateObstacleIndices;
+    candidates.length = 0;
+    if (this.obstacles.length === 0) return 0;
+
+    let token = this.obstacleVisitToken + 1;
+    if (token >= 0x7fffffff) {
+      this.obstacleVisitMarks.fill(0);
+      token = 1;
+    }
+    this.obstacleVisitToken = token;
+
+    const inv = 1 / this.obstacleCellSize;
+    const cMinX = Math.floor((x - queryRadius) * inv);
+    const cMaxX = Math.floor((x + queryRadius) * inv);
+    const cMinZ = Math.floor((z - queryRadius) * inv);
+    const cMaxZ = Math.floor((z + queryRadius) * inv);
+
+    for (let cx = cMinX; cx <= cMaxX; cx += 1) {
+      for (let cz = cMinZ; cz <= cMaxZ; cz += 1) {
+        const key = ((cx + 32768) << 16) | ((cz + 32768) & 0xffff);
+        const bucket = this.obstacleGrid.get(key);
+        if (!bucket) continue;
+        for (let i = 0; i < bucket.length; i += 1) {
+          const idx = bucket[i];
+          if (this.obstacleVisitMarks[idx] !== token) {
+            this.obstacleVisitMarks[idx] = token;
+            candidates.push(idx);
+          }
+        }
+      }
+    }
+
+    // 小数组插入排序，保证多障碍物重叠时的推离顺序与原始全量遍历 100% 一致
+    for (let i = 1; i < candidates.length; i += 1) {
+      const val = candidates[i];
+      let j = i - 1;
+      while (j >= 0 && candidates[j] > val) {
+        candidates[j + 1] = candidates[j];
+        j -= 1;
+      }
+      candidates[j + 1] = val;
+    }
+    return candidates.length;
+  }
+
+  /**
+   * 仅判定单点是否触及深水及其水深（跳过法线与坡度 4 点差分计算，与 sampleGround 的深水判定严格等价）
+   */
+  private sampleWaterProbeFast(
+    px: number,
+    pz: number,
+    referenceY: number,
+    stepUpHeight: number,
+  ): { isDeep: boolean; waterDepth: number } {
+    const out = this.waterProbeScratch;
+    for (let i = 0; i < this.decks.length; i += 1) {
+      const deck = this.decks[i];
+      if (px >= deck.minX && px <= deck.maxX && pz >= deck.minZ && pz <= deck.maxZ) {
+        if (deck.contains && !deck.contains(px, pz)) continue;
+        const deckY = deck.getDeckHeight(px, pz);
+        if (referenceY >= deckY - stepUpHeight - 0.15) {
+          out.isDeep = false;
+          out.waterDepth = 0;
+          return out;
+        }
+      }
+    }
+
+    const terrain = this.terrainSampler
+      ? this.terrainSampler.sampleTerrain(px, pz)
+      : { height: 0, surfaceType: 'ground' as const };
+    const waterDepth = this.waterRule
+      ? Math.max(0, this.waterRule.waterLevelY - terrain.height)
+      : 0;
+    out.waterDepth = waterDepth;
+    out.isDeep =
+      terrain.surfaceType === 'deep_water' ||
+      Boolean(this.waterRule && waterDepth > this.waterRule.maxWalkableWaterDepth);
+    return out;
   }
 
   private computeTerrainNormalAndSlope(x: number, z: number): {
@@ -514,7 +638,7 @@ export class CollisionWorld {
 
     // 2. 若当前位于带护栏的木桥上，防止从侧面穿出护栏坠入深水
     if (curDeckId) {
-      const activeDeck = this.decks.find((d) => d.id === curDeckId);
+      const activeDeck = this.deckById.get(curDeckId);
       if (activeDeck && activeDeck.sideRailingAxis) {
         const margin = (activeDeck.railingMargin ?? 0.35) + collider.radius;
         if (activeDeck.sideRailingAxis === 'z') {
@@ -543,7 +667,8 @@ export class CollisionWorld {
     }
 
     // 3. 阻止从桥下方穿过桥体结构
-    for (const deck of this.decks) {
+    for (let i = 0; i < this.decks.length; i += 1) {
+      const deck = this.decks[i];
       if (!deck.blockPassUnder) continue;
       if (
         x + collider.radius > deck.minX &&
@@ -571,8 +696,10 @@ export class CollisionWorld {
       }
     }
 
-    // 4. 静态障碍物推离（树木、巨石、桥墩、传送门石柱等）
-    for (const obs of this.obstacles) {
+    // 4. 静态障碍物推离（通过二维空间网格 O(1) 检索邻近障碍物，推离顺序与全量扫描 100% 一致）
+    const nearbyCount = this.collectNearbyObstacleIndices(x, z, collider.radius + 0.55);
+    for (let i = 0; i < nearbyCount; i += 1) {
+      const obs = this.obstacles[this.candidateObstacleIndices[i]];
       if (obs.maxY !== undefined && curY > obs.maxY) continue;
       if (obs.minY !== undefined && curY + collider.height < obs.minY) continue;
 
@@ -661,10 +788,11 @@ export class CollisionWorld {
       }
     }
 
-    // 5. 地面高度与深水/峭壁禁入校验（同时允许已在深水或边缘探针触水时严格向更浅/干岸方向脱困，杜绝水边卡死）
-    const startGround = this.sampleGround(curX, curZ, curY, collider.stepUpHeight);
+    // 5. 地面高度与深水/峭壁禁入校验（按需惰性采样起点状态，消除常规干地移动的 40+ 次冗余地形采样与零数组分配）
     const ground = this.sampleGround(x, z, curY, collider.stepUpHeight);
+    let startGround: GroundQueryResult | null = null;
     if (ground.walkClass === 'deep_water') {
+      startGround = this.sampleGround(curX, curZ, curY, collider.stepUpHeight);
       const escapingShallower =
         startGround.walkClass === 'deep_water' &&
         ground.waterDepth < startGround.waterDepth - 0.002;
@@ -685,35 +813,48 @@ export class CollisionWorld {
 
     if (!ground.onDeckId && this.waterRule) {
       const probeR = collider.radius * 0.72;
-      const startProbes: Array<[number, number]> = [
-        [curX + probeR, curZ],
-        [curX - probeR, curZ],
-        [curX, curZ + probeR],
-        [curX, curZ - probeR],
-      ];
-      let startAnyProbeDeep = startGround.walkClass === 'deep_water';
-      let startMaxProbeDepth = startGround.waterDepth;
-      for (const [spx, spz] of startProbes) {
-        const spg = this.sampleGround(spx, spz, startGround.height, collider.stepUpHeight);
-        if (spg.walkClass === 'deep_water') startAnyProbeDeep = true;
-        if (spg.waterDepth > startMaxProbeDepth) startMaxProbeDepth = spg.waterDepth;
-      }
-
-      const probes: Array<[number, number]> = [
-        [x + probeR, z],
-        [x - probeR, z],
-        [x, z + probeR],
-        [x, z - probeR],
-      ];
       let nextAnyProbeDeep = false;
       let nextMaxProbeDepth = ground.waterDepth;
-      for (const [px, pz] of probes) {
-        const probeGround = this.sampleGround(px, pz, ground.height, collider.stepUpHeight);
-        if (probeGround.walkClass === 'deep_water') nextAnyProbeDeep = true;
-        if (probeGround.waterDepth > nextMaxProbeDepth) nextMaxProbeDepth = probeGround.waterDepth;
-      }
+
+      let pRes = this.sampleWaterProbeFast(x + probeR, z, ground.height, collider.stepUpHeight);
+      if (pRes.isDeep) nextAnyProbeDeep = true;
+      if (pRes.waterDepth > nextMaxProbeDepth) nextMaxProbeDepth = pRes.waterDepth;
+
+      pRes = this.sampleWaterProbeFast(x - probeR, z, ground.height, collider.stepUpHeight);
+      if (pRes.isDeep) nextAnyProbeDeep = true;
+      if (pRes.waterDepth > nextMaxProbeDepth) nextMaxProbeDepth = pRes.waterDepth;
+
+      pRes = this.sampleWaterProbeFast(x, z + probeR, ground.height, collider.stepUpHeight);
+      if (pRes.isDeep) nextAnyProbeDeep = true;
+      if (pRes.waterDepth > nextMaxProbeDepth) nextMaxProbeDepth = pRes.waterDepth;
+
+      pRes = this.sampleWaterProbeFast(x, z - probeR, ground.height, collider.stepUpHeight);
+      if (pRes.isDeep) nextAnyProbeDeep = true;
+      if (pRes.waterDepth > nextMaxProbeDepth) nextMaxProbeDepth = pRes.waterDepth;
 
       if (nextAnyProbeDeep) {
+        if (!startGround) {
+          startGround = this.sampleGround(curX, curZ, curY, collider.stepUpHeight);
+        }
+        let startAnyProbeDeep = startGround.walkClass === 'deep_water';
+        let startMaxProbeDepth = startGround.waterDepth;
+
+        pRes = this.sampleWaterProbeFast(curX + probeR, curZ, startGround.height, collider.stepUpHeight);
+        if (pRes.isDeep) startAnyProbeDeep = true;
+        if (pRes.waterDepth > startMaxProbeDepth) startMaxProbeDepth = pRes.waterDepth;
+
+        pRes = this.sampleWaterProbeFast(curX - probeR, curZ, startGround.height, collider.stepUpHeight);
+        if (pRes.isDeep) startAnyProbeDeep = true;
+        if (pRes.waterDepth > startMaxProbeDepth) startMaxProbeDepth = pRes.waterDepth;
+
+        pRes = this.sampleWaterProbeFast(curX, curZ + probeR, startGround.height, collider.stepUpHeight);
+        if (pRes.isDeep) startAnyProbeDeep = true;
+        if (pRes.waterDepth > startMaxProbeDepth) startMaxProbeDepth = pRes.waterDepth;
+
+        pRes = this.sampleWaterProbeFast(curX, curZ - probeR, startGround.height, collider.stepUpHeight);
+        if (pRes.isDeep) startAnyProbeDeep = true;
+        if (pRes.waterDepth > startMaxProbeDepth) startMaxProbeDepth = pRes.waterDepth;
+
         const movingAwayFromDeepWater =
           (startAnyProbeDeep && nextMaxProbeDepth < startMaxProbeDepth - 0.003) ||
           ground.waterDepth < startGround.waterDepth - 0.004;
@@ -836,8 +977,10 @@ export class CollisionWorld {
         }
       }
 
-      // 不能与静态实心障碍物重叠
-      for (const obs of this.obstacles) {
+      // 不能与静态实心障碍物重叠（使用空间网格 O(1) 检索）
+      const nearObsCount = this.collectNearbyObstacleIndices(cx, cz, collider.radius + 0.25);
+      for (let oi = 0; oi < nearObsCount; oi += 1) {
+        const obs = this.obstacles[this.candidateObstacleIndices[oi]];
         const obsMinY = obs.minY ?? -100;
         const obsMaxY = obs.maxY ?? 100;
         if (g.height >= obsMaxY || g.height + collider.height <= obsMinY) continue;

@@ -13,6 +13,7 @@ export type BgmMixState =
   | 'normal_combat'
   | 'boss_combat'
   | 'boss_telegraph'
+  | 'boss_performance'
   | 'player_dead'
   | 'finisher'
   | 'paused';
@@ -53,6 +54,13 @@ export const BGM_MIX_STATE_SPECS: Readonly<Record<BgmMixState, BgmMixStateSpec>>
     duckMultiplier: 0.58,
     attackSec: 0.12,
     releaseSec: 0.4,
+  }),
+  boss_performance: Object.freeze({
+    state: 'boss_performance',
+    priority: 32,
+    duckMultiplier: 0.62,
+    attackSec: 0.28,
+    releaseSec: 0.85,
   }),
   player_dead: Object.freeze({
     state: 'player_dead',

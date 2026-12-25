@@ -185,9 +185,54 @@ export async function startServer(): Promise<void> {
     const indexPath = path.resolve(distDir, 'index.html');
     const compressibleExt = /\.(?:js|mjs|css|html|json|svg)$/i;
     const hashedAssetPattern = /\/assets\/[^/]+-[A-Za-z0-9_-]{6,}\.(?:js|css)$/i;
-    const gzipCache = new Map<string, Buffer>();
+    const compressedCache = new Map<string, Buffer>();
+    const MAX_COMPRESSED_CACHE_ENTRIES = 180;
 
-    // Zero-dependency Gzip compression for static JS/CSS/JSON/SVG bundles (skips Range & binary media)
+    const getCompressedBuffer = (filePath: string, encoding: 'br' | 'gzip'): Buffer => {
+      const cacheKey = `${encoding}:${filePath}`;
+      const cached = compressedCache.get(cacheKey);
+      if (cached) return cached;
+      const raw = fs.readFileSync(filePath);
+      const compressed =
+        encoding === 'br'
+          ? zlib.brotliCompressSync(raw, {
+              params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 6 },
+            })
+          : zlib.gzipSync(raw, { level: 6 });
+      if (compressedCache.size < MAX_COMPRESSED_CACHE_ENTRIES) {
+        compressedCache.set(cacheKey, compressed);
+      }
+      return compressed;
+    };
+
+    const pickEncoding = (req: Request): 'br' | 'gzip' | null => {
+      const acceptEncoding = String(req.headers['accept-encoding'] ?? '').toLowerCase();
+      if (acceptEncoding.includes('br')) return 'br';
+      if (acceptEncoding.includes('gzip')) return 'gzip';
+      return null;
+    };
+
+    const sendCompressedFile = (
+      req: Request,
+      res: Response,
+      resolvedPath: string,
+      encoding: 'br' | 'gzip',
+      cacheControl: string,
+    ): void => {
+      const compressed = getCompressedBuffer(resolvedPath, encoding);
+      res.setHeader('Cache-Control', cacheControl);
+      res.type(path.extname(resolvedPath));
+      res.setHeader('Content-Encoding', encoding);
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.setHeader('Content-Length', String(compressed.length));
+      if (req.method === 'HEAD') {
+        res.status(200).end();
+      } else {
+        res.status(200).send(compressed);
+      }
+    };
+
+    // Zero-dependency Brotli/Gzip compression for static JS/CSS/JSON/SVG/HTML bundles (skips Range & binary media)
     app.use((req: Request, res: Response, next: NextFunction) => {
       if (
         (req.method !== 'GET' && req.method !== 'HEAD') ||
@@ -197,12 +242,18 @@ export async function startServer(): Promise<void> {
         next();
         return;
       }
-      const acceptEncoding = String(req.headers['accept-encoding'] ?? '');
-      if (!acceptEncoding.includes('gzip')) {
+      const encoding = pickEncoding(req);
+      if (!encoding) {
         next();
         return;
       }
-      const relPath = decodeURIComponent(req.path).replace(/^\/+/, '');
+      let relPath: string;
+      try {
+        relPath = decodeURIComponent(req.path).replace(/^\/+/, '');
+      } catch {
+        next();
+        return;
+      }
       const resolved = path.resolve(distDir, relPath);
       if (
         !resolved.startsWith(distDir + path.sep) ||
@@ -212,29 +263,12 @@ export async function startServer(): Promise<void> {
         next();
         return;
       }
-      let compressed = gzipCache.get(resolved);
-      if (!compressed) {
-        compressed = zlib.gzipSync(fs.readFileSync(resolved), { level: 6 });
-        if (gzipCache.size < 128) {
-          gzipCache.set(resolved, compressed);
-        }
-      }
-      if (hashedAssetPattern.test(req.path)) {
-        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-      } else if (req.path.endsWith('.json') || req.path.endsWith('.html')) {
-        res.setHeader('Cache-Control', 'no-cache');
-      } else {
-        res.setHeader('Cache-Control', 'public, max-age=86400');
-      }
-      res.type(path.extname(resolved));
-      res.setHeader('Content-Encoding', 'gzip');
-      res.setHeader('Vary', 'Accept-Encoding');
-      res.setHeader('Content-Length', String(compressed.length));
-      if (req.method === 'HEAD') {
-        res.status(200).end();
-      } else {
-        res.status(200).send(compressed);
-      }
+      const cacheControl = hashedAssetPattern.test(req.path)
+        ? 'public, max-age=31536000, immutable'
+        : req.path.endsWith('.json') || req.path.endsWith('.html')
+          ? 'no-cache'
+          : 'public, max-age=86400';
+      sendCompressedFile(req, res, resolved, encoding, cacheControl);
     });
 
     if (fs.existsSync(distDir)) {
@@ -257,8 +291,13 @@ export async function startServer(): Promise<void> {
       );
     }
 
-    app.get('*', (_req: Request, res: Response) => {
+    app.get('*', (req: Request, res: Response) => {
       if (fs.existsSync(indexPath)) {
+        const encoding = pickEncoding(req);
+        if (encoding && !req.headers.range) {
+          sendCompressedFile(req, res, indexPath, encoding, 'no-cache');
+          return;
+        }
         res.setHeader('Cache-Control', 'no-cache');
         res.sendFile(indexPath);
       } else {

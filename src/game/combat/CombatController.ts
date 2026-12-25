@@ -102,6 +102,10 @@ export class CombatController {
   private bossDefScale = 1.0;
   private nextSkillInstanceId = 10000;
   private heroDefeatedTriggered = false;
+  private readonly uninterruptibleTargetIds = new Set<string>();
+  private readonly untargetableTargetIds = new Set<string>();
+  private readonly invulnerableTargetIds = new Set<string>();
+  private performanceCombatLocked = false;
 
   private hitReactRemainingSec = 0;
   private blockImpactRemainingSec = 0;
@@ -162,7 +166,84 @@ export class CombatController {
     if (idx !== -1) {
       this.targets.splice(idx, 1);
     }
+    this.uninterruptibleTargetIds.delete(targetId);
+    this.untargetableTargetIds.delete(targetId);
+    this.invulnerableTargetIds.delete(targetId);
     this.hitReactions.removeTarget(targetId);
+  }
+
+  /** 标记目标当前处于真正无敌状态（如 BOSS 三段式专属演出期间免疫全部伤害、暴击与控制） */
+  setTargetInvulnerable(targetId: string, invulnerable: boolean): void {
+    if (!targetId) return;
+    if (invulnerable) {
+      this.invulnerableTargetIds.add(targetId);
+    } else {
+      this.invulnerableTargetIds.delete(targetId);
+    }
+  }
+
+  isTargetInvulnerable(targetId: string): boolean {
+    return this.invulnerableTargetIds.has(targetId);
+  }
+
+  /**
+   * BOSS 专属表演双向战斗锁：
+   * - 开启时同步使 BOSS 无敌、禁止玩家攻击/技能/格挡并清空中途起手，且免疫任何传入伤害；
+   * - 关闭时完整释放锁定与无敌，绝不修改双方血量或位置。
+   */
+  setPerformanceCombatLock(locked: boolean, bossTargetId?: string): void {
+    this.performanceCombatLocked = locked;
+    if (locked) {
+      if (bossTargetId) {
+        this.invulnerableTargetIds.add(bossTargetId);
+      }
+      this.swordCombat.cancelCurrentAttack();
+      this.shieldCombat.reset();
+      this.combatInput.reset();
+      this.lastChargingHeavy = false;
+      this.lastHeavyChargeRatio = 0;
+    } else {
+      if (bossTargetId) {
+        this.invulnerableTargetIds.delete(bossTargetId);
+      } else {
+        this.invulnerableTargetIds.clear();
+      }
+    }
+  }
+
+  isPerformanceCombatLocked(): boolean {
+    return this.performanceCombatLocked;
+  }
+
+  /** 标记目标当前处于不可打断状态（如首领施放吞噬/高空俯冲机制时免疫盾击与突刺眩晕） */
+  setTargetUninterruptible(targetId: string, uninterruptible: boolean): void {
+    if (!targetId) return;
+    if (uninterruptible) {
+      this.uninterruptibleTargetIds.add(targetId);
+    } else {
+      this.uninterruptibleTargetIds.delete(targetId);
+    }
+  }
+
+  isTargetUninterruptible(targetId: string): boolean {
+    return this.uninterruptibleTargetIds.has(targetId);
+  }
+
+  /** 标记目标当前处于不可选中状态（如首领钻入地下或飞至 15 米高空盘旋） */
+  setTargetUntargetable(targetId: string, untargetable: boolean): void {
+    if (!targetId) return;
+    if (untargetable) {
+      this.untargetableTargetIds.add(targetId);
+      if (this.softLock.getLockedTargetId() === targetId) {
+        this.softLock.clear();
+      }
+    } else {
+      this.untargetableTargetIds.delete(targetId);
+    }
+  }
+
+  isTargetUntargetable(targetId: string): boolean {
+    return this.untargetableTargetIds.has(targetId);
   }
 
   getTargets(): readonly CombatTarget[] {
@@ -561,7 +642,8 @@ export class CombatController {
       }
     }
 
-    const hardCc = this.isHardCrowdControlled() || this.cinematicInvulnerable;
+    const hardCc =
+      this.isHardCrowdControlled() || this.cinematicInvulnerable || this.performanceCombatLocked;
     const prevCharging = this.lastChargingHeavy;
     const cmd = this.combatInput.consumeFrameCommand(dt);
     this.lastChargingHeavy =
@@ -627,8 +709,8 @@ export class CombatController {
       }
     }
 
-    // 3. 仅在攻击有效帧（phase === 'active'）内执行轻量数学命中检测与伤害结算
-    if (swordTick.activeAttack && swordTick.isHitWindowActive) {
+    // 3. 仅在攻击有效帧（phase === 'active'）且非表演锁定期间执行轻量数学命中检测与伤害结算
+    if (!this.performanceCombatLocked && swordTick.activeAttack && swordTick.isHitWindowActive) {
       const hitbox = createAttackHitbox(
         'hero_player',
         swordTick.attackInstanceId,
@@ -637,9 +719,15 @@ export class CombatController {
         swordTick.activeAttack,
       );
       const hitSet = this.swordCombat.getHitTargetIds();
+      const eligibleTargets =
+        this.untargetableTargetIds.size > 0 || this.invulnerableTargetIds.size > 0
+          ? this.targets.filter(
+              (t) => !this.untargetableTargetIds.has(t.id) && !this.invulnerableTargetIds.has(t.id),
+            )
+          : this.targets;
       const candidates = CombatCollision.detectHits(
         hitbox,
-        this.targets,
+        eligibleTargets,
         hitSet,
         ctx.collisionWorld,
       );
@@ -771,6 +859,16 @@ export class CombatController {
     alreadyHitIds?: Set<string>,
     suppressVisuals = false,
   ): SkillExecutionOutcome {
+    if (this.performanceCombatLocked) {
+      return {
+        hitCount: 0,
+        totalDamage: 0,
+        critCount: 0,
+        stunnedCount: 0,
+        defeatedTargetIds: [],
+      };
+    }
+
     // 自身增益型技能（坚毅 / 狂暴）：无需命中敌方即可立即生效
     if (spec.kind === 'buff_skill') {
       const dur = spec.buffDurationSec ?? 12;
@@ -849,7 +947,13 @@ export class CombatController {
     }
 
     const hitSet = alreadyHitIds ?? new Set<string>();
-    const candidates = CombatCollision.detectHits(hitbox, this.targets, hitSet, collisionWorld);
+    const eligibleTargets =
+      this.untargetableTargetIds.size > 0 || this.invulnerableTargetIds.size > 0
+        ? this.targets.filter(
+            (t) => !this.untargetableTargetIds.has(t.id) && !this.invulnerableTargetIds.has(t.id),
+          )
+        : this.targets;
+    const candidates = CombatCollision.detectHits(hitbox, eligibleTargets, hitSet, collisionWorld);
     const rng = this.hooks.critRng ?? Math.random;
     let totalDamage = 0;
     let critCount = 0;
@@ -886,12 +990,17 @@ export class CombatController {
       }
 
       let didStun = false;
+      let resistedByUninterruptible = false;
       const stunSec = spec.stunSec ?? 0;
       if (stunSec > 0 && cand.target.isAlive() && cand.target.applyStun) {
-        didStun = cand.target.applyStun(stunSec);
-        if (didStun) {
-          stunnedCount += 1;
-          this.feedback.cancelTelegraphsForOwner(cand.target.id);
+        if (this.uninterruptibleTargetIds.has(cand.target.id)) {
+          resistedByUninterruptible = true;
+        } else {
+          didStun = cand.target.applyStun(stunSec);
+          if (didStun) {
+            stunnedCount += 1;
+            this.feedback.cancelTelegraphsForOwner(cand.target.id);
+          }
         }
       }
       if (!cand.target.isAlive()) {
@@ -947,7 +1056,9 @@ export class CombatController {
         ? wasCastingWindup
           ? ` · 打断! 眩晕${Number(stunSec.toFixed(2))}s`
           : ` · 眩晕${Number(stunSec.toFixed(2))}s`
-        : '';
+        : resistedByUninterruptible
+          ? ' · 不可打断！'
+          : '';
       this.feedback.addPopup(
         isCrit ? `${spec.name} 暴击 -${safeDamage}${stunTag}` : `${spec.name} -${safeDamage}${stunTag}`,
         isCrit ? 'crit' : 'skill',
@@ -997,7 +1108,7 @@ export class CombatController {
     heroPos: { x: number; y: number; z: number },
     heroFacingYaw: number,
   ): PlayerIncomingHitOutcome {
-    if (this.cinematicInvulnerable) {
+    if (this.cinematicInvulnerable || this.performanceCombatLocked) {
       return {
         rawDamage: 0,
         finalDamage: 0,
@@ -1011,52 +1122,87 @@ export class CombatController {
       };
     }
 
-    const evalBlock = this.shieldCombat.evaluateIncomingAttack(
-      heroPos,
-      heroFacingYaw,
-      attack.attackerPosition,
-    );
+    const bypassDefense = Boolean(attack.trueInstantKill || attack.ignoreBlockAndFortitude);
+    const evalBlock = bypassDefense
+      ? {
+          isBlocking: false,
+          isFrontArc: false,
+          effectiveBlock: false,
+          damageReduction: 0,
+        }
+      : this.shieldCombat.evaluateIncomingAttack(
+          heroPos,
+          heroFacingYaw,
+          attack.attackerPosition,
+        );
 
-    const isBossAttacker =
-      attack.attackerTier === 'boss' ||
-      this.targets.some((t) => t.id === attack.attackerId && t.tier === 'boss');
-    const appliedIncomingScale = isBossAttacker
-      ? this.bossIncomingDamageScale
-      : this.incomingDamageScale;
-    const baseDmg = DamageCalculator.calculate({
-      baseAttack: attack.baseDamage * appliedIncomingScale,
-      attackMultiplier: 1.0,
-      targetDefense: this.heroDefense,
-      isFrontBlocked: evalBlock.effectiveBlock,
-      blockDamageReduction: evalBlock.damageReduction,
-    });
+    let rawDamage = 0;
+    let finalDamage = 0;
+    const hasFortitude = !bypassDefense && this.heroIncomingDamageReduction > 0.001;
+    const isFullDamageImmune = !bypassDefense && this.heroIncomingDamageReduction >= 0.9999;
 
-    const hasFortitude = this.heroIncomingDamageReduction > 0.001;
-    const isFullDamageImmune = this.heroIncomingDamageReduction >= 0.9999;
-    const finalDamage =
-      baseDmg.finalDamage > 0 && hasFortitude
-        ? isFullDamageImmune
-          ? 0
-          : Math.max(1, Math.round(baseDmg.finalDamage * (1 - this.heroIncomingDamageReduction)))
-        : baseDmg.finalDamage;
+    if (attack.trueInstantKill) {
+      rawDamage = this.heroMaxHp;
+      finalDamage = this.heroMaxHp;
+    } else if (
+      typeof attack.fixedMaxHpRatio === 'number' &&
+      Number.isFinite(attack.fixedMaxHpRatio) &&
+      attack.fixedMaxHpRatio > 0
+    ) {
+      rawDamage = Math.max(1, Math.round(this.heroMaxHp * attack.fixedMaxHpRatio));
+      let adjusted = rawDamage;
+      if (!bypassDefense) {
+        if (evalBlock.effectiveBlock) {
+          adjusted = Math.max(1, Math.round(adjusted * (1 - evalBlock.damageReduction)));
+        }
+        if (hasFortitude) {
+          adjusted = isFullDamageImmune
+            ? 0
+            : Math.max(1, Math.round(adjusted * (1 - this.heroIncomingDamageReduction)));
+        }
+      }
+      finalDamage = adjusted;
+    } else {
+      const isBossAttacker =
+        attack.attackerTier === 'boss' ||
+        this.targets.some((t) => t.id === attack.attackerId && t.tier === 'boss');
+      const appliedIncomingScale = isBossAttacker
+        ? this.bossIncomingDamageScale
+        : this.incomingDamageScale;
+      const baseDmg = DamageCalculator.calculate({
+        baseAttack: attack.baseDamage * appliedIncomingScale,
+        attackMultiplier: 1.0,
+        targetDefense: this.heroDefense,
+        isFrontBlocked: evalBlock.effectiveBlock,
+        blockDamageReduction: evalBlock.damageReduction,
+      });
+      rawDamage = baseDmg.rawDamage;
+      finalDamage =
+        baseDmg.finalDamage > 0 && hasFortitude
+          ? isFullDamageImmune
+            ? 0
+            : Math.max(1, Math.round(baseDmg.finalDamage * (1 - this.heroIncomingDamageReduction)))
+          : baseDmg.finalDamage;
+    }
+
     const dmg = {
-      ...baseDmg,
+      rawDamage,
       finalDamage,
     };
 
-    const minHpFloor = this.hooks.allowHeroDeath ? 0 : 1;
+    const minHpFloor = attack.trueInstantKill || this.hooks.allowHeroDeath ? 0 : 1;
     this.heroHp = Math.max(minHpFloor, this.heroHp - dmg.finalDamage);
-    if (this.hooks.allowHeroDeath && this.heroHp <= 0) {
+    if ((attack.trueInstantKill || this.hooks.allowHeroDeath) && this.heroHp <= 0) {
       this.resetComboState();
     }
     this.hooks.onHeroHpChanged?.(this.heroHp, this.heroMaxHp);
 
     if (
-      (this.hooks.allowHeroDeath ? this.heroHp <= 0 : this.heroHp <= 1) &&
+      (attack.trueInstantKill || this.hooks.allowHeroDeath ? this.heroHp <= 0 : this.heroHp <= 1) &&
       this.hooks.onHeroHpDepleted &&
       !this.heroDefeatedTriggered
     ) {
-      if (this.hooks.allowHeroDeath) {
+      if (attack.trueInstantKill || this.hooks.allowHeroDeath) {
         this.heroDefeatedTriggered = true;
       }
       this.hooks.onHeroHpDepleted();
@@ -1066,7 +1212,22 @@ export class CombatController {
     let appliedCrowdControl: PlayerCrowdControlKind | null = null;
     let resistedCrowdControl = false;
 
-    if (evalBlock.effectiveBlock) {
+    if (attack.trueInstantKill) {
+      this.swordCombat.cancelCurrentAttack();
+      this.shieldCombat.reset();
+      this.hitReactRemainingSec = COMBAT_RULES.hitReactDurationSec;
+      triggeredHitReact = true;
+      this.audio.play('player_hit');
+      this.feedback.addPopup(
+        '未进安全圈 · 灭世必杀！',
+        'player_hit',
+        { x: heroPos.x, y: heroPos.y + 2.05, z: heroPos.z },
+        1.45,
+      );
+      this.setEventMessage(
+        `${attack.label ?? '首领灭世机制'}触发严格真伤秒杀（无视格挡与坚毅）！`,
+      );
+    } else if (evalBlock.effectiveBlock) {
       this.totalBlocksSucceeded += 1;
       this.blockImpactRemainingSec = this.blockImpactDurationSec;
       this.feedback.spawnShieldBlockFlash(heroPos, heroFacingYaw);
@@ -1103,22 +1264,32 @@ export class CombatController {
       );
       this.setEventMessage(`坚毅减伤 ${pct}% 生效！仅受 ${dmg.finalDamage} 点伤害`);
     } else {
-      // 未格挡或背面被袭：进入短促受击反馈并中止当前出招（背面绝不误播正面格挡特效）
+      // 未格挡、背面被袭或不可格挡机制重击
       this.swordCombat.cancelCurrentAttack();
       this.hitReactRemainingSec = COMBAT_RULES.hitReactDurationSec;
       triggeredHitReact = true;
       this.audio.play('player_hit');
       const backHint = evalBlock.isBlocking && !evalBlock.isFrontArc;
+      const pctLabel =
+        typeof attack.fixedMaxHpRatio === 'number' && attack.fixedMaxHpRatio > 0
+          ? `${Math.round(attack.fixedMaxHpRatio * 100)}%`
+          : null;
       this.feedback.addPopup(
-        backHint ? `背袭 -${dmg.finalDamage}` : `受击 -${dmg.finalDamage}`,
+        pctLabel
+          ? `${attack.ignoreBlockAndFortitude ? '不可打断重击' : '机制受击'} -${dmg.finalDamage} (${pctLabel})`
+          : backHint
+            ? `背袭 -${dmg.finalDamage}`
+            : `受击 -${dmg.finalDamage}`,
         'player_hit',
         { x: heroPos.x, y: heroPos.y + 1.85, z: heroPos.z },
-        0.95,
+        1.05,
       );
       this.setEventMessage(
-        backHint
-          ? `背面受击！正面盾牌无法抵挡背后攻击（-${dmg.finalDamage}）`
-          : `未格挡受击（-${dmg.finalDamage}）`,
+        pctLabel
+          ? `${attack.label ?? '首领特色机制'}命中！扣除 ${pctLabel} 最大生命（-${dmg.finalDamage}）`
+          : backHint
+            ? `背面受击！正面盾牌无法抵挡背后攻击（-${dmg.finalDamage}）`
+            : `未格挡受击（-${dmg.finalDamage}）`,
       );
     }
 
@@ -1218,6 +1389,8 @@ export class CombatController {
     this.cinematicAnimationOverride = null;
     this.lastChargingHeavy = false;
     this.lastHeavyChargeRatio = 0;
+    this.performanceCombatLocked = false;
+    this.invulnerableTargetIds.clear();
     this.hitReactions.clear();
     this.resetComboState();
   }

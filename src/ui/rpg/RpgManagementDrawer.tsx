@@ -3,6 +3,7 @@ import {
   Backpack,
   Coins,
   FlaskConical,
+  Heart,
   RotateCcw,
   Shield,
   ShoppingBag,
@@ -11,7 +12,7 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { POTION_BY_ID } from '../../data/items.data.ts';
+import { POTION_BY_ID, STAT_BOOST_BY_ID } from '../../data/items.data.ts';
 import { getCycleDisplayLabel, resolveEquipmentDefinition } from '../../data/ngPlus.data.ts';
 import type {
   EquipmentItemDefinition,
@@ -273,6 +274,24 @@ export function RpgManagementDrawer({
     );
   };
 
+  const handleBuyStatBoost = (itemId: string) => {
+    const def = STAT_BOOST_BY_ID[itemId];
+    const res = heroProfile.buyPermanentStatBoost(itemId);
+    const boostLabel = def
+      ? def.statKey === 'attack'
+        ? `攻击 +${def.bonusAmount}`
+        : def.statKey === 'maxHp'
+          ? `生命 +${def.bonusAmount}`
+          : `防御 +${def.bonusAmount}`
+      : '基础属性提升';
+    showActionFeedback(
+      res.ok,
+      res.ok
+        ? `已服用「${def?.name ?? itemId}」，永久获得 ${boostLabel}！`
+        : (res.reason ?? '购买失败'),
+    );
+  };
+
   const handleDrinkPotion = (potionId: string) => {
     const def = POTION_BY_ID[potionId];
     const ok = onUsePotion(potionId);
@@ -499,6 +518,7 @@ export function RpgManagementDrawer({
                           <th className="py-2 pr-3 font-medium">属性</th>
                           <th className="py-2 px-2 font-medium">总计</th>
                           <th className="py-2 px-2 font-medium">等级基础</th>
+                          <th className="py-2 px-2 font-medium">永久秘果</th>
                           <th className="py-2 px-2 font-medium">装备加成</th>
                           <th className="py-2 pl-2 font-medium">技能修为</th>
                         </tr>
@@ -510,6 +530,9 @@ export function RpgManagementDrawer({
                             {snapshot.stats.total.maxHp}
                           </td>
                           <td className="py-2.5 px-2 text-slate-300">{snapshot.stats.base.maxHp}</td>
+                          <td className="py-2.5 px-2 text-fuchsia-300">
+                            +{snapshot.stats.permanentStatBonus.maxHp}
+                          </td>
                           <td className="py-2.5 px-2 text-sky-300">+{snapshot.stats.equipmentBonus.maxHp}</td>
                           <td className="py-2.5 pl-2 text-amber-300">
                             +{snapshot.stats.skillMasteryBonus.maxHp}
@@ -521,6 +544,9 @@ export function RpgManagementDrawer({
                             {snapshot.stats.total.attack}
                           </td>
                           <td className="py-2.5 px-2 text-slate-300">{snapshot.stats.base.attack}</td>
+                          <td className="py-2.5 px-2 text-fuchsia-300">
+                            +{snapshot.stats.permanentStatBonus.attack}
+                          </td>
                           <td className="py-2.5 px-2 text-sky-300">+{snapshot.stats.equipmentBonus.attack}</td>
                           <td className="py-2.5 pl-2 text-amber-300">
                             +{snapshot.stats.skillMasteryBonus.attack}
@@ -532,6 +558,9 @@ export function RpgManagementDrawer({
                             {snapshot.stats.total.defense}
                           </td>
                           <td className="py-2.5 px-2 text-slate-300">{snapshot.stats.base.defense}</td>
+                          <td className="py-2.5 px-2 text-fuchsia-300">
+                            +{snapshot.stats.permanentStatBonus.defense}
+                          </td>
                           <td className="py-2.5 px-2 text-sky-300">+{snapshot.stats.equipmentBonus.defense}</td>
                           <td className="py-2.5 pl-2 text-amber-300">
                             +{snapshot.stats.skillMasteryBonus.defense}
@@ -545,6 +574,7 @@ export function RpgManagementDrawer({
                           <td className="py-2.5 px-2 text-slate-300">
                             {(snapshot.stats.base.critRate * 100).toFixed(1)}%
                           </td>
+                          <td className="py-2.5 px-2 text-slate-500">—</td>
                           <td className="py-2.5 px-2 text-sky-300">
                             +{(snapshot.stats.equipmentBonus.critRate * 100).toFixed(1)}%
                           </td>
@@ -935,19 +965,87 @@ export function RpgManagementDrawer({
             </section>
           )}
 
-          {/* TAB 4: 区域商店（仅补给药水 + 1金币装备回收） */}
+          {/* TAB 4: 区域商店（永久属性秘果 + 补给药水 + 1金币装备回收） */}
           {openTab === 'shop' && (
             <section className="space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
                 <div>
-                  <h3 className="text-sm font-bold text-white">{realmName} · 补给与装备回收商店</h3>
+                  <h3 className="text-sm font-bold text-white">{realmName} · 秘果补给与装备回收商店</h3>
                   <p className="mt-0.5 text-xs text-slate-400">
-                    商店已停止出售装备，全部史诗与传说装备均通过击败各境首领开启战利品宝箱获取（每箱随机掉落 4 件，首领 5 分钟后重置刷新）；此处提供生命药水补给与闲置装备回收（统一 1 金币/件）。
+                    商店已停止出售装备，全部史诗与传说装备均通过击败各境首领开启战利品宝箱获取（首领 5 分钟后仅重置首领本体，其余已清怪物不复活）；此处提供永久属性秘果（15,000 金币/颗）、生命药水补给与闲置装备回收（统一 1 金币/件）。
                   </p>
                 </div>
                 <div className="inline-flex items-center gap-1.5 text-sm font-bold text-amber-300 tabular-nums">
                   <Coins className="h-4 w-4" aria-hidden="true" />
-                  {snapshot.gold} 金币
+                  {snapshot.gold.toLocaleString('en-US')} 金币
+                </div>
+              </div>
+
+              {/* 永久基础属性秘果货架（固定 15,000 金币） */}
+              <div>
+                <h4 className="inline-flex items-center gap-1.5 text-xs font-semibold text-fuchsia-200 mb-2">
+                  <Sparkles className="h-3.5 w-3.5 text-fuchsia-300" aria-hidden="true" />
+                  永久基础属性秘果（固定单价 15,000 金币 · 跨周目永久保留）
+                </h4>
+                <div className="divide-y divide-white/8">
+                  {shopCatalog.statBoosts.map((item) => {
+                    const affordable = snapshot.gold >= item.buyPrice;
+                    const accumulated = snapshot.stats.permanentStatBonus[item.statKey];
+                    const statText =
+                      item.statKey === 'attack'
+                        ? `攻击 +${item.bonusAmount}`
+                        : item.statKey === 'maxHp'
+                          ? `生命 +${item.bonusAmount}`
+                          : `防御 +${item.bonusAmount}`;
+                    const accentText =
+                      item.statKey === 'attack'
+                        ? 'text-rose-300'
+                        : item.statKey === 'maxHp'
+                          ? 'text-emerald-300'
+                          : 'text-sky-300';
+                    const Icon =
+                      item.statKey === 'attack'
+                        ? Sword
+                        : item.statKey === 'maxHp'
+                          ? Heart
+                          : Shield;
+                    return (
+                      <div
+                        key={item.id}
+                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 py-2.5 text-xs"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-fuchsia-400/35 bg-fuchsia-950/55">
+                            <Icon className={`h-4 w-4 ${accentText}`} aria-hidden="true" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-x-2">
+                              <span className="font-semibold text-white">{item.name}</span>
+                              <span className={`font-bold tabular-nums ${accentText}`}>
+                                {statText}
+                              </span>
+                              <span className="text-slate-400 tabular-nums">
+                                已累计 +{accumulated}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 text-[11px] text-slate-300">
+                              {item.description}
+                            </div>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={!affordable}
+                          onClick={() => handleBuyStatBoost(item.id)}
+                          data-testid={`buy-${item.id}`}
+                          className="shrink-0 rounded-lg bg-fuchsia-400 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-fuchsia-300 disabled:bg-white/10 disabled:text-slate-500 cursor-pointer tabular-nums"
+                        >
+                          购买 {item.buyPrice.toLocaleString('en-US')} 金币
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
 

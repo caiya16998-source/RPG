@@ -121,7 +121,7 @@ export default defineConfig(() => {
               .readdirSync(distConceptArt)
               .filter((name) => /\.(?:jpe?g)$/i.test(name))
               .map((name) => path.join(distConceptArt, name));
-            optimizeJpegBatch(conceptJpgs, '1600x1600', '78');
+            optimizeJpegBatch(conceptJpgs, '1280x1280', '72');
           }
 
           const distAiStudio = path.resolve(rootDir, 'dist/assets/aistudio');
@@ -130,7 +130,7 @@ export default defineConfig(() => {
             const aiJpgs = aiEntries
               .filter((name) => /\.(?:jpe?g)$/i.test(name))
               .map((name) => path.join(distAiStudio, name));
-            optimizeJpegBatch(aiJpgs, '1600x1600', '78');
+            optimizeJpegBatch(aiJpgs, '1280x1280', '74');
 
             // Lossless metadata strip for PNG derivatives (keep original if not smaller)
             if (hasMogrify) {
@@ -183,6 +183,36 @@ export default defineConfig(() => {
                 } else if (fs.existsSync(tmpMp3)) {
                   fs.unlinkSync(tmpMp3);
                 }
+              }
+            }
+
+            // Prune unreferenced duplicate S06 BGM copy inside regenerable dist/assets/audio/bgm/
+            // whenever the referenced runtime track dist/assets/aistudio/s06_moonlit_marsh_8f691021.mp3 exists.
+            // Original file in public/assets/audio/bgm/ remains 100% untouched.
+            const distDuplicateS06Bgm = path.resolve(
+              rootDir,
+              'dist/assets/audio/bgm/s06_moonlit_marsh.mp3',
+            );
+            if (fs.existsSync(s06BgmPath) && fs.existsSync(distDuplicateS06Bgm)) {
+              fs.unlinkSync(distDuplicateS06Bgm);
+            }
+
+            // Prune unreferenced raw source copies of the 5 BOSS BGM tracks inside regenerable dist/
+            // whenever their compressed 96kbps runtime derivatives are present under dist/assets/audio/boss/.
+            // Original source files in public/assets/aistudio/ remain 100% untouched.
+            const distBossAudioDir = path.resolve(rootDir, 'dist/assets/audio/boss');
+            const rawBossBgmPairs: ReadonlyArray<readonly [string, string]> = [
+              ['the_paladins_lament_8d2acac9.mp3', 'boss_01_the_paladins_lament.mp3'],
+              ['before_the_titans_gaze_294c43af.mp3', 'boss_02_before_the_titans_gaze.mp3'],
+              ['ceremony_of_collapse_4112aa23.mp3', 'boss_03_ceremony_of_collapse.mp3'],
+              ['crown_of_ruin_82dbf581.mp3', 'boss_04_crown_of_ruin.mp3'],
+              ['impossible_gears_turning_87408fef.mp3', 'boss_05_impossible_gears_turning.mp3'],
+            ];
+            for (const [rawName, compressedName] of rawBossBgmPairs) {
+              const distRawPath = path.join(distAiStudio, rawName);
+              const distCompressedPath = path.join(distBossAudioDir, compressedName);
+              if (fs.existsSync(distRawPath) && fs.existsSync(distCompressedPath)) {
+                fs.unlinkSync(distRawPath);
               }
             }
           }
@@ -249,11 +279,17 @@ export default defineConfig(() => {
       rollupOptions: {
         output: {
           manualChunks(id) {
-            if (id.includes('node_modules')) {
-              if (id.includes('/three/')) return 'vendor-three';
-              if (id.includes('/react/') || id.includes('/react-dom/')) return 'vendor-react';
-              if (id.includes('/lucide-react/')) return 'vendor-icons';
+            const normalized = id.replace(/\\/g, '/');
+            if (normalized.includes('node_modules')) {
+              if (normalized.includes('/three/')) return 'vendor-three';
+              if (normalized.includes('/react/') || normalized.includes('/react-dom/')) {
+                return 'vendor-react';
+              }
+              if (normalized.includes('/lucide-react/')) return 'vendor-icons';
+              return undefined;
             }
+            if (normalized.includes('/src/engine/audio/')) return 'engine-audio';
+            if (normalized.includes('/src/engine/collision/')) return 'engine-collision';
             return undefined;
           },
         },

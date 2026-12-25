@@ -1,9 +1,13 @@
 import { Suspense, lazy, useEffect, useRef, useState, type CSSProperties } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowUp,
   Backpack,
+  BookOpen,
+  CheckCircle2,
   Compass,
+  Crosshair,
   Flame,
   Maximize2,
   Minimize2,
@@ -54,6 +58,7 @@ import type { LocalSaveManager } from '../../game/save/LocalSaveManager.ts';
 import { PotionIconBadge, SkillIconBadge } from '../rpg/RpgItemIcons.tsx';
 import type { RpgDrawerTab } from '../rpg/RpgManagementDrawer.tsx';
 import { BossLootChestModal } from './BossLootChestModal.tsx';
+import { BossTacticalModal } from './BossTacticalModal.tsx';
 
 const HEAL_POTION_DEFS = POTION_CATALOG.filter((p) => p.effect === 'heal');
 
@@ -591,6 +596,10 @@ export function LakeExplorerView({
   const finisherSnap = telemetry?.finisherCinematic ?? null;
   const activePlayerCc = combatSnap?.activePlayerCc ?? null;
   const ccImmunityRemainingSec = combatSnap?.ccImmunityRemainingSec ?? 0;
+  const activeBossMechanic = telemetry?.activeBossMechanic ?? null;
+  const activeBossPerformance = telemetry?.activeBossPerformance ?? null;
+  const activeBossTacticalProfile = telemetry?.activeBossTacticalProfile ?? null;
+  const bossBriefingOpen = Boolean(telemetry?.bossBriefingOpen);
 
   return (
     <div
@@ -898,6 +907,45 @@ export function LakeExplorerView({
               {Math.max(0, finisherSnap.durationSec - finisherSnap.elapsedSec).toFixed(1)}s
             </span>
           </div>
+        </div>
+      )}
+
+      {/* PHASE BOSS-PERFORMANCE-01：十境首领三段式专属表演电影画幅与标题铭牌（无毛玻璃、零遮挡视野、表演期禁攻提示） */}
+      {!initError && activeBossPerformance?.active && (
+        <div
+          role="status"
+          aria-label={`${activeBossPerformance.bossName} ${activeBossPerformance.title}`}
+          data-boss-performance-stage={activeBossPerformance.stage}
+          className="pointer-events-none absolute inset-0 z-30 flex flex-col justify-between"
+        >
+          <div className="h-7 sm:h-9 w-full bg-[#050811]/92 border-b border-white/10" aria-hidden="true" />
+          <div className="mt-auto mb-4 sm:mb-6 mx-auto w-[min(92vw,480px)] px-5 py-3 text-center bg-gradient-to-t from-[#050811]/90 via-[#050811]/68 to-transparent">
+            <div
+              className="text-[11px] font-bold tracking-[0.22em] uppercase"
+              style={{ color: activeBossPerformance.uiAccentHex }}
+            >
+              {activeBossPerformance.realmName} · {activeBossPerformance.stageLabel} · {activeBossPerformance.bossName}
+            </div>
+            <h2 className="mt-1 text-xl sm:text-2xl font-black tracking-[0.12em] text-white [text-shadow:0_2px_10px_rgba(2,6,23,0.95)]">
+              {activeBossPerformance.title}
+            </h2>
+            <p className="mt-1 text-xs sm:text-sm font-medium text-slate-200/95 [text-shadow:0_1px_4px_rgba(2,6,23,0.92)]">
+              {activeBossPerformance.subtitle}
+            </p>
+            <div className="mt-2.5 mx-auto h-0.5 w-44 sm:w-56 overflow-hidden bg-white/20">
+              <div
+                style={{
+                  width: `${Math.max(0, Math.min(100, activeBossPerformance.progress * 100))}%`,
+                  backgroundColor: activeBossPerformance.uiAccentHex,
+                }}
+                className="h-full transition-[width] duration-75"
+              />
+            </div>
+            <div className="mt-1.5 text-[10px] tracking-[0.14em] text-slate-300/85 tabular-nums">
+              首领演出中 · 双方暂停攻防 · {Math.max(0, activeBossPerformance.durationSec - activeBossPerformance.elapsedSec).toFixed(1)}s
+            </div>
+          </div>
+          <div className="h-7 sm:h-9 w-full bg-[#050811]/92 border-t border-white/10" aria-hidden="true" />
         </div>
       )}
 
@@ -1700,7 +1748,7 @@ export function LakeExplorerView({
                   <span className="mx-1.5 text-white/50">·</span>
                   <span>{telemetry?.bossRespawnBossName ?? '区域首领'}</span>
                   <span className="ml-1.5 font-bold text-amber-300">{mmss}</span>
-                  <span className="ml-1.5 text-slate-300">（刷新可再战开箱）</span>
+                  <span className="ml-1.5 text-slate-300">（仅重置首领，其余怪物不复活）</span>
                 </div>
               );
             })()}
@@ -1770,9 +1818,25 @@ export function LakeExplorerView({
                   </span>
                 )}
               </div>
-              <span className="text-[11px] font-semibold text-cyan-100 tabular-nums whitespace-nowrap">
-                {bossSnap.hp} / {bossSnap.maxHp}
-              </span>
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="text-[11px] font-semibold text-cyan-100 tabular-nums whitespace-nowrap">
+                  {bossSnap.hp} / {bossSnap.maxHp}
+                </span>
+                {activeBossTacticalProfile && (
+                  <button
+                    type="button"
+                    data-testid="boss-tactical-hint-btn"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => lifecycleRef.current?.openBossTacticalBriefing()}
+                    aria-label="查看首领机制提示"
+                    title="暂停并查看首领专属机制与应对提示"
+                    className="pointer-events-auto inline-flex min-h-7 items-center gap-1 rounded-md border border-amber-300/65 bg-slate-950/72 px-2 py-0.5 text-[10px] font-bold text-amber-200 transition-colors hover:bg-amber-400 hover:text-slate-950 cursor-pointer whitespace-nowrap"
+                  >
+                    <BookOpen className="h-3 w-3" aria-hidden="true" />
+                    <span>机制提示</span>
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="relative mt-1 h-2 w-full overflow-hidden rounded-full bg-white/20">
@@ -1804,7 +1868,105 @@ export function LakeExplorerView({
             </div>
           </div>
 
-          {bossSnap.attackSubPhase === 'telegraph' &&
+          {/* 首领专属差异化机制实时强预警条（青绿安全圈 / 不可打断吞噬与俯冲 / 钻地连袭 / 真假分身） */}
+          {activeBossMechanic?.active && (
+            <div
+              role="alert"
+              aria-label="首领专属机制预警"
+              data-testid="boss-signature-mechanic-banner"
+              className={`mt-1.5 rounded-xl border px-3 py-2 text-white shadow-lg ${
+                activeBossMechanic.tone === 'safe'
+                  ? activeBossMechanic.heroInsideSafeZone
+                    ? 'border-emerald-300 bg-emerald-950/88'
+                    : 'border-cyan-300 bg-slate-950/90'
+                  : activeBossMechanic.tone === 'uninterruptible'
+                    ? 'border-orange-400 bg-orange-950/90'
+                    : activeBossMechanic.tone === 'clone'
+                      ? 'border-amber-300 bg-amber-950/88'
+                      : 'border-rose-400 bg-rose-950/88'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  {activeBossMechanic.tone === 'safe' ? (
+                    activeBossMechanic.heroInsideSafeZone ? (
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-300" aria-hidden="true" />
+                    ) : (
+                      <AlertTriangle className="h-4 w-4 shrink-0 text-cyan-300" aria-hidden="true" />
+                    )
+                  ) : activeBossMechanic.tone === 'clone' ? (
+                    <Crosshair className="h-4 w-4 shrink-0 text-amber-300" aria-hidden="true" />
+                  ) : (
+                    <ShieldAlert className="h-4 w-4 shrink-0 text-orange-300" aria-hidden="true" />
+                  )}
+                  <span className="font-extrabold tracking-wide text-white truncate">
+                    {activeBossMechanic.title}
+                  </span>
+                  {activeBossMechanic.uninterruptible && (
+                    <span className="rounded border border-orange-300/70 bg-orange-500/35 px-1.5 py-0.5 text-[10px] font-bold text-orange-100 whitespace-nowrap shrink-0">
+                      不可打断
+                    </span>
+                  )}
+                  {activeBossMechanic.mechanicKind === 'burrow_eruption' &&
+                    activeBossMechanic.totalWaves > 1 && (
+                      <span className="rounded bg-rose-500/45 px-1.5 py-0.5 text-[10px] font-bold text-rose-100 tabular-nums whitespace-nowrap shrink-0">
+                        第 {activeBossMechanic.currentWave}/{activeBossMechanic.totalWaves} 波
+                      </span>
+                    )}
+                </div>
+                <span className="text-sm font-black tabular-nums whitespace-nowrap text-amber-200">
+                  {activeBossMechanic.remainingSec.toFixed(1)}s
+                </span>
+              </div>
+
+              <div className="mt-1 flex items-center justify-between gap-2 text-[11px] leading-snug">
+                <span
+                  className={
+                    activeBossMechanic.tone === 'safe' && activeBossMechanic.heroInsideSafeZone
+                      ? 'font-bold text-emerald-200'
+                      : 'font-semibold text-slate-100'
+                  }
+                >
+                  {activeBossMechanic.instruction}
+                </span>
+                {activeBossMechanic.mechanicKind === 'safe_zone_kill' &&
+                  !activeBossMechanic.heroInsideSafeZone &&
+                  activeBossMechanic.safeZoneDistanceMeters !== null && (
+                    <span className="shrink-0 rounded bg-cyan-400/25 px-1.5 py-0.5 text-[10px] font-bold text-cyan-200 tabular-nums">
+                      距圈 {activeBossMechanic.safeZoneDistanceMeters.toFixed(1)}m
+                    </span>
+                  )}
+                {activeBossMechanic.mechanicKind === 'mirage_clones' && (
+                  <span className="shrink-0 rounded bg-amber-400/25 px-1.5 py-0.5 text-[10px] font-bold text-amber-200 tabular-nums">
+                    假身 {activeBossMechanic.clonesRemaining} · 真身护盾{' '}
+                    {Math.round(activeBossMechanic.trueShieldRemainingRatio * 100)}%
+                  </span>
+                )}
+              </div>
+
+              <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/20">
+                <div
+                  style={{
+                    width: `${Math.max(0, Math.min(100, (1 - activeBossMechanic.progress) * 100))}%`,
+                  }}
+                  className={`h-full ${
+                    activeBossMechanic.tone === 'safe'
+                      ? activeBossMechanic.heroInsideSafeZone
+                        ? 'bg-emerald-400'
+                        : 'bg-cyan-300'
+                      : activeBossMechanic.tone === 'uninterruptible'
+                        ? 'bg-gradient-to-r from-orange-400 via-rose-400 to-amber-200'
+                        : activeBossMechanic.tone === 'clone'
+                          ? 'bg-gradient-to-r from-amber-400 to-yellow-200'
+                          : 'bg-gradient-to-r from-rose-500 to-amber-300'
+                  }`}
+                />
+              </div>
+            </div>
+          )}
+
+          {!activeBossMechanic?.active &&
+            bossSnap.attackSubPhase === 'telegraph' &&
             bossSnap.activeAttackId &&
             bossSnap.telegraphRemainingSec > 0 && (
               <div
@@ -2451,6 +2613,14 @@ export function LakeExplorerView({
             </div>
           </div>
         </div>
+      )}
+
+      {/* 首领机制战术简报弹窗（首领现身自动暂停弹出 / 战斗中点击「机制提示」随时复看） */}
+      {!initError && bossBriefingOpen && activeBossTacticalProfile && (
+        <BossTacticalModal
+          profile={activeBossTacticalProfile}
+          onStartBattle={() => lifecycleRef.current?.closeBossTacticalBriefing()}
+        />
       )}
 
       {/* 统一角色面板 / 技能加点 / 装备背包 / 区域商店抽屉 */}

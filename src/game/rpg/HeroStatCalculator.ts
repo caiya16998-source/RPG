@@ -6,6 +6,7 @@ import type {
   ActiveBuffState,
   ComputedHeroStats,
   EquipmentInstance,
+  PermanentStatBonus,
 } from './HeroProfileTypes.ts';
 
 const REQUIRED_LEGENDARY_SET_SLOTS: readonly EquipmentSlot[] = [
@@ -19,7 +20,7 @@ const REQUIRED_LEGENDARY_SET_SLOTS: readonly EquipmentSlot[] = [
 
 /**
  * 统一角色属性计算器（HeroStatCalculator）：
- * 聚合基础面板 + 6 槽穿戴装备（含二周目及以上进阶装备） + 技能加点永久修为加成 + 当前药水/技能增益 Buff
+ * 聚合基础面板 + 商店永久属性秘果 + 6 槽穿戴装备（含二周目及以上进阶装备） + 技能加点永久修为加成 + 当前药水/技能增益 Buff
  * 当全部 6 槽均穿戴传说品质装备时，激活「全传说六件套」，盾牌正面格挡减伤由 65% 提升至 75%。
  */
 export function computeHeroStats(params: {
@@ -28,9 +29,13 @@ export function computeHeroStats(params: {
   equippedInstances: Readonly<Partial<Record<EquipmentSlot, EquipmentInstance>>>;
   skillRanks: Readonly<Record<string, number>>;
   activeBuffs: readonly ActiveBuffState[];
+  permanentStatBonus?: PermanentStatBonus;
 }): ComputedHeroStats {
   const entry = getHeroLevelEntry(params.level, params.maxLevel);
   const base = entry.baseStats;
+  const permHp = Math.max(0, Math.floor(params.permanentStatBonus?.maxHp ?? 0));
+  const permAtk = Math.max(0, Math.floor(params.permanentStatBonus?.attack ?? 0));
+  const permDef = Math.max(0, Math.floor(params.permanentStatBonus?.defense ?? 0));
 
   let eqHp = 0;
   let eqAtk = 0;
@@ -76,14 +81,14 @@ export function computeHeroStats(params: {
     }
   }
 
-  const totalMaxHp = Math.max(1, Math.round(base.maxHp + eqHp + skillMasteryBonus.maxHp));
+  const totalMaxHp = Math.max(1, Math.round(base.maxHp + permHp + eqHp + skillMasteryBonus.maxHp));
   const totalAttack = Math.max(
     1,
-    Math.round((base.attack + eqAtk + skillMasteryBonus.attack) * buffAttackMultiplier),
+    Math.round((base.attack + permAtk + eqAtk + skillMasteryBonus.attack) * buffAttackMultiplier),
   );
   const totalDefense = Math.max(
     0,
-    Math.round((base.defense + eqDef + skillMasteryBonus.defense) * buffDefenseMultiplier),
+    Math.round((base.defense + permDef + eqDef + skillMasteryBonus.defense) * buffDefenseMultiplier),
   );
   const totalCritRate = Number(
     Math.min(0.9, Math.max(0, base.critRate + eqCrit + skillMasteryBonus.critRate)).toFixed(4),
@@ -96,6 +101,11 @@ export function computeHeroStats(params: {
   return {
     level: entry.level,
     base: { ...base },
+    permanentStatBonus: {
+      maxHp: permHp,
+      attack: permAtk,
+      defense: permDef,
+    },
     equipmentBonus: {
       maxHp: eqHp,
       attack: eqAtk,

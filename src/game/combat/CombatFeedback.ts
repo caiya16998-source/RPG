@@ -16,7 +16,12 @@ export type CombatVfxKind =
   | 'boss_wave_telegraph'
   | 'boss_water_wave'
   | 'boss_enrage_aura'
-  | 'boss_death_burst';
+  | 'boss_death_burst'
+  | 'boss_safe_zone'
+  | 'boss_danger_zone'
+  | 'boss_uninterruptible_zone'
+  | 'boss_burrow_ripple'
+  | 'boss_true_body_aura';
 
 interface PooledVfxSlot {
   active: boolean;
@@ -225,7 +230,7 @@ function createSoftArcGlowTexture(): THREE.DataTexture {
 export class CombatFeedback {
   public readonly vfxMesh: THREE.InstancedMesh;
   public readonly poolCapacity: number;
-  public readonly indicatorPoolCapacity = 8;
+  public readonly indicatorPoolCapacity = 16;
 
   private readonly glowTexture: THREE.DataTexture;
   private readonly slots: PooledVfxSlot[] = [];
@@ -238,7 +243,7 @@ export class CombatFeedback {
   private activeIndicatorCount = 0;
   private totalSpawnedVfx = 0;
 
-  constructor(poolCapacity = 72) {
+  constructor(poolCapacity = 96) {
     this.poolCapacity = poolCapacity;
 
     // 单一预分配单位 XZ 四边形几何体 + 实例属性：
@@ -1734,6 +1739,204 @@ if (cfMode < -0.5) {
         peakIntensity: 0.95,
       });
     }
+  }
+
+  /**
+   * 首领专属机制：青绿色安全庇护圈（外沿 1:1 对齐真实安全半径，与红色危险圈形成最高色彩对比）
+   * 复用单 InstancedMesh 对象池，零新增 Draw Call。
+   */
+  spawnBossSafeZoneRing(
+    center: { x: number; y: number; z: number },
+    radius: number,
+    durationSec: number,
+  ): void {
+    const dur = Math.max(0.5, durationSec);
+    const outerMax = Math.max(1.2, radius);
+    // 外沿明亮青绿边界环
+    this.allocateIndicatorSlot({
+      kind: 'boss_safe_zone',
+      shapeMode: 1,
+      duration: dur,
+      posX: center.x,
+      posY: center.y + 0.14,
+      posZ: center.z,
+      rotY: 0,
+      scale: outerMax,
+      innerNorm: Math.max(0.18, (outerMax - 0.55) / outerMax),
+      coreNorm: 1,
+      outerNorm: 1,
+      halfAngleRad: Math.PI,
+      fillProgress: 0,
+      colorHex: 0x10b981,
+      peakIntensity: 1.0,
+      pulseSpeed: 10,
+    });
+    // 内圈收缩向心青色提示环（强化“快跑进圈内”的视觉引力）
+    const compScale = outerMax / ARC_GEOMETRY_OUTER_R;
+    this.allocateSlot({
+      kind: 'boss_safe_zone',
+      duration: dur,
+      posX: center.x,
+      posY: center.y + 0.16,
+      posZ: center.z,
+      velX: 0,
+      velY: 0,
+      velZ: 0,
+      rotX: 0,
+      rotY: 0,
+      rotZ: 0,
+      spinY: 1.6,
+      startScaleX: compScale * 1.0,
+      startScaleY: 1,
+      startScaleZ: compScale * 1.0,
+      endScaleX: compScale * 0.28,
+      endScaleY: 1,
+      endScaleZ: compScale * 0.28,
+      colorHex: 0x22d3ee,
+      peakIntensity: 0.85,
+      linearScale: true,
+      pulseSpeed: 8,
+    });
+  }
+
+  /**
+   * 首领专属机制：红色危险圈 / 橙红双环不可打断锁定圈（吞噬 / 高空俯冲 / 钻地破土 / 前导落雷）
+   */
+  spawnBossDangerCircle(
+    center: { x: number; y: number; z: number },
+    radius: number,
+    durationSec: number,
+    uninterruptible = false,
+  ): void {
+    const dur = Math.max(0.4, durationSec);
+    const outerMax = Math.max(1.0, radius);
+    const kind: CombatVfxKind = uninterruptible
+      ? 'boss_uninterruptible_zone'
+      : 'boss_danger_zone';
+    // 精准 360° 危险边界外沿
+    this.allocateIndicatorSlot({
+      kind,
+      shapeMode: 1,
+      duration: dur,
+      posX: center.x,
+      posY: center.y + 0.13,
+      posZ: center.z,
+      rotY: 0,
+      scale: outerMax,
+      innerNorm: Math.max(0.25, (outerMax - 0.45) / outerMax),
+      coreNorm: 1,
+      outerNorm: 1,
+      halfAngleRad: Math.PI,
+      fillProgress: 0,
+      colorHex: uninterruptible ? 0xf97316 : 0xef4444,
+      peakIntensity: 0.98,
+      pulseSpeed: uninterruptible ? 18 : 14,
+    });
+    // 从中心向外线性膨胀至 100% 边界的充能预警波（让玩家一眼判断剩余倒计时）
+    const compScale = outerMax / ARC_GEOMETRY_OUTER_R;
+    this.allocateSlot({
+      kind,
+      duration: dur,
+      posX: center.x,
+      posY: center.y + 0.15,
+      posZ: center.z,
+      velX: 0,
+      velY: 0,
+      velZ: 0,
+      rotX: 0,
+      rotY: 0,
+      rotZ: 0,
+      spinY: uninterruptible ? 2.4 : 1.4,
+      startScaleX: compScale * 0.14,
+      startScaleY: 1,
+      startScaleZ: compScale * 0.14,
+      endScaleX: compScale * 1.0,
+      endScaleY: 1,
+      endScaleZ: compScale * 1.0,
+      colorHex: uninterruptible ? 0xf43f5e : 0xfca5a5,
+      peakIntensity: 0.88,
+      linearScale: true,
+      pulseSpeed: uninterruptible ? 16 : 12,
+    });
+    if (uninterruptible) {
+      // 不可打断双环强化外缘
+      this.allocateIndicatorSlot({
+        kind,
+        shapeMode: 1,
+        duration: dur,
+        posX: center.x,
+        posY: center.y + 0.16,
+        posZ: center.z,
+        rotY: 0,
+        scale: outerMax * 0.72,
+        innerNorm: 0.82,
+        coreNorm: 1,
+        outerNorm: 1,
+        halfAngleRad: Math.PI,
+        fillProgress: 0,
+        colorHex: 0xef4444,
+        peakIntensity: 0.85,
+        pulseSpeed: 20,
+      });
+    }
+  }
+
+  /** 首领钻地潜行 / 破土爆发波纹 */
+  spawnBossBurrowRipple(
+    center: { x: number; y: number; z: number },
+    radius = 3.8,
+    durationSec = 0.65,
+  ): void {
+    for (let i = 0; i < 2; i += 1) {
+      this.allocateSlot({
+        kind: 'boss_burrow_ripple',
+        duration: durationSec + i * 0.1,
+        posX: center.x,
+        posY: center.y + 0.14 + i * 0.08,
+        posZ: center.z,
+        velX: 0,
+        velY: 0.25 * (i + 1),
+        velZ: 0,
+        rotX: 0,
+        rotY: i * Math.PI,
+        rotZ: 0,
+        spinY: i === 0 ? 1.8 : -1.8,
+        startScaleX: radius * 0.35,
+        startScaleY: 1,
+        startScaleZ: radius * 0.35,
+        endScaleX: radius * 1.12,
+        endScaleY: 1,
+        endScaleZ: radius * 1.12,
+        colorHex: i === 0 ? 0xf97316 : 0xfef08a,
+        peakIntensity: 0.9,
+      });
+    }
+  }
+
+  /** 真假分身机制：真身脚下专属金红微光识别光环 */
+  spawnBossTrueBodyAura(
+    center: { x: number; y: number; z: number },
+    radius = 2.75,
+    durationSec = 1.3,
+  ): void {
+    this.allocateIndicatorSlot({
+      kind: 'boss_true_body_aura',
+      shapeMode: 1,
+      duration: Math.max(0.5, durationSec),
+      posX: center.x,
+      posY: center.y + 0.16,
+      posZ: center.z,
+      rotY: 0,
+      scale: Math.max(1.2, radius),
+      innerNorm: 0.78,
+      coreNorm: 1,
+      outerNorm: 1,
+      halfAngleRad: Math.PI,
+      fillProgress: 0,
+      colorHex: 0xfacc15,
+      peakIntensity: 0.95,
+      pulseSpeed: 12,
+    });
   }
 
   addPopup(

@@ -36,6 +36,7 @@ import { AMBER_CANYON_LAYOUT, DREAMLAND_REALMS } from '../src/data/realms.data.t
 import {
   RPG_COMBAT_RULES,
   getRealmIncomingAttackScale,
+  getRealmMobIncomingAttackScale,
   resolveEnemyRewardSpec,
 } from '../src/data/rpgBalance.data.ts';
 import {
@@ -594,26 +595,28 @@ describe('13-Item Optimization, S10 Sky Temple Combat & New Game+ Suite', () => 
     };
     const avg = (arr: number[]) => arr.reduce((s, v) => s + v, 0) / arr.length;
 
-    // 一周目终章基线：S09 普通怪、S10 精英怪、S10 三阶圣主 BOSS
+    // 一周目终章基线：S09 普通怪、S10 精英怪（使用普通/精英独立来袭倍率）、S10 三阶圣主 BOSS（使用首领倍率）
     const ng0S09Norms = resolveRoster('sky_realm').filter((e) => e.tier === 'normal');
-    const ng0S09Scale = getRealmIncomingAttackScale('sky_realm');
+    const ng0S09MobScale = getRealmMobIncomingAttackScale('sky_realm');
     let prevNormHp = avg(ng0S09Norms.map((e) => e.maxHp));
     let prevNormDef = avg(ng0S09Norms.map((e) => e.defense));
-    let prevNormAtk = avg(ng0S09Norms.map((e) => e.attack)) * ng0S09Scale;
+    let prevNormAtk = avg(ng0S09Norms.map((e) => e.attack)) * ng0S09MobScale;
 
     const ng0S10Elites = resolveRoster('cloud_terrace').filter((e) => e.tier === 'elite');
-    const ng0S10Scale = getRealmIncomingAttackScale('cloud_terrace');
+    const ng0S10MobScale = getRealmMobIncomingAttackScale('cloud_terrace');
+    const ng0S10BossScale = getRealmIncomingAttackScale('cloud_terrace');
     let prevEliteHp = avg(ng0S10Elites.map((e) => e.maxHp));
     let prevEliteDef = avg(ng0S10Elites.map((e) => e.defense));
-    let prevEliteAtk = avg(ng0S10Elites.map((e) => e.attack)) * ng0S10Scale;
+    let prevEliteAtk = avg(ng0S10Elites.map((e) => e.attack)) * ng0S10MobScale;
 
     const ng0S10Boss = S10_BOSS_STAGES[2].bossConfig;
     let prevBossHp = ng0S10Boss.maxHp;
     let prevBossDef = ng0S10Boss.defense;
-    let prevBossAtk = ng0S10Boss.attack * ng0S10Scale;
+    let prevBossAtk = ng0S10Boss.attack * ng0S10BossScale;
 
     for (const r of realmOrder) {
       const m = getNgPlusMultipliers(r, 1);
+      const mobScale = getRealmMobIncomingAttackScale(r);
       const scale = getRealmIncomingAttackScale(r);
       const list = resolveRoster(r);
       const norms = list.filter((e) => e.tier === 'normal');
@@ -622,7 +625,7 @@ describe('13-Item Optimization, S10 Sky Temple Combat & New Game+ Suite', () => 
       if (norms.length > 0) {
         const nHp = avg(norms.map((e) => e.maxHp)) * m.hpMult;
         const nDef = avg(norms.map((e) => e.defense)) * m.defMult;
-        const nAtk = avg(norms.map((e) => e.attack)) * scale * m.atkMult;
+        const nAtk = avg(norms.map((e) => e.attack)) * mobScale * m.atkMult;
         expect(nHp, `NG1 ${r} normal HP > prev`).toBeGreaterThan(prevNormHp);
         expect(nDef, `NG1 ${r} normal Def > prev`).toBeGreaterThan(prevNormDef);
         expect(nAtk, `NG1 ${r} normal ScaledAtk > prev`).toBeGreaterThan(prevNormAtk);
@@ -633,7 +636,7 @@ describe('13-Item Optimization, S10 Sky Temple Combat & New Game+ Suite', () => 
 
       const eHp = avg(elts.map((e) => e.maxHp)) * m.hpMult;
       const eDef = avg(elts.map((e) => e.defense)) * m.defMult;
-      const eAtk = avg(elts.map((e) => e.attack)) * scale * m.atkMult;
+      const eAtk = avg(elts.map((e) => e.attack)) * mobScale * m.atkMult;
       expect(eHp, `NG1 ${r} elite HP > prev`).toBeGreaterThan(prevEliteHp);
       expect(eDef, `NG1 ${r} elite Def > prev`).toBeGreaterThan(prevEliteDef);
       expect(eAtk, `NG1 ${r} elite ScaledAtk > prev`).toBeGreaterThan(prevEliteAtk);

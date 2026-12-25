@@ -45,7 +45,7 @@ export interface NgPlusRealmScalingSpec {
 const NG1_REALM_SCALING: Readonly<Record<RealmId, NgPlusRealmScalingSpec>> = {
   lake_secret: {
     hpMult: 5.71,
-    atkMult: 178.0,
+    atkMult: 142.0,
     defMult: 4.29,
     bossHpMult: 16.51,
     bossAtkMult: 205.0,
@@ -61,7 +61,7 @@ const NG1_REALM_SCALING: Readonly<Record<RealmId, NgPlusRealmScalingSpec>> = {
   },
   whisper_meadow: {
     hpMult: 4.02,
-    atkMult: 61.5,
+    atkMult: 42.5,
     defMult: 3.42,
     bossHpMult: 10.03,
     bossAtkMult: 73.5,
@@ -77,7 +77,7 @@ const NG1_REALM_SCALING: Readonly<Record<RealmId, NgPlusRealmScalingSpec>> = {
   },
   crystal_grove: {
     hpMult: 3.68,
-    atkMult: 39.2,
+    atkMult: 31.0,
     defMult: 3.0,
     bossHpMult: 7.84,
     bossAtkMult: 42.5,
@@ -93,7 +93,7 @@ const NG1_REALM_SCALING: Readonly<Record<RealmId, NgPlusRealmScalingSpec>> = {
   },
   amber_canyon: {
     hpMult: 3.45,
-    atkMult: 26.8,
+    atkMult: 24.0,
     defMult: 2.8,
     bossHpMult: 6.6,
     bossAtkMult: 28.2,
@@ -109,7 +109,7 @@ const NG1_REALM_SCALING: Readonly<Record<RealmId, NgPlusRealmScalingSpec>> = {
   },
   frost_mirror: {
     hpMult: 3.29,
-    atkMult: 18.8,
+    atkMult: 17.8,
     defMult: 2.7,
     bossHpMult: 5.82,
     bossAtkMult: 21.6,
@@ -125,7 +125,7 @@ const NG1_REALM_SCALING: Readonly<Record<RealmId, NgPlusRealmScalingSpec>> = {
   },
   moonlit_marsh: {
     hpMult: 3.12,
-    atkMult: 16.2,
+    atkMult: 16.0,
     defMult: 2.73,
     bossHpMult: 5.15,
     bossAtkMult: 18.4,
@@ -141,7 +141,7 @@ const NG1_REALM_SCALING: Readonly<Record<RealmId, NgPlusRealmScalingSpec>> = {
   },
   coral_coast: {
     hpMult: 3.22,
-    atkMult: 12.8,
+    atkMult: 13.4,
     defMult: 2.69,
     bossHpMult: 4.67,
     bossAtkMult: 15.6,
@@ -157,7 +157,7 @@ const NG1_REALM_SCALING: Readonly<Record<RealmId, NgPlusRealmScalingSpec>> = {
   },
   starlight_ruins: {
     hpMult: 3.53,
-    atkMult: 10.8,
+    atkMult: 11.4,
     defMult: 2.77,
     bossHpMult: 4.27,
     bossAtkMult: 13.2,
@@ -173,7 +173,7 @@ const NG1_REALM_SCALING: Readonly<Record<RealmId, NgPlusRealmScalingSpec>> = {
   },
   sky_realm: {
     hpMult: 3.56,
-    atkMult: 9.1,
+    atkMult: 10.6,
     defMult: 2.83,
     bossHpMult: 3.94,
     bossAtkMult: 8.6,
@@ -189,7 +189,7 @@ const NG1_REALM_SCALING: Readonly<Record<RealmId, NgPlusRealmScalingSpec>> = {
   },
   cloud_terrace: {
     hpMult: 3.21,
-    atkMult: 8.2,
+    atkMult: 9.8,
     defMult: 2.6,
     bossHpMult: 3.61,
     bossAtkMult: 7.8,
@@ -321,21 +321,27 @@ export function getNgPlusMultipliers(
   const extraCycles = safeCycle - 1;
 
   // 三周目及以上（safeCycle >= 2）角色等级封顶 Lv.100，有效生命主要由进阶装备拉升：
-  // 锚定上一周目 S10 终点平滑起步（1.18×），沿 S01→S10 严格递增匹配当周目 Lv.100 装备防血成长曲线，零倒挂。
+  // - BOSS 保持原始高周目递增曲线（2.95× / 4.6×），确保终局首领挑战强度不打折；
+  // - 普通/精英怪采用方案 A 的温和低增速曲线（2.55× / 4.1×，衔接二周目 5.04× 跨度），避免群怪伤害失控并保持严格单调无倒挂。
   let scaledAtkMult = base.atkMult;
   let scaledBossAtkMult = base.bossAtkMult;
   if (extraCycles >= 1) {
     const realmProgress = (base.realmOrder - 1) / 9;
-    // NG+1 内 S01→S10 怪物攻击跨度约 6.8×、BOSS 跨度约 7.0×；抵消 NG+1 跨度后按高周目起点/终点平滑插值
-    const ng1MobSpanFactor = Math.pow(6.8, 1 - realmProgress);
+    const ng1MobSpanFactor = Math.pow(5.04, 1 - realmProgress);
+    const mobPrevEndMult = extraCycles === 1 ? 1.0 : 2.55 * Math.pow(4.1, extraCycles - 2);
+    const mobThisEndMult = extraCycles === 1 ? 2.55 : 2.55 * Math.pow(4.1, extraCycles - 1);
+    const mobThisStartMult = mobPrevEndMult * 1.12;
+    const mobCycleProgressFactor =
+      mobThisStartMult * Math.pow(mobThisEndMult / mobThisStartMult, realmProgress);
+    scaledAtkMult = base.atkMult * ng1MobSpanFactor * mobCycleProgressFactor;
+
     const ng1BossSpanFactor = Math.pow(7.0, 1 - realmProgress);
-    const prevCycleEndMult = extraCycles === 1 ? 1.0 : 2.95 * Math.pow(4.6, extraCycles - 2);
-    const thisCycleEndMult = extraCycles === 1 ? 2.95 : 2.95 * Math.pow(4.6, extraCycles - 1);
-    const thisCycleStartMult = prevCycleEndMult * 1.16;
-    const cycleProgressFactor =
-      thisCycleStartMult * Math.pow(thisCycleEndMult / thisCycleStartMult, realmProgress);
-    scaledAtkMult = base.atkMult * ng1MobSpanFactor * cycleProgressFactor;
-    scaledBossAtkMult = base.bossAtkMult * ng1BossSpanFactor * cycleProgressFactor;
+    const bossPrevEndMult = extraCycles === 1 ? 1.0 : 2.95 * Math.pow(4.6, extraCycles - 2);
+    const bossThisEndMult = extraCycles === 1 ? 2.95 : 2.95 * Math.pow(4.6, extraCycles - 1);
+    const bossThisStartMult = bossPrevEndMult * 1.16;
+    const bossCycleProgressFactor =
+      bossThisStartMult * Math.pow(bossThisEndMult / bossThisStartMult, realmProgress);
+    scaledBossAtkMult = base.bossAtkMult * ng1BossSpanFactor * bossCycleProgressFactor;
   }
 
   return {

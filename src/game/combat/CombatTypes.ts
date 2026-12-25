@@ -340,6 +340,12 @@ export interface IncomingAttackSpec {
   baseDamage: number;
   label?: string;
   crowdControl?: IncomingCrowdControlSpec;
+  /** 固定按主角最大生命值比例扣血（如 0.30 = 30%，用于吞噬压制与高空俯冲等机制） */
+  fixedMaxHpRatio?: number;
+  /** 严格真伤秒杀（如未在倒计时内进入青绿安全圈，直接归零血量并无视格挡与坚毅） */
+  trueInstantKill?: boolean;
+  /** 无视盾牌正面格挡与坚毅减伤（仅用于严格秒杀与不可格挡的吞噬/俯冲机制） */
+  ignoreBlockAndFortitude?: boolean;
 }
 
 export interface PlayerIncomingHitOutcome {

@@ -580,10 +580,58 @@ export const POTION_BY_ID: Readonly<Record<string, PotionItemDefinition>> = Obje
   POTION_CATALOG.map((potion) => [potion.id, potion]),
 );
 
+export type PermanentStatBoostKey = 'attack' | 'maxHp' | 'defense';
+
+export interface StatBoostItemDefinition {
+  readonly id: string;
+  readonly name: string;
+  readonly statKey: PermanentStatBoostKey;
+  readonly bonusAmount: number;
+  readonly buyPrice: number;
+  readonly description: string;
+}
+
+/**
+ * 商店永久基础属性提升秘果（固定单价 15,000 金币，用于后期回收剩余金币）：
+ * - +20 基础攻击 = 15,000 金币
+ * - +100 基础生命 = 15,000 金币
+ * - +10 基础防御 = 15,000 金币
+ */
+export const STAT_BOOST_CATALOG: readonly StatBoostItemDefinition[] = [
+  {
+    id: 'stat_boost_attack',
+    name: '星辉力量秘果',
+    statKey: 'attack',
+    bonusAmount: 20,
+    buyPrice: 15000,
+    description: '永久提升角色基础攻击力 +20（跨场景与多周目永久保留）。',
+  },
+  {
+    id: 'stat_boost_hp',
+    name: '星辉生命秘果',
+    statKey: 'maxHp',
+    bonusAmount: 100,
+    buyPrice: 15000,
+    description: '永久提升角色基础生命上限 +100 并同步恢复 100 点生命（跨场景与多周目永久保留）。',
+  },
+  {
+    id: 'stat_boost_defense',
+    name: '星辉守护秘果',
+    statKey: 'defense',
+    bonusAmount: 10,
+    buyPrice: 15000,
+    description: '永久提升角色基础防御力 +10（跨场景与多周目永久保留）。',
+  },
+] as const;
+
+export const STAT_BOOST_BY_ID: Readonly<Record<string, StatBoostItemDefinition>> = Object.fromEntries(
+  STAT_BOOST_CATALOG.map((item) => [item.id, item]),
+);
+
 /**
  * 区域补给商店货架：
  * - 已全面取消所有装备出售（equipment 恒为空数组），装备仅通过击败 BOSS 开启战利品宝箱获取；
- * - 商店提供各境生命补给药水购买与背包装备回收（所有装备统一 1 金币/件）。
+ * - 商店提供永久基础属性秘果（固定 15,000 金币）、各境生命补给药水购买与背包装备回收（所有装备统一 1 金币/件）。
  */
 export const LAKE_SHOP_ITEM_IDS = {
   equipment: [] as readonly string[],

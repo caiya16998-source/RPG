@@ -425,6 +425,7 @@ export class S05MultiSpeciesMonsterBatch {
   private readonly spinEuler = new THREE.Euler();
   private readonly spinQuat = new THREE.Quaternion();
   private readonly tmpColor = new THREE.Color();
+  private readonly whiteColor = new THREE.Color(0xffffff);
   private readonly totalCapacity: number;
 
   constructor(
@@ -515,7 +516,7 @@ export class S05MultiSpeciesMonsterBatch {
         const flash = Math.min(1, Math.max(0, p.hitFlash));
         this.tmpColor.setHex(p.tintHex);
         if (flash > 0.01) {
-          this.tmpColor.lerp(new THREE.Color(0xffffff), flash * 0.72);
+          this.tmpColor.lerp(this.whiteColor, flash * 0.72);
         }
         ch.bodyMesh.setColorAt(n, this.tmpColor);
         ch.accentMesh.setColorAt(n, this.tmpColor);

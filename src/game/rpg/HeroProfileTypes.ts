@@ -1,3 +1,4 @@
+import type { StatBoostItemDefinition } from '../../data/items.data.ts';
 import type {
   EquipmentItemDefinition,
   EquipmentSlot,
@@ -43,9 +44,16 @@ export interface ActiveBuffState {
   readonly durationSec: number;
 }
 
+export interface PermanentStatBonus {
+  readonly maxHp: number;
+  readonly attack: number;
+  readonly defense: number;
+}
+
 export interface ComputedHeroStats {
   readonly level: number;
   readonly base: HeroStats;
+  readonly permanentStatBonus: PermanentStatBonus;
   readonly equipmentBonus: HeroStats;
   readonly skillMasteryBonus: HeroStats;
   readonly buffAttackMultiplier: number;
@@ -134,6 +142,7 @@ export interface HeroProfileSaveData {
   readonly newGamePlusCycle?: number;
   readonly campaignClears?: number;
   readonly pendingBossChests?: readonly PendingBossLootChest[];
+  readonly permanentStatBonus?: PermanentStatBonus;
 }
 
 export interface HeroProfileSnapshot {
@@ -171,4 +180,5 @@ export interface ShopCatalogView {
   readonly realmId: RealmId;
   readonly equipment: readonly EquipmentItemDefinition[];
   readonly potions: readonly PotionItemDefinition[];
+  readonly statBoosts: readonly StatBoostItemDefinition[];
 }

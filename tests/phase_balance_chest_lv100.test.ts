@@ -21,7 +21,10 @@ import {
   resolveEquipmentDefinition,
 } from '../src/data/ngPlus.data.ts';
 import { DREAMLAND_REALMS } from '../src/data/realms.data.ts';
-import { getRealmIncomingAttackScale } from '../src/data/rpgBalance.data.ts';
+import {
+  getRealmIncomingAttackScale,
+  getRealmMobIncomingAttackScale,
+} from '../src/data/rpgBalance.data.ts';
 import { S02_ENEMY_DEFINITIONS } from '../src/data/s02Enemies.data.ts';
 import { S03_ENEMY_DEFINITIONS } from '../src/data/s03Enemies.data.ts';
 import { S04_ENEMY_DEFINITIONS } from '../src/data/s04Enemies.data.ts';
@@ -130,7 +133,7 @@ function buildTypicalHeroStats(realmOrder: number, cycle: number) {
 }
 
 describe('Monster Damage Curve, BOSS Loot Chests & Lv.100 Hard Cap Suite', () => {
-  it('Req 1: Late-game monsters maintain real HP% threat and scale strictly monotonically across S01-S10 & NG+0..NG+3', () => {
+  it('Req 1: Plan A weakened non-BOSS monsters scale strictly monotonically across S01-S10 & NG+0..NG+3 with controlled HP% threat while BOSS keeps full threat', () => {
     const avg = (arr: number[]) => arr.reduce((s, v) => s + v, 0) / arr.length;
     let prevNormScaled = 0;
     let prevEliteScaled = 0;
@@ -138,15 +141,19 @@ describe('Monster Damage Curve, BOSS Loot Chests & Lv.100 Hard Cap Suite', () =>
 
     for (const cycle of [0, 1, 2, 3]) {
       for (const realm of DREAMLAND_REALMS) {
-        const scale = getRealmIncomingAttackScale(realm.id);
+        const mobScale = getRealmMobIncomingAttackScale(realm.id);
+        const bossScale = getRealmIncomingAttackScale(realm.id);
         const ng = getNgPlusMultipliers(realm.id, cycle);
         const roster = getRealmRosterStats(realm.id);
         const normals = roster.filter((e) => e.tier === 'normal');
         const elites = roster.filter((e) => e.tier === 'elite');
         const hero = buildTypicalHeroStats(realm.order, cycle);
 
+        // 方案 A：所有区域普通/精英倍率严格低于首领倍率，中后期削弱幅度逐步加大
+        expect(mobScale, `${realm.id} mobScale < bossScale`).toBeLessThan(bossScale);
+
         if (normals.length > 0) {
-          const normScaled = avg(normals.map((e) => e.attack)) * scale * ng.atkMult;
+          const normScaled = avg(normals.map((e) => e.attack)) * mobScale * ng.atkMult;
           expect(normScaled, `NG+${cycle} ${realm.id} normal atk > prev`).toBeGreaterThan(prevNormScaled);
           prevNormScaled = normScaled;
 
@@ -157,12 +164,12 @@ describe('Monster Damage Curve, BOSS Loot Chests & Lv.100 Hard Cap Suite', () =>
               attackMultiplier: 1.0,
               isFrontBlocked: false,
             }).finalDamage / hero.total.maxHp;
-          const minNormFloor = cycle === 0 && realm.order === 1 ? 0.045 : 0.05;
-          expect(normPct, `NG+${cycle} ${realm.id} normal threat >= ${minNormFloor * 100}% HP`).toBeGreaterThanOrEqual(minNormFloor);
-          expect(normPct, `NG+${cycle} ${realm.id} normal threat <= 25% HP`).toBeLessThanOrEqual(0.25);
+          expect(normPct, `NG+${cycle} ${realm.id} normal threat >= 3.5% HP`).toBeGreaterThanOrEqual(0.035);
+          const maxNormCeiling = cycle === 0 && realm.order === 1 ? 0.085 : 0.065;
+          expect(normPct, `NG+${cycle} ${realm.id} normal threat <= ${maxNormCeiling * 100}% HP`).toBeLessThanOrEqual(maxNormCeiling);
         }
 
-        const eliteScaled = avg(elites.map((e) => e.attack)) * scale * ng.atkMult;
+        const eliteScaled = avg(elites.map((e) => e.attack)) * mobScale * ng.atkMult;
         expect(eliteScaled, `NG+${cycle} ${realm.id} elite atk > prev`).toBeGreaterThan(prevEliteScaled);
         prevEliteScaled = eliteScaled;
 
@@ -173,11 +180,16 @@ describe('Monster Damage Curve, BOSS Loot Chests & Lv.100 Hard Cap Suite', () =>
             attackMultiplier: 1.0,
             isFrontBlocked: false,
           }).finalDamage / hero.total.maxHp;
-        const minEliteFloor = cycle === 0 && realm.order === 1 ? 0.068 : 0.08;
-        expect(elitePct, `NG+${cycle} ${realm.id} elite threat >= ${minEliteFloor * 100}% HP`).toBeGreaterThanOrEqual(minEliteFloor);
-        expect(elitePct, `NG+${cycle} ${realm.id} elite threat <= 32% HP`).toBeLessThanOrEqual(0.32);
+        expect(elitePct, `NG+${cycle} ${realm.id} elite threat >= 5.0% HP`).toBeGreaterThanOrEqual(0.05);
+        const maxEliteCeiling =
+          cycle === 0 && realm.order <= 2
+            ? 0.115
+            : cycle === 0 && realm.order >= 9
+              ? 0.07
+              : 0.095;
+        expect(elitePct, `NG+${cycle} ${realm.id} elite threat <= ${maxEliteCeiling * 100}% HP`).toBeLessThanOrEqual(maxEliteCeiling);
 
-        const bossScaled = getRealmBossAttack(realm.id) * scale * ng.bossAtkMult;
+        const bossScaled = getRealmBossAttack(realm.id) * bossScale * ng.bossAtkMult;
         expect(bossScaled, `NG+${cycle} ${realm.id} boss atk > prev`).toBeGreaterThan(prevBossScaled);
         prevBossScaled = bossScaled;
       }

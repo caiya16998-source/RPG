@@ -26,14 +26,56 @@ export const REALM_BGM_TRACKS: Partial<Record<RealmId, string>> = {
   cloud_terrace: '/assets/audio/bgm/s10_cloud_terrace.mp3',
 };
 
+export interface BossBgmTrackSpec {
+  readonly id: string;
+  readonly title: string;
+  readonly url: string;
+}
+
+/**
+ * 十境 BOSS 战专属轮换背景音乐曲库（96kbps / 44.1kHz 立体声压缩运行时版本，与场景 BGM 规格统一）：
+ * - 进入任意场景 BOSS 战时按顺序轮换播放并替换当前场景探索音乐；
+ * - 战斗结束、主角倒地或离开首领战后平滑恢复当前场景原背景音乐。
+ */
+export const BOSS_BGM_TRACKS: readonly BossBgmTrackSpec[] = Object.freeze([
+  Object.freeze({
+    id: 'the_paladins_lament',
+    title: "The Paladin's Lament",
+    url: '/assets/audio/boss/boss_01_the_paladins_lament.mp3',
+  }),
+  Object.freeze({
+    id: 'before_the_titans_gaze',
+    title: "Before the Titan's Gaze",
+    url: '/assets/audio/boss/boss_02_before_the_titans_gaze.mp3',
+  }),
+  Object.freeze({
+    id: 'ceremony_of_collapse',
+    title: 'Ceremony of Collapse',
+    url: '/assets/audio/boss/boss_03_ceremony_of_collapse.mp3',
+  }),
+  Object.freeze({
+    id: 'crown_of_ruin',
+    title: 'Crown of Ruin',
+    url: '/assets/audio/boss/boss_04_crown_of_ruin.mp3',
+  }),
+  Object.freeze({
+    id: 'impossible_gears_turning',
+    title: 'Impossible Gears Turning',
+    url: '/assets/audio/boss/boss_05_impossible_gears_turning.mp3',
+  }),
+]);
+
+export type BgmPlaybackMode = 'idle' | 'realm' | 'boss';
+
 export interface RealmBgmPlayerOptions {
   /** 默认背景音乐音量（0..1），略低于战斗音效以保留打击反馈清晰度 */
   volume?: number;
 }
 
 /**
- * 场景背景音乐播放器（RealmBgmPlayer）：
+ * 场景与 BOSS 战背景音乐播放器（RealmBgmPlayer）：
  * - 负责按场景自动循环播放对应 BGM，场景切换/退出时彻底停止并释放音频句柄；
+ * - 支持进入任意场景 BOSS 战时轮换切换 5 首专属 BOSS 战音乐，战后无缝淡回原场景音乐；
  * - 兼容浏览器自动播放限制：若首次播放被拦截，自动挂起并在首次用户交互 unlock() 时无缝续播；
  * - 统一联动全局静音/暂停状态，且对无 Audio 构造器的无头测试环境完全安全。
  */
@@ -41,6 +83,11 @@ export class RealmBgmPlayer {
   private volume: number;
   private audio: HTMLAudioElement | null = null;
   private currentRealmId: RealmId | null = null;
+  private mode: BgmPlaybackMode = 'idle';
+  private currentTrackUrl: string | null = null;
+  private bossTrackCursor = 0;
+  private activeBossTrack: BossBgmTrackSpec | null = null;
+  private activeBossEncounterKey: string | null = null;
   private muted = false;
   private paused = false;
   private pendingPlay = false;
@@ -61,6 +108,26 @@ export class RealmBgmPlayer {
 
   getCurrentRealmId(): RealmId | null {
     return this.currentRealmId;
+  }
+
+  getPlaybackMode(): BgmPlaybackMode {
+    return this.mode;
+  }
+
+  isBossBgmActive(): boolean {
+    return this.mode === 'boss' && this.activeBossTrack !== null;
+  }
+
+  getActiveBossTrack(): BossBgmTrackSpec | null {
+    return this.activeBossTrack;
+  }
+
+  getCurrentTrackUrl(): string | null {
+    return this.currentTrackUrl;
+  }
+
+  getNextBossTrackIndex(): number {
+    return this.bossTrackCursor;
   }
 
   isMuted(): boolean {
@@ -103,42 +170,73 @@ export class RealmBgmPlayer {
       return;
     }
 
-    if (this.currentRealmId === realmId && this.audio && !this.errored) {
+    if (
+      this.mode === 'realm' &&
+      this.currentRealmId === realmId &&
+      this.currentTrackUrl === url &&
+      this.audio &&
+      !this.errored
+    ) {
       if (!this.muted && !this.paused && this.audio.paused) {
         this.attemptPlay();
       }
       return;
     }
 
-    // 旧场景音乐优雅淡出并释放句柄，绝不长期叠加双轨
-    this.fadeOutCurrentAndDetach();
     this.currentRealmId = realmId;
+    this.mode = 'realm';
+    this.activeBossTrack = null;
+    this.activeBossEncounterKey = null;
+    this.switchToTrackUrl(url);
+  }
 
-    if (typeof Audio === 'undefined') {
-      return;
+  /**
+   * 进入 BOSS 战斗时切换为轮换专属 BOSS 战音乐（替换当前场景音乐）。
+   * - 同一场 BOSS 战（相同 encounterKey）重复调用保持幂等，绝不重播或跳曲；
+   * - 每次新进入 BOSS 战顺位轮换 5 首专属曲目，跨场景与 5 分钟首领重生复战均连续轮换不重样。
+   */
+  enterBossBattle(encounterKey?: string): BossBgmTrackSpec | null {
+    if (this.disposed || BOSS_BGM_TRACKS.length === 0) return null;
+    const normalizedKey = encounterKey && encounterKey.trim().length > 0 ? encounterKey : '__boss__';
+
+    if (
+      this.mode === 'boss' &&
+      this.activeBossEncounterKey === normalizedKey &&
+      this.activeBossTrack
+    ) {
+      if (this.audio && !this.errored && !this.muted && !this.paused && this.audio.paused) {
+        this.attemptPlay();
+      }
+      return this.activeBossTrack;
     }
 
-    const audio = new Audio(url);
-    audio.loop = true;
-    audio.preload = 'metadata';
-    audio.volume = 0;
-    audio.muted = this.muted;
+    const track = BOSS_BGM_TRACKS[this.bossTrackCursor % BOSS_BGM_TRACKS.length];
+    this.bossTrackCursor = (this.bossTrackCursor + 1) % BOSS_BGM_TRACKS.length;
+    this.mode = 'boss';
+    this.activeBossTrack = track;
+    this.activeBossEncounterKey = normalizedKey;
+    this.switchToTrackUrl(track.url);
+    return track;
+  }
 
-    const handleError = () => {
-      this.errored = true;
-      this.pendingPlay = false;
-      this.clearFadeTimer();
-    };
-    audio.addEventListener('error', handleError);
+  /**
+   * 退出 BOSS 战音乐：若当前仍在某场景中且允许恢复，则平滑淡回原场景探索音乐。
+   */
+  exitBossBattle(restoreRealmBgm = true): void {
+    if (this.disposed || this.mode !== 'boss') return;
+    this.activeBossTrack = null;
+    this.activeBossEncounterKey = null;
 
-    this.audio = audio;
-    this.onErrorHandler = handleError;
-    this.errored = false;
-    this.pendingPlay = false;
-
-    if (!this.muted && !this.paused) {
-      this.attemptPlay();
+    if (restoreRealmBgm && this.currentRealmId) {
+      const realmUrl = this.getTrackUrl(this.currentRealmId);
+      if (realmUrl) {
+        this.mode = 'realm';
+        this.switchToTrackUrl(realmUrl);
+        return;
+      }
     }
+
+    this.stop(true);
   }
 
   unlock(): void {
@@ -179,6 +277,10 @@ export class RealmBgmPlayer {
     if (fadeOut && this.audio && !this.audio.paused && !this.muted && this.audio.volume > 0.02) {
       this.fadeOutCurrentAndDetach();
       this.currentRealmId = null;
+      this.mode = 'idle';
+      this.currentTrackUrl = null;
+      this.activeBossTrack = null;
+      this.activeBossEncounterKey = null;
       this.pendingPlay = false;
       this.errored = false;
       return;
@@ -190,6 +292,10 @@ export class RealmBgmPlayer {
       this.onErrorHandler = null;
     }
     this.currentRealmId = null;
+    this.mode = 'idle';
+    this.currentTrackUrl = null;
+    this.activeBossTrack = null;
+    this.activeBossEncounterKey = null;
     this.pendingPlay = false;
     this.errored = false;
   }
@@ -198,6 +304,41 @@ export class RealmBgmPlayer {
     if (this.disposed) return;
     this.disposed = true;
     this.stop(false);
+  }
+
+  private switchToTrackUrl(url: string): void {
+    // 旧音轨优雅淡出并释放句柄，绝不长期叠加双轨
+    this.fadeOutCurrentAndDetach();
+    this.currentTrackUrl = url;
+
+    if (typeof Audio === 'undefined') {
+      return;
+    }
+
+    const audio = new Audio(url);
+    if (!audio.src) {
+      audio.src = url;
+    }
+    audio.loop = true;
+    audio.preload = 'metadata';
+    audio.volume = 0;
+    audio.muted = this.muted;
+
+    const handleError = () => {
+      this.errored = true;
+      this.pendingPlay = false;
+      this.clearFadeTimer();
+    };
+    audio.addEventListener('error', handleError);
+
+    this.audio = audio;
+    this.onErrorHandler = handleError;
+    this.errored = false;
+    this.pendingPlay = false;
+
+    if (!this.muted && !this.paused) {
+      this.attemptPlay();
+    }
   }
 
   private releaseAudioElement(

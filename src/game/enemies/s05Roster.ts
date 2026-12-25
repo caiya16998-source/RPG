@@ -1,5 +1,5 @@
 import { S05_ENEMY_DEFINITIONS, type S05SpeciesId } from '../../data/s05Enemies.data.ts';
-import { sampleIceKingdomTerrain, sampleIceKingdomTerrainSlopeDeg } from '../../realms/ice_kingdom/IceKingdomTerrain.ts';
+import { sampleIceKingdomTerrain, sampleIceKingdomTerrainSlopeDeg } from '../../realms/ice_kingdom/IceKingdomTerrainSampler.ts';
 import {
   ICE_KINGDOM_BOSS_ARENA,
   ICE_KINGDOM_ENTRANCE,

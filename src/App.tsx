@@ -34,7 +34,8 @@ import {
   type SceneViewId,
 } from './data/sceneViewTypes.ts';
 import type { AssetManifest, RealmConfig, RealmId } from './data/types.ts';
-import { AssetManager, DEFAULT_ASSET_MANIFEST, type ReleaseScopeStats } from './engine/AssetManager.ts';
+import type { AssetManager, ReleaseScopeStats } from './engine/AssetManager.ts';
+import { DEFAULT_ASSET_MANIFEST, cloneAssetManifest } from './engine/AssetManifest.ts';
 import type { SceneDisposeStats } from './engine/rendering/SceneManager.ts';
 import { CLIENT_VERSION } from './game/network/types.ts';
 import { S01_V2_EXPECTED_COUNTS } from './game/enemies/s01RosterV2.ts';
@@ -149,11 +150,7 @@ function isConceptArtUrl(): boolean {
 
 function FoundationShell() {
   const assetManagerRef = useRef<AssetManager | null>(null);
-  if (!assetManagerRef.current) {
-    const initialManager = new AssetManager();
-    initialManager.setManifest(DEFAULT_ASSET_MANIFEST);
-    assetManagerRef.current = initialManager;
-  }
+  const [assetManagerReady, setAssetManagerReady] = useState(false);
   const saveManagerRef = useRef<LocalSaveManager | null>(null);
   if (!saveManagerRef.current) {
     saveManagerRef.current = new LocalSaveManager();
@@ -173,6 +170,7 @@ function FoundationShell() {
   const [saveRevision, setSaveRevision] = useState(0);
   const [mapRpgTab, setMapRpgTab] = useState<RpgDrawerTab | null>(null);
   const [manifest, setManifest] = useState<AssetManifest>(DEFAULT_ASSET_MANIFEST);
+  const manifestRef = useRef<AssetManifest>(DEFAULT_ASSET_MANIFEST);
   const [activeTab, setActiveTab] = useState<ActiveTab>('world');
   const [selectedRealmId, setSelectedRealmId] = useState<RealmId>('lake_secret');
   const [activeWorldRealmId, setActiveWorldRealmId] = useState<SceneViewId | null>(null);
@@ -294,21 +292,56 @@ function FoundationShell() {
   }, []);
 
   useEffect(() => {
-    const assetManager = assetManagerRef.current;
-    if (!assetManager) return;
-
     let active = true;
-    void assetManager.loadManifest('/assets/manifest.json').then((loaded) => {
-      if (active) {
-        setManifest(loaded);
+    void (async () => {
+      try {
+        const res = await fetch('/assets/manifest.json', { cache: 'default' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const parsed = (await res.json()) as AssetManifest;
+        if (!parsed || !Array.isArray(parsed.models) || !Array.isArray(parsed.audio)) {
+          throw new Error('资源清单格式无效');
+        }
+        if (active) {
+          manifestRef.current = parsed;
+          setManifest(parsed);
+          assetManagerRef.current?.setManifest(parsed);
+        }
+      } catch {
+        const fallback = cloneAssetManifest(DEFAULT_ASSET_MANIFEST);
+        if (active) {
+          manifestRef.current = fallback;
+          setManifest(fallback);
+          assetManagerRef.current?.setManifest(fallback);
+        }
       }
-    });
+    })();
 
     return () => {
       active = false;
-      assetManager.disposeAll();
+      assetManagerRef.current?.disposeAll();
     };
   }, []);
+
+  useEffect(() => {
+    if (screenMode !== 'realm') return;
+    if (assetManagerRef.current) {
+      if (!assetManagerReady) setAssetManagerReady(true);
+      return;
+    }
+    let active = true;
+    void import('./engine/AssetManager.ts').then(({ AssetManager: AssetManagerCtor }) => {
+      if (!active) return;
+      if (!assetManagerRef.current) {
+        const manager = new AssetManagerCtor();
+        manager.setManifest(manifestRef.current);
+        assetManagerRef.current = manager;
+      }
+      setAssetManagerReady(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [screenMode, assetManagerReady]);
 
   const selectedRealm: RealmConfig = useMemo(
     () => DREAMLAND_REALMS.find((r) => r.id === selectedRealmId) ?? DREAMLAND_REALMS[0],
@@ -411,6 +444,18 @@ function FoundationShell() {
           onUpdateSettings={handleUpdateSettings}
           onOpenDesignDocs={openDesignDocs}
         />
+      </div>
+    );
+  }
+
+  if (screenMode === 'realm' && activeWorldRealmId && (!assetManagerReady || !assetManagerRef.current)) {
+    return (
+      <div className={landscape.isForceRotated ? 'landscape-force-stage' : 'fixed inset-0 h-dvh w-dvw overflow-hidden'}>
+        <div className="flex h-full w-full items-center justify-center bg-slate-950 text-sky-100">
+          <div className="rounded-2xl border border-sky-400/25 bg-slate-900/95 px-6 py-4 text-sm font-medium shadow-xl">
+            正在载入 3D 幻境引擎与场景模块…
+          </div>
+        </div>
       </div>
     );
   }

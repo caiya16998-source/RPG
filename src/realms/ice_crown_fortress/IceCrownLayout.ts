@@ -1,23 +1,12 @@
 import type { Vec3Tuple } from '../../data/types.ts';
 import type { StaticObstacle, WalkableDeck } from '../../engine/collision/types.ts';
+import { FLOOR_HEIGHTS, ICE_CROWN_BOSS_ARENA } from './IceCrownConstants.ts';
+export { FLOOR_HEIGHTS, ICE_CROWN_BOSS_ARENA };
 export {
   ICE_CROWN_FORTRESS_CONFIG,
   ICE_CROWN_FORTRESS_SCENE_ID,
   type SceneViewId,
 } from '../../data/sceneViewTypes.ts';
-
-export const FLOOR_HEIGHTS = {
-  F1: 0.0,
-  F2: 11.0,
-  F3: 21.0,
-  F4: 31.0,
-  F5: 41.0,
-  F1_CEILING: 11.0,
-  ATRIUM_CEILING: 21.0,
-  F2_CEILING: 21.0,
-  F3_CEILING: 31.0,
-  F4_ROOF: 39.85,
-} as const;
 
 export const ICE_CROWN_WORLD_BOUNDS = {
   minX: -84,
@@ -90,15 +79,6 @@ export interface RoomZoneMeta {
 
 export const ICE_CROWN_SPAWN: Vec3Tuple = { x: 0, y: FLOOR_HEIGHTS.F1, z: 54.0 };
 export const ICE_CROWN_RETURN_PORTAL: Vec3Tuple = { x: 0, y: FLOOR_HEIGHTS.F1, z: 58.0 };
-export const ICE_CROWN_BOSS_ARENA = {
-  name: '冰冠角斗场',
-  center: { x: 0, y: FLOOR_HEIGHTS.F5, z: 0 } as Vec3Tuple,
-  walkableRadius: 31.0,
-  clearCombatRadius: 27.0,
-  diameter: 62.0,
-  reservedBossAnchor: { x: 0, y: FLOOR_HEIGHTS.F5, z: -14.0 } as Vec3Tuple,
-  thronePosition: { x: 0, y: FLOOR_HEIGHTS.F5 + 0.9, z: -28.8 } as Vec3Tuple,
-} as const;
 
 /**
  * PHASE 06-TEST-D-01：一楼王座大厅（Royal Throne Hall）家具与宫廷陈设单一权威坐标表

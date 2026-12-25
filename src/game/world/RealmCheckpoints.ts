@@ -11,7 +11,7 @@ import {
 } from '../../data/realms.data.ts';
 import type { RealmId, Vec3Tuple } from '../../data/types.ts';
 import type { CollisionWorld } from '../../engine/collision/CollisionWorld.ts';
-import { FLOOR_HEIGHTS } from '../../realms/ice_crown_fortress/IceCrownLayout.ts';
+import { FLOOR_HEIGHTS } from '../../realms/ice_crown_fortress/IceCrownConstants.ts';
 
 export interface RealmCheckpointEntry {
   readonly id: string;

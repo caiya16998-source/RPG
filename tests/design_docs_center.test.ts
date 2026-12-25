@@ -24,7 +24,7 @@ describe('《幻境之旅》设计文档下载中心生成器', () => {
     expect(bundle.stats.bossCount).toBe(10);
     expect(bundle.stats.placedEnemyCount).toBe(386);
     expect(bundle.stats.guardianStatueCount).toBe(4);
-    expect(bundle.stats.artAssetCount).toBe(149);
+    expect(bundle.stats.artAssetCount).toBe(173);
     expect(bundle.stats.artCatalogEntryCount).toBe(67);
     expect(bundle.stats.qualityTierCount).toBe(4);
 
@@ -130,12 +130,12 @@ describe('《幻境之旅》设计文档下载中心生成器', () => {
     expect(Object.keys(parsed.enemyDefinitions.s06_09)).toHaveLength(28);
     expect(Object.keys(parsed.enemyDefinitions.s10)).toHaveLength(4);
     expect(parsed.skyTempleGuardians).toHaveLength(4);
-    expect(parsed.characterArtAssets).toHaveLength(149);
+    expect(parsed.characterArtAssets).toHaveLength(173);
   });
 
-  it('完整保留方案 C 统一归档及 S07–S09 新版重制首领原画共 149 张视觉资产（10/10 BOSS 全齐），且与磁盘文件 1:1 一致无孤立文件', () => {
+  it('完整保留方案 C 统一归档及新增原画共 173 张视觉资产（67/67 全覆盖、10/10 BOSS 含三视图），且与磁盘文件 1:1 一致无孤立文件', () => {
     const bundle = buildDesignDocBundle();
-    expect(CHARACTER_ART_ASSETS).toHaveLength(149);
+    expect(CHARACTER_ART_ASSETS).toHaveLength(173);
 
     const referencedFiles = new Set<string>();
     for (const asset of CHARACTER_ART_ASSETS) {
@@ -149,7 +149,7 @@ describe('《幻境之旅》设计文档下载中心生成器', () => {
 
     const artDir = path.resolve(process.cwd(), 'public', 'assets', 'concept-art');
     const diskFiles = fs.readdirSync(artDir).filter((f) => !f.startsWith('.'));
-    expect(diskFiles).toHaveLength(149);
+    expect(diskFiles).toHaveLength(173);
     for (const f of diskFiles) {
       expect(referencedFiles.has(f), `Orphan concept-art file on disk: ${f}`).toBe(true);
     }

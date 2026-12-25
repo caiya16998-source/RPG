@@ -19,11 +19,11 @@ describe('concept art catalog & S01-S10 bestiary tracker', () => {
 
     // 30 (S01-S05) + 32 (S06-S09: 8*4) + 5 (S10: 4 guardians + 1 BOSS) = 67
     expect(catalog.totals.total).toBe(67);
-    expect(catalog.totals.completed).toBe(54); // S01(6) + S02(6) + S03(3) + S04(1) + S05(1) + S06(8) + S07(8) + S08(8) + S09(8) + S10(5)
-    expect(catalog.totals.pending).toBe(13);
+    expect(catalog.totals.completed).toBe(67); // S01-S10 ALL 67 characters covered!
+    expect(catalog.totals.pending).toBe(0);
     expect(catalog.totals.totalBosses).toBe(10);
     expect(catalog.totals.implementedEntries).toBe(67);
-    expect(catalog.totals.totalArtSheets).toBe(149);
+    expect(catalog.totals.totalArtSheets).toBe(173);
 
     // S06 冰冠堡垒 8/8 全部完成，含永冬巫王 4 张全套图
     const s06Scene = catalog.scenes.find((s) => s.sceneCode === 'S06')!;
@@ -58,11 +58,11 @@ describe('concept art catalog & S01-S10 bestiary tracker', () => {
     expect(s10Entries.filter((e) => e.implementationStatus === 'implemented')).toHaveLength(5);
     expect(s10Entries.filter((e) => e.tier === 'boss')).toHaveLength(1);
 
-    // 校验 S07 碧海群岛 8/8 全部满配（23 张：普通 3×3 + 精英 4×3 + 重制首领渊海镜像 2）
+    // 校验 S07 碧海群岛 8/8 全部满配（25 张：普通 3×3 + 精英 4×3 + 重制首领渊海镜像 4）
     const s07Scene = catalog.scenes.find((s) => s.sceneCode === 'S07')!;
     expect(s07Scene.completed).toBe(8);
     expect(s07Scene.pending).toBe(0);
-    expect(s07Scene.artAssetCount).toBe(23);
+    expect(s07Scene.artAssetCount).toBe(25);
     for (const code of [
       'S07-MON-001',
       'S07-MON-002',
@@ -78,19 +78,22 @@ describe('concept art catalog & S01-S10 bestiary tracker', () => {
     }
     const s07Boss = catalog.entries.find((e) => e.code === 'S07-BOSS-001')!;
     expect(s07Boss.status).toBe('completed');
-    expect(s07Boss.galleryAssets).toHaveLength(2);
+    expect(s07Boss.galleryAssets).toHaveLength(4);
 
-    // 校验 S06/S10 4/4 满配与 S07/S08/S09 重制首领双视图+动作图（2/2）
-    for (const bossCode of ['S06-BOSS-001', 'S10-BOSS-001']) {
+    // 校验 S06-S10 全部五位后期首领均达成 4/4 满配（概念/三视/动作/阶段）
+    for (const bossCode of [
+      'S06-BOSS-001',
+      'S07-BOSS-001',
+      'S08-BOSS-001',
+      'S09-BOSS-001',
+      'S10-BOSS-001',
+    ]) {
       expect(catalog.entries.find((e) => e.code === bossCode)!.galleryAssets).toHaveLength(4);
-    }
-    for (const bossCode of ['S07-BOSS-001', 'S08-BOSS-001', 'S09-BOSS-001']) {
-      expect(catalog.entries.find((e) => e.code === bossCode)!.galleryAssets).toHaveLength(2);
     }
     const s08Scene = catalog.scenes.find((s) => s.sceneCode === 'S08')!;
     expect(s08Scene.completed).toBe(8);
     expect(s08Scene.pending).toBe(0);
-    expect(s08Scene.artAssetCount).toBe(23);
+    expect(s08Scene.artAssetCount).toBe(25);
     for (const s08Code of [
       'S08-MON-001',
       'S08-MON-002',
@@ -105,7 +108,7 @@ describe('concept art catalog & S01-S10 bestiary tracker', () => {
     const s09Scene = catalog.scenes.find((s) => s.sceneCode === 'S09')!;
     expect(s09Scene.completed).toBe(8);
     expect(s09Scene.pending).toBe(0);
-    expect(s09Scene.artAssetCount).toBe(23);
+    expect(s09Scene.artAssetCount).toBe(25);
     for (const s09Code of [
       'S09-MON-001',
       'S09-MON-002',
@@ -119,20 +122,22 @@ describe('concept art catalog & S01-S10 bestiary tracker', () => {
     }
     expect(catalog.scenes.find((s) => s.sceneCode === 'S10')!.completed).toBe(5);
 
-    // 校验 S01-S02 全部完成，S03 3/6，S04/S05 首领已完成
-    const s01Scene = catalog.scenes.find((s) => s.sceneCode === 'S01')!;
-    expect(s01Scene.completed).toBe(6);
-    expect(s01Scene.pending).toBe(0);
-    const s02Scene = catalog.scenes.find((s) => s.sceneCode === 'S02')!;
-    expect(s02Scene.completed).toBe(6);
-    expect(s02Scene.pending).toBe(0);
-    const s03Scene = catalog.scenes.find((s) => s.sceneCode === 'S03')!;
-    expect(s03Scene.completed).toBe(3);
-    expect(s03Scene.pending).toBe(3);
+    // 校验 S01-S10 全部 67 个角色均已完成基础图鉴（pending = 0），全部 10 位 BOSS 均有三视图
+    for (const sceneCode of ['S01', 'S02', 'S03', 'S04', 'S05'] as const) {
+      const sc = catalog.scenes.find((s) => s.sceneCode === sceneCode)!;
+      expect(sc.completed).toBe(6);
+      expect(sc.pending).toBe(0);
+    }
+    for (const entry of catalog.entries.filter((e) => e.tier === 'boss')) {
+      expect(
+        entry.galleryAssets.some((a) => a.kind === 'turnaround'),
+        `Missing turnaround for boss ${entry.code}`,
+      ).toBe(true);
+    }
 
     // 校验全部已关联图鉴图片真实存在于磁盘
     const completed = catalog.entries.filter((e) => e.status === 'completed');
-    expect(completed).toHaveLength(54);
+    expect(completed).toHaveLength(67);
     for (const item of completed) {
       expect(item.imageUrl).toBeTruthy();
       expect(item.galleryAssets.length).toBeGreaterThanOrEqual(1);
@@ -143,18 +148,9 @@ describe('concept art catalog & S01-S10 bestiary tracker', () => {
     }
 
     const checklist = formatPendingChecklistText(catalog);
-    expect(checklist).not.toContain('S01-');
-    expect(checklist).not.toContain('S02-');
-    expect(checklist).not.toContain('S03-MON-001');
-    expect(checklist).not.toContain('S03-MON-002');
-    expect(checklist).not.toContain('S03-BOSS-001');
-    expect(checklist).toContain('S03-MON-003');
-    expect(checklist).toContain('S04-MON-001');
-    expect(checklist).toContain('S05-MON-001');
-    expect(checklist).not.toContain('S06-');
-    expect(checklist).not.toContain('S07-');
-    expect(checklist).not.toContain('S08-');
-    expect(checklist).not.toContain('S09-');
-    expect(checklist).not.toContain('S10-');
+    expect(checklist).toContain('剩余 0 个待补原画');
+    for (const code of ['S01-', 'S02-', 'S03-', 'S04-', 'S05-', 'S06-', 'S07-', 'S08-', 'S09-', 'S10-']) {
+      expect(checklist).not.toContain(code);
+    }
   });
 });

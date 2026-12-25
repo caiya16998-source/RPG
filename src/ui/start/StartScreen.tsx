@@ -267,7 +267,7 @@ export function StartScreen({
           <section
             aria-label="游戏周目选择"
             data-testid="start-cycle-selector"
-            className={`rounded-xl border border-white/15 bg-slate-900/78 backdrop-blur-sm ${
+            className={`rounded-xl border border-white/15 bg-slate-900/86 ${
               compactLandscape ? 'px-3 py-2' : 'px-3.5 py-3'
             }`}
           >

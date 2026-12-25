@@ -821,7 +821,7 @@ export function LakeExplorerView({
           <div
             role="status"
             aria-label="主角受控状态"
-            className="absolute top-12 left-1/2 -translate-x-1/2 rounded-xl border border-white/30 bg-white/14 px-4 py-1.5 text-center text-white backdrop-blur-[3px] [text-shadow:0_1px_3px_rgba(15,23,42,0.92)]"
+            className="absolute top-12 left-1/2 -translate-x-1/2 rounded-xl border border-white/30 bg-slate-950/48 px-4 py-1.5 text-center text-white [text-shadow:0_1px_3px_rgba(15,23,42,0.92)]"
           >
             <div className="flex items-center justify-center gap-1.5 text-xs font-bold">
               <ShieldAlert className="h-4 w-4 text-amber-300" aria-hidden="true" />
@@ -866,7 +866,7 @@ export function LakeExplorerView({
         <div
           role="status"
           aria-label="星辉暴击终结连招演出"
-          className="pointer-events-none absolute top-11 left-1/2 z-25 w-[min(86vw,350px)] -translate-x-1/2 rounded-xl border border-amber-300/65 bg-amber-500/18 px-4 py-2 text-center text-white backdrop-blur-[3px] [text-shadow:0_1px_3px_rgba(15,23,42,0.92)]"
+          className="pointer-events-none absolute top-11 left-1/2 z-25 w-[min(86vw,350px)] -translate-x-1/2 rounded-xl border border-amber-300/65 bg-amber-950/58 px-4 py-2 text-center text-white [text-shadow:0_1px_3px_rgba(15,23,42,0.92)]"
         >
           <div className="flex items-center justify-between text-xs">
             <span className="inline-flex items-center gap-1.5 font-extrabold tracking-wide text-amber-200">
@@ -1099,7 +1099,7 @@ export function LakeExplorerView({
                       return (
                         <span
                           key={`${b.kind}-${b.name}`}
-                          className={`inline-flex items-center gap-1 rounded-md border bg-white/12 px-1.5 py-0.5 text-[10px] font-semibold backdrop-blur-[2px] ${borderTone}`}
+                          className={`inline-flex items-center gap-1 rounded-md border bg-slate-950/40 px-1.5 py-0.5 text-[10px] font-semibold ${borderTone}`}
                         >
                           <span>{shortName}</span>
                           <span className="text-white">{b.remainingSec.toFixed(1)}s</span>
@@ -1107,7 +1107,7 @@ export function LakeExplorerView({
                       );
                     })}
                     {!activePlayerCc && ccImmunityRemainingSec > 0.2 && (
-                      <span className="inline-flex items-center rounded-md border border-cyan-300/55 bg-white/12 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-100 backdrop-blur-[2px]">
+                      <span className="inline-flex items-center rounded-md border border-cyan-300/55 bg-slate-950/40 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-100">
                         免控 {ccImmunityRemainingSec.toFixed(1)}s
                       </span>
                     )}
@@ -1176,7 +1176,7 @@ export function LakeExplorerView({
                 <button
                   type="button"
                   onClick={() => setRpgDrawerTab('profile')}
-                  className="inline-flex h-7 items-center gap-1 rounded-md border border-white/22 bg-white/12 px-2 text-[11px] font-medium text-white backdrop-blur-[2px] hover:bg-white/24 cursor-pointer whitespace-nowrap shrink-0"
+                  className="inline-flex h-7 items-center gap-1 rounded-md border border-white/22 bg-slate-950/38 px-2 text-[11px] font-medium text-white hover:bg-white/24 cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <User className="h-3 w-3 text-sky-200" aria-hidden="true" />
                   <span>面板</span>
@@ -1184,7 +1184,7 @@ export function LakeExplorerView({
                 <button
                   type="button"
                   onClick={() => setRpgDrawerTab('skills')}
-                  className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-semibold backdrop-blur-[2px] cursor-pointer whitespace-nowrap shrink-0 ${
+                  className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
                     rpgSnap.skillPoints > 0
                       ? 'border-emerald-200 bg-emerald-400/85 text-slate-950 hover:bg-emerald-300'
                       : 'border-white/22 bg-white/12 text-white hover:bg-white/24'
@@ -1199,7 +1199,7 @@ export function LakeExplorerView({
                 <button
                   type="button"
                   onClick={() => setRpgDrawerTab('bag')}
-                  className="inline-flex h-7 items-center gap-1 rounded-md border border-white/22 bg-white/12 px-2 text-[11px] font-medium text-white backdrop-blur-[2px] hover:bg-white/24 cursor-pointer whitespace-nowrap shrink-0"
+                  className="inline-flex h-7 items-center gap-1 rounded-md border border-white/22 bg-slate-950/38 px-2 text-[11px] font-medium text-white hover:bg-white/24 cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Backpack className="h-3 w-3 text-amber-200" aria-hidden="true" />
                   <span>背包{rpgSnap.equipmentBag.length > 0 ? `(${rpgSnap.equipmentBag.length})` : ''}</span>
@@ -1207,7 +1207,7 @@ export function LakeExplorerView({
                 <button
                   type="button"
                   onClick={() => setRpgDrawerTab('shop')}
-                  className="inline-flex h-7 items-center gap-1 rounded-md border border-white/22 bg-white/12 px-2 text-[11px] font-medium text-white backdrop-blur-[2px] hover:bg-white/24 cursor-pointer whitespace-nowrap shrink-0"
+                  className="inline-flex h-7 items-center gap-1 rounded-md border border-white/22 bg-slate-950/38 px-2 text-[11px] font-medium text-white hover:bg-white/24 cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <ShoppingBag className="h-3 w-3 text-emerald-200" aria-hidden="true" />
                   <span>商店{!isMobile ? '(P)' : ''}</span>
@@ -1222,7 +1222,7 @@ export function LakeExplorerView({
                 onClick={() => lifecycleRef.current?.resetExplorerToSpawn()}
                 title="返回区域入口"
                 aria-label="返回区域入口"
-                className="inline-flex h-7 items-center gap-1 rounded-md border border-white/22 bg-white/12 px-2 text-[11px] font-medium text-white backdrop-blur-[2px] hover:bg-white/24 cursor-pointer whitespace-nowrap shrink-0"
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-white/22 bg-slate-950/38 px-2 text-[11px] font-medium text-white hover:bg-white/24 cursor-pointer whitespace-nowrap shrink-0"
               >
                 <RotateCcw className="h-3 w-3" aria-hidden="true" />
                 <span className="hidden lg:inline">回入口</span>
@@ -1233,7 +1233,7 @@ export function LakeExplorerView({
                 aria-expanded={topMenuOpen}
                 aria-label="画质与传送设置"
                 title="画质、传送与操控提示"
-                className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-medium backdrop-blur-[2px] cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-medium cursor-pointer whitespace-nowrap shrink-0 ${
                   topMenuOpen
                     ? 'border-amber-200 bg-amber-400/80 text-slate-950 font-semibold'
                     : 'border-white/22 bg-white/12 text-white hover:bg-white/24'
@@ -1253,7 +1253,7 @@ export function LakeExplorerView({
                 }}
                 aria-label={audioMuted ? '开启战斗音效' : '静音战斗音效'}
                 title={audioMuted ? '开启音效' : '静音'}
-                className="inline-flex h-7 items-center gap-1 rounded-md border border-white/22 bg-white/12 px-2 text-[11px] font-medium text-white backdrop-blur-[2px] hover:bg-white/24 cursor-pointer whitespace-nowrap shrink-0"
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-white/22 bg-slate-950/38 px-2 text-[11px] font-medium text-white hover:bg-white/24 cursor-pointer whitespace-nowrap shrink-0"
               >
                 {audioMuted ? (
                   <VolumeX className="h-3 w-3 text-slate-300" aria-hidden="true" />
@@ -1266,7 +1266,7 @@ export function LakeExplorerView({
                 onClick={handleToggleFullscreen}
                 aria-label={isFullscreen ? '退出全屏' : '进入全屏'}
                 title={isFullscreen ? '退出全屏' : '全屏显示'}
-                className="inline-flex h-7 items-center gap-1 rounded-md border border-white/22 bg-white/12 px-2 text-[11px] font-medium text-white backdrop-blur-[2px] hover:bg-white/24 cursor-pointer whitespace-nowrap shrink-0"
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-white/22 bg-slate-950/38 px-2 text-[11px] font-medium text-white hover:bg-white/24 cursor-pointer whitespace-nowrap shrink-0"
               >
                 {isFullscreen ? (
                   <Minimize2 className="h-3 w-3 text-sky-200" aria-hidden="true" />
@@ -1278,7 +1278,7 @@ export function LakeExplorerView({
                 type="button"
                 onClick={handleExitClick}
                 aria-label="退出场景"
-                className="inline-flex h-7 items-center gap-1 rounded-md border border-white/22 bg-white/12 px-2 text-[11px] font-medium text-white backdrop-blur-[2px] hover:bg-white/24 cursor-pointer whitespace-nowrap shrink-0"
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-white/22 bg-slate-950/38 px-2 text-[11px] font-medium text-white hover:bg-white/24 cursor-pointer whitespace-nowrap shrink-0"
               >
                 <ArrowLeft className="h-3 w-3" aria-hidden="true" />
                 <span>退出</span>
@@ -1290,7 +1290,7 @@ export function LakeExplorerView({
                   role="dialog"
                   aria-label="画质与场景控制"
                   onPointerDown={(e) => e.stopPropagation()}
-                  className="absolute top-9 right-0 z-30 w-[min(86vw,340px)] rounded-xl border border-white/25 bg-slate-900/55 p-3 text-xs text-white shadow-lg backdrop-blur-md"
+                  className="absolute top-9 right-0 z-30 w-[min(86vw,340px)] rounded-xl border border-white/25 bg-slate-900/86 p-3 text-xs text-white shadow-lg"
                 >
                   <div className="flex items-center justify-between pb-2 border-b border-white/15">
                     <span className="font-semibold text-white">画面与区域传送</span>
@@ -1580,7 +1580,7 @@ export function LakeExplorerView({
             {telemetry?.blockedReason && (
               <div
                 role="status"
-                className="rounded-lg border border-amber-300/60 bg-amber-500/25 px-2.5 py-1 text-[11px] font-medium text-amber-100 backdrop-blur-[2px]"
+                className="rounded-lg border border-amber-300/60 bg-amber-500/25 px-2.5 py-1 text-[11px] font-medium text-amber-100"
               >
                 {telemetry.blockedReason}
               </div>
@@ -1588,7 +1588,7 @@ export function LakeExplorerView({
             {combatSnap?.lastEventMessage && (
               <div
                 role="status"
-                className="rounded-lg border border-sky-200/35 bg-white/12 px-2.5 py-1 text-[11px] font-medium text-sky-100 backdrop-blur-[2px]"
+                className="rounded-lg border border-sky-200/35 bg-slate-950/42 px-2.5 py-1 text-[11px] font-medium text-sky-100"
               >
                 {combatSnap.lastEventMessage}
               </div>
@@ -1597,7 +1597,7 @@ export function LakeExplorerView({
               <div
                 key={toast.id}
                 role="status"
-                className={`rounded-lg border px-2.5 py-1 text-[11px] backdrop-blur-[2px] ${
+                className={`rounded-lg border px-2.5 py-1 text-[11px] ${
                   toast.kind === 'level_up'
                     ? 'border-amber-300/65 bg-amber-400/20 text-amber-100'
                     : toast.kind === 'drop'
@@ -1618,7 +1618,7 @@ export function LakeExplorerView({
         <div
           role="status"
           aria-label="残余怪物方位提示"
-          className="pointer-events-none absolute top-11 sm:top-10 left-1/2 z-20 w-[min(86vw,400px)] -translate-x-1/2 rounded-xl border border-cyan-200/40 bg-cyan-950/20 px-3 py-1.5 text-white backdrop-blur-[3px] [text-shadow:0_1px_3px_rgba(15,23,42,0.92)]"
+          className="pointer-events-none absolute top-11 sm:top-10 left-1/2 z-20 w-[min(86vw,400px)] -translate-x-1/2 rounded-xl border border-cyan-200/40 bg-cyan-950/55 px-3 py-1.5 text-white [text-shadow:0_1px_3px_rgba(15,23,42,0.92)]"
         >
           <div className="flex items-center justify-between text-[10px] font-semibold text-cyan-100">
             <span className="inline-flex items-center gap-1">
@@ -1743,7 +1743,7 @@ export function LakeExplorerView({
           className="pointer-events-none absolute top-11 sm:top-10 left-1/2 z-20 w-[min(86vw,390px)] -translate-x-1/2 [text-shadow:0_1px_3px_rgba(15,23,42,0.95)]"
         >
           <div
-            className={`rounded-xl border px-3.5 py-1.5 text-white backdrop-blur-[3px] ${
+            className={`rounded-xl border px-3.5 py-1.5 text-white ${
               bossSnap.isEnraged
                 ? 'bg-cyan-950/22 border-cyan-200/55'
                 : 'bg-slate-900/20 border-white/30'
@@ -1810,7 +1810,7 @@ export function LakeExplorerView({
               <div
                 role="alert"
                 aria-label="首领招式预警倒计时"
-                className={`mt-1 rounded-xl border px-3 py-1.5 text-white backdrop-blur-[3px] ${
+                className={`mt-1 rounded-xl border px-3 py-1.5 text-white ${
                   bossSnap.activeAttackId === 'boss_bite'
                     ? 'bg-rose-500/20 border-rose-300/70'
                     : bossSnap.activeAttackId === 'boss_tail_sweep'
@@ -1940,7 +1940,7 @@ export function LakeExplorerView({
               setStickKnob({ x: state.knobX, y: state.knobY, active: state.active });
             }}
             aria-label="移动虚拟摇杆"
-            className="absolute bottom-[calc(0.9rem+env(safe-area-inset-bottom))] left-[max(1rem,env(safe-area-inset-left))] z-20 flex h-28 w-28 items-center justify-center rounded-full border-2 border-white/38 bg-white/10 backdrop-blur-[2px] touch-none"
+            className="absolute bottom-[calc(0.9rem+env(safe-area-inset-bottom))] left-[max(1rem,env(safe-area-inset-left))] z-20 flex h-28 w-28 items-center justify-center rounded-full border-2 border-white/38 bg-slate-950/28 touch-none"
           >
             <div className="pointer-events-none h-16 w-16 rounded-full border border-white/25" />
             <div
@@ -1976,7 +1976,7 @@ export function LakeExplorerView({
                 mobileInputRef.current?.cancelAttackTouch(e.pointerId);
               }}
               aria-label="普通攻击"
-              className="pointer-events-auto absolute right-[10px] bottom-[8px] flex h-16 w-16 flex-col items-center justify-center rounded-full border-2 border-rose-200/90 bg-rose-500/85 text-white shadow-lg backdrop-blur-[2px] transition-transform active:scale-95 touch-none"
+              className="pointer-events-auto absolute right-[10px] bottom-[8px] flex h-16 w-16 flex-col items-center justify-center rounded-full border-2 border-rose-200/90 bg-rose-500/85 text-white shadow-lg transition-transform active:scale-95 touch-none"
             >
               <Sword className="h-6 w-6" aria-hidden="true" />
               <span className="mt-0.5 text-[11px] font-bold leading-none">攻击</span>
@@ -1999,7 +1999,7 @@ export function LakeExplorerView({
                 mobileInputRef.current?.endBlockTouch(e.pointerId);
               }}
               aria-label="按住格挡"
-              className={`pointer-events-auto absolute right-[87px] bottom-[17px] flex h-[46px] w-[46px] flex-col items-center justify-center rounded-full border-2 text-white shadow-md backdrop-blur-[2px] transition-transform active:scale-95 touch-none ${
+              className={`pointer-events-auto absolute right-[87px] bottom-[17px] flex h-[46px] w-[46px] flex-col items-center justify-center rounded-full border-2 text-white shadow-md transition-transform active:scale-95 touch-none ${
                 isBlocking
                   ? 'border-sky-100 bg-sky-500/95 ring-2 ring-sky-200'
                   : 'border-sky-200/80 bg-indigo-500/75'
@@ -2016,7 +2016,7 @@ export function LakeExplorerView({
                 mobileInputRef.current?.tapDodge();
               }}
               aria-label="闪避"
-              className={`pointer-events-auto absolute right-[67px] bottom-[65px] flex h-[46px] w-[46px] flex-col items-center justify-center rounded-full border-2 shadow-md backdrop-blur-[2px] transition-transform active:scale-95 touch-none ${
+              className={`pointer-events-auto absolute right-[67px] bottom-[65px] flex h-[46px] w-[46px] flex-col items-center justify-center rounded-full border-2 shadow-md transition-transform active:scale-95 touch-none ${
                 dodgeCoolingDown
                   ? 'border-white/30 bg-white/15 text-white/60'
                   : 'border-amber-200/85 bg-amber-400/85 text-slate-950'
@@ -2033,7 +2033,7 @@ export function LakeExplorerView({
                 mobileInputRef.current?.tapJump();
               }}
               aria-label={canDoubleJump ? '二段跳' : '跳跃'}
-              className={`pointer-events-auto absolute right-[19px] bottom-[85px] flex h-[46px] w-[46px] flex-col items-center justify-center rounded-full border-2 text-white shadow-md backdrop-blur-[2px] transition-transform active:scale-95 touch-none ${
+              className={`pointer-events-auto absolute right-[19px] bottom-[85px] flex h-[46px] w-[46px] flex-col items-center justify-center rounded-full border-2 text-white shadow-md transition-transform active:scale-95 touch-none ${
                 canDoubleJump
                   ? 'border-cyan-100 bg-cyan-400/90 text-slate-950'
                   : 'border-sky-200/85 bg-sky-500/80'
@@ -2087,7 +2087,7 @@ export function LakeExplorerView({
                           : isReady
                             ? isFinisher
                               ? 'border-amber-200 bg-amber-400/30 ring-2 ring-amber-300/90 shadow-[0_0_12px_rgba(251,191,36,0.6)]'
-                              : 'border-white/45 bg-white/15 backdrop-blur-[2px]'
+                              : 'border-white/45 bg-slate-950/40'
                             : 'border-white/25 bg-white/10 text-white/60'
                     }`}
                   >
@@ -2119,7 +2119,7 @@ export function LakeExplorerView({
                         className={`absolute -top-1 -right-1 rounded-full px-1 py-0.5 text-[8px] font-extrabold leading-none tabular-nums ${
                           critGaugeReady
                             ? 'bg-amber-300 text-slate-950'
-                            : 'bg-white/25 text-white backdrop-blur-[2px]'
+                            : 'bg-slate-950/48 text-white'
                         }`}
                       >
                         {critGaugeReady ? '满' : `${critHits}`}
@@ -2145,7 +2145,7 @@ export function LakeExplorerView({
                   }
                 }}
                 aria-label={`快捷生命药水，剩余 ${totalHealPotions} 瓶`}
-                className="pointer-events-auto absolute right-[194px] bottom-[14px] flex h-11 w-11 items-center justify-center rounded-full border border-emerald-200/75 bg-white/15 backdrop-blur-[2px] transition-transform active:scale-95 disabled:border-white/20 disabled:opacity-65 touch-none"
+                className="pointer-events-auto absolute right-[194px] bottom-[14px] flex h-11 w-11 items-center justify-center rounded-full border border-emerald-200/75 bg-slate-950/40 transition-transform active:scale-95 disabled:border-white/20 disabled:opacity-65 touch-none"
               >
                 <PotionIconBadge
                   effect="heal"
@@ -2207,7 +2207,7 @@ export function LakeExplorerView({
                 }}
                 title={tooltip}
                 aria-label={tooltip}
-                className={`relative flex h-9 w-9 items-center justify-center rounded-lg border backdrop-blur-[2px] transition-all cursor-pointer disabled:cursor-not-allowed ${
+                className={`relative flex h-9 w-9 items-center justify-center rounded-lg border transition-all cursor-pointer disabled:cursor-not-allowed ${
                   !skill.unlocked
                     ? 'border-white/20 bg-white/10 text-white/50'
                     : activeBuff
@@ -2226,7 +2226,7 @@ export function LakeExplorerView({
                   active={Boolean(activeBuff) || (isFinisher && critGaugeReady)}
                 />
                 <span
-                  className={`absolute -top-1 -left-1 rounded bg-white/25 px-1 text-[8px] font-bold leading-tight text-white backdrop-blur-[2px] ${
+                  className={`absolute -top-1 -left-1 rounded bg-slate-950/65 px-1 text-[8px] font-bold leading-tight text-white ${
                     isFinisher ? 'text-amber-200' : ''
                   }`}
                 >
@@ -2262,14 +2262,14 @@ export function LakeExplorerView({
             }}
             title={`[F] 快捷生命药水（剩余 ${totalHealPotions} 瓶${ownedHealPotionSummary ? `：${ownedHealPotionSummary}` : ''}）`}
             aria-label={`快捷生命药水，剩余 ${totalHealPotions} 瓶`}
-            className="relative flex h-9 w-9 items-center justify-center rounded-lg border border-emerald-200/55 bg-white/14 backdrop-blur-[2px] hover:border-emerald-200 hover:bg-white/24 disabled:border-white/15 disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed transition-all"
+            className="relative flex h-9 w-9 items-center justify-center rounded-lg border border-emerald-200/55 bg-slate-950/42 hover:border-emerald-200 hover:bg-white/24 disabled:border-white/15 disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed transition-all"
           >
             <PotionIconBadge
               effect="heal"
               size="sm"
               disabled={totalHealPotions <= 0}
             />
-            <span className="absolute -top-1 -left-1 rounded bg-white/25 px-1 text-[8px] font-bold leading-tight text-emerald-100 backdrop-blur-[2px]">
+            <span className="absolute -top-1 -left-1 rounded bg-slate-950/65 px-1 text-[8px] font-bold leading-tight text-emerald-100">
               F
             </span>
             <span className="absolute -top-1 -right-1 rounded bg-emerald-400 px-1 text-[8px] font-extrabold leading-tight text-slate-950 tabular-nums">
@@ -2400,7 +2400,7 @@ export function LakeExplorerView({
           aria-label="恭喜通关与开启二周目"
           onPointerDown={(e) => e.stopPropagation()}
           onWheel={(e) => e.stopPropagation()}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-[2px]"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/82 p-4"
         >
           <div className="w-full max-w-md rounded-2xl border border-amber-300/45 bg-slate-950/96 p-6 text-center text-white shadow-2xl">
             <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full border border-amber-300/60 bg-amber-400/20 text-amber-300">

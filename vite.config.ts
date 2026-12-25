@@ -78,51 +78,143 @@ export default defineConfig(() => {
           }
         },
       },
-      // Generates compressed runtime derivative JPEGs ONLY inside the regenerable
-      // dist/assets/concept-art output directory. All original images under public/
+      // Generates compressed runtime derivative assets ONLY inside the regenerable
+      // dist/ output directory. All original images and audio under public/
       // and src/ remain 100% byte-for-byte untouched.
       {
-        name: 'optimize-dist-concept-art-derivatives',
+        name: 'optimize-dist-runtime-derivatives',
         apply: 'build',
         closeBundle(error?: Error): void {
           if (error || process.env.SKIP_IMAGE_OPT === '1') {
             return;
           }
+          const mogrifyProbe = spawnSync('which', ['mogrify'], {encoding: 'utf8'});
+          const hasMogrify = mogrifyProbe.status === 0;
+
+          const optimizeJpegBatch = (files: string[], maxDim: string, quality: string): void => {
+            if (!hasMogrify || files.length === 0) return;
+            const batchSize = 30;
+            for (let i = 0; i < files.length; i += batchSize) {
+              const batch = files.slice(i, i + batchSize);
+              spawnSync(
+                'mogrify',
+                [
+                  '-strip',
+                  '-interlace',
+                  'Plane',
+                  '-sampling-factor',
+                  '4:2:0',
+                  '-resize',
+                  `${maxDim}>`,
+                  '-quality',
+                  quality,
+                  ...batch,
+                ],
+                {stdio: 'ignore'},
+              );
+            }
+          };
+
           const distConceptArt = path.resolve(rootDir, 'dist/assets/concept-art');
-          if (!fs.existsSync(distConceptArt)) {
-            return;
+          if (fs.existsSync(distConceptArt)) {
+            const conceptJpgs = fs
+              .readdirSync(distConceptArt)
+              .filter((name) => /\.(?:jpe?g)$/i.test(name))
+              .map((name) => path.join(distConceptArt, name));
+            optimizeJpegBatch(conceptJpgs, '1600x1600', '78');
           }
-          const probe = spawnSync('which', ['mogrify'], {encoding: 'utf8'});
-          if (probe.status !== 0) {
-            return;
+
+          const distAiStudio = path.resolve(rootDir, 'dist/assets/aistudio');
+          if (fs.existsSync(distAiStudio)) {
+            const aiEntries = fs.readdirSync(distAiStudio);
+            const aiJpgs = aiEntries
+              .filter((name) => /\.(?:jpe?g)$/i.test(name))
+              .map((name) => path.join(distAiStudio, name));
+            optimizeJpegBatch(aiJpgs, '1600x1600', '78');
+
+            // Lossless metadata strip for PNG derivatives (keep original if not smaller)
+            if (hasMogrify) {
+              for (const name of aiEntries) {
+                if (!/\.png$/i.test(name)) continue;
+                const fullPath = path.join(distAiStudio, name);
+                const tmpPath = `${fullPath}.opt.png`;
+                const res = spawnSync('convert', [fullPath, '-strip', tmpPath], {stdio: 'ignore'});
+                if (res.status === 0 && fs.existsSync(tmpPath)) {
+                  if (fs.statSync(tmpPath).size < fs.statSync(fullPath).size) {
+                    fs.renameSync(tmpPath, fullPath);
+                  } else {
+                    fs.unlinkSync(tmpPath);
+                  }
+                } else if (fs.existsSync(tmpPath)) {
+                  fs.unlinkSync(tmpPath);
+                }
+              }
+            }
+
+            // Normalize S06 BGM runtime derivative (192kbps -> 96kbps stereo 44.1kHz, matching S01-S05 & S07-S10)
+            const s06BgmPath = path.join(distAiStudio, 's06_moonlit_marsh_8f691021.mp3');
+            if (fs.existsSync(s06BgmPath) && fs.statSync(s06BgmPath).size > 3_000_000) {
+              const ffmpegProbe = spawnSync('which', ['ffmpeg'], {encoding: 'utf8'});
+              if (ffmpegProbe.status === 0) {
+                const tmpMp3 = `${s06BgmPath}.opt.mp3`;
+                const res = spawnSync(
+                  'ffmpeg',
+                  [
+                    '-y',
+                    '-i',
+                    s06BgmPath,
+                    '-vn',
+                    '-ar',
+                    '44100',
+                    '-ac',
+                    '2',
+                    '-b:a',
+                    '96k',
+                    tmpMp3,
+                  ],
+                  {stdio: 'ignore'},
+                );
+                if (res.status === 0 && fs.existsSync(tmpMp3)) {
+                  if (fs.statSync(tmpMp3).size < fs.statSync(s06BgmPath).size) {
+                    fs.renameSync(tmpMp3, s06BgmPath);
+                  } else {
+                    fs.unlinkSync(tmpMp3);
+                  }
+                } else if (fs.existsSync(tmpMp3)) {
+                  fs.unlinkSync(tmpMp3);
+                }
+              }
+            }
           }
-          const jpgFiles = fs
-            .readdirSync(distConceptArt)
-            .filter((name) => /\.(?:jpe?g)$/i.test(name))
-            .map((name) => path.join(distConceptArt, name));
-          if (jpgFiles.length === 0) {
-            return;
-          }
-          // Process in bounded batches to avoid argv limits and keep quality crisp
-          const batchSize = 30;
-          for (let i = 0; i < jpgFiles.length; i += batchSize) {
-            const batch = jpgFiles.slice(i, i + batchSize);
-            spawnSync(
-              'mogrify',
+
+          // Progressive JPEG optimization for Start Screen hero background derivative (if smaller)
+          const distWorldBg = path.resolve(rootDir, 'dist/assets/world-map-bg.jpg');
+          if (hasMogrify && fs.existsSync(distWorldBg)) {
+            const tmpBg = `${distWorldBg}.opt.jpg`;
+            const res = spawnSync(
+              'convert',
               [
+                distWorldBg,
                 '-strip',
                 '-interlace',
                 'Plane',
                 '-sampling-factor',
                 '4:2:0',
-                '-resize',
-                '1600x1600>',
                 '-quality',
-                '78',
-                ...batch,
+                '82',
+                tmpBg,
               ],
               {stdio: 'ignore'},
             );
+            if (res.status === 0 && fs.existsSync(tmpBg)) {
+              if (fs.statSync(tmpBg).size < fs.statSync(distWorldBg).size) {
+                fs.renameSync(tmpBg, distWorldBg);
+              } else {
+                fs.unlinkSync(tmpBg);
+              }
+            } else if (fs.existsSync(tmpBg)) {
+              fs.unlinkSync(tmpBg);
+            }
           }
         },
       },

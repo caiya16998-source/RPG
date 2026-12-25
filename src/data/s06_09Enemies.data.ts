@@ -4,7 +4,7 @@ import {
   SKY_REALM_LAYOUT,
   STELLAR_DUNE_SANCTUARY_LAYOUT,
 } from './realms.data.ts';
-import { FLOOR_HEIGHTS, ICE_CROWN_BOSS_ARENA } from '../realms/ice_crown_fortress/IceCrownLayout.ts';
+import { FLOOR_HEIGHTS, ICE_CROWN_BOSS_ARENA } from '../realms/ice_crown_fortress/IceCrownConstants.ts';
 
 export type LateRealmId = 'moonlit_marsh' | 'coral_coast' | 'starlight_ruins' | 'sky_realm';
 

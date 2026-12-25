@@ -314,6 +314,7 @@ export class LakeBubbleSprite implements CombatTarget {
     sourcePos: { x: number; y: number; z: number },
     knockback: number,
     isHeavy: boolean,
+    options?: { preventWindupInterrupt?: boolean },
   ): void {
     // 死亡后绝对免疫一切后续伤害与状态覆盖
     if (!this.isAlive()) return;
@@ -347,9 +348,13 @@ export class LakeBubbleSprite implements CombatTarget {
     this.forceReturnUntilHome = false;
     this.lostSightSec = 0;
 
-    // 已取消怪物失衡状态：仅在非眩晕时播放短暂受击硬直
+    // 已取消怪物失衡状态：仅在非眩晕时播放短暂受击硬直；不可打断前摇的技能（如突刺）绝不打断攻击前摇
     if (this.aiState !== 'Stagger') {
-      if (this.aiState === 'Attack' && this.attackSubPhase !== 'active') {
+      if (
+        this.aiState === 'Attack' &&
+        this.attackSubPhase !== 'active' &&
+        !options?.preventWindupInterrupt
+      ) {
         this.attackCooldownSec = Math.max(
           this.attackCooldownSec,
           LAKE_BUBBLE_SPRITE_AI_CONFIG.attackCooldownSec,

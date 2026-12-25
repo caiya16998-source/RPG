@@ -410,32 +410,32 @@ describe('PHASE CF-04-6: SCENE 01–09 全部 9 个首领统一局部加性受�
     const harnesses = await createAll9BossModelHarnesses();
     const byLabel = (prefix: string) => harnesses.find((h) => h.label.startsWith(prefix))!;
 
-    const starBlade = byLabel('LateRealm starlight_ruins');
-    const thunderKing = byLabel('LateRealm sky_realm');
+    const mirrorHero = byLabel('LateRealm coral_coast');
+    const thunderQilin = byLabel('LateRealm sky_realm');
 
     // 普通 < 重击 < 暴击 < 终结技
     const levels: HitReactionType[] = ['normal', 'heavy', 'critical', 'finisher'];
-    starBlade.applyAt(1.0, 0, null);
-    const basePitch = starBlade.reactionNode.rotation.x;
+    mirrorHero.applyAt(1.0, 0, null);
+    const basePitch = mirrorHero.reactionNode.rotation.x;
     let prevDelta = 0;
     for (const lv of levels) {
-      starBlade.applyAt(1.0, 0, makeBossRx(lv, 0, 1));
-      const delta = Math.abs(starBlade.reactionNode.rotation.x - basePitch);
+      mirrorHero.applyAt(1.0, 0, makeBossRx(lv, 0, 1));
+      const delta = Math.abs(mirrorHero.reactionNode.rotation.x - basePitch);
       expect(delta).toBeGreaterThan(prevDelta);
       prevDelta = delta;
     }
 
-    // 敏捷型蚀星魔刃君幅度 > 厚重型雷霆山丘之王
+    // 敏捷型渊海镜像幅度 > 超巨型苍穹雷翼神兽
     const heavyRx = makeBossRx('critical', 0, 1);
-    starBlade.applyAt(1.0, 0, null);
-    const sBase = starBlade.reactionNode.rotation.x;
-    starBlade.applyAt(1.0, 0, heavyRx);
-    const sDelta = Math.abs(starBlade.reactionNode.rotation.x - sBase);
+    mirrorHero.applyAt(1.0, 0, null);
+    const sBase = mirrorHero.reactionNode.rotation.x;
+    mirrorHero.applyAt(1.0, 0, heavyRx);
+    const sDelta = Math.abs(mirrorHero.reactionNode.rotation.x - sBase);
 
-    thunderKing.applyAt(1.0, 0, null);
-    const tBase = thunderKing.reactionNode.rotation.x;
-    thunderKing.applyAt(1.0, 0, heavyRx);
-    const tDelta = Math.abs(thunderKing.reactionNode.rotation.x - tBase);
+    thunderQilin.applyAt(1.0, 0, null);
+    const tBase = thunderQilin.reactionNode.rotation.x;
+    thunderQilin.applyAt(1.0, 0, heavyRx);
+    const tDelta = Math.abs(thunderQilin.reactionNode.rotation.x - tBase);
     expect(sDelta).toBeGreaterThan(tDelta * 1.4);
 
     // S04 琥珀岩龙双翼轻微收拢

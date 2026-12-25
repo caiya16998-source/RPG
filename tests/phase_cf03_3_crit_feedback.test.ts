@@ -124,8 +124,8 @@ describe('PHASE CF-03-3: Dedicated crit feedback (spark + crit_hit audio + popup
   it('baseline crit multiplier and crit gauge rules remain untouched', () => {
     expect(RPG_COMBAT_RULES.critDamageMultiplier).toBe(1.45);
     expect(HERO_RULES.critGaugeMax).toBe(100);
-    expect(HERO_RULES.critGainPerHit).toBe(4);
-    expect(HERO_RULES.critHitsToFull).toBe(25);
+    expect(HERO_RULES.critGainPerHit).toBeCloseTo(100 / 30, 6);
+    expect(HERO_RULES.critHitsToFull).toBe(30);
   });
 
   it('1. normal attack non-crit vs crit produces distinct sparks (light 2 vs crit 4 eight-point star)', () => {

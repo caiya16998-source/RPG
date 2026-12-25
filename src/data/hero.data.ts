@@ -2,6 +2,7 @@ import type { HeroStats, RealmId, RegionCostumeConfig, SkillDefinition } from '.
 
 export const HERO_RULES = {
   maxLevel: 50,
+  absoluteMaxLevel: 100,
   startingLevel: 1,
   startingGold: 60,
   skillPointsPerLevelUp: 1,
@@ -14,11 +15,11 @@ export const HERO_RULES = {
   fullLegendaryBlockDamageReduction: 0.75,
   heavyAttackHoldMs: 240,
   critGaugeMax: 100,
-  critHitsToFull: 25,
-  critGainPerHit: 4,
-  critGainLightAttack: 4,
-  critGainHeavyAttack: 4,
-  critGainSwordSkill: 4,
+  critHitsToFull: 30,
+  critGainPerHit: 100 / 30,
+  critGainLightAttack: 100 / 30,
+  critGainHeavyAttack: 100 / 30,
+  critGainSwordSkill: 100 / 30,
 } as const;
 
 export interface HeroLevelEntry {
@@ -39,9 +40,10 @@ export function getLegacyHeroXpToNext(level: number): number {
 }
 
 /**
- * 角色基础属性（攻击、生命、防御）统一成长公式：
- * - Lv.1–50：大幅提升每级基础成长，使 S10 毕业（Lv.48）时等级基础属性占总面板约 45%（暴击率与升级经验不变）。
- * - Lv.51+：与二周目及以后怪物/装备缩放系数平滑衔接，在 NG+1 / NG+2 / NG+3 全程维持约 45% 等级占比且无跨周目数值断层。
+ * 角色基础属性（攻击、生命、防御）统一成长公式（紧凑 1/5 RPG 尺度）：
+ * - Lv.1 起步：生命 90 / 攻击 10 / 防御 5 / 暴击 8%；
+ * - Lv.50 满级：基础约 生命 480 / 攻击 107 / 防御 50（占总面板约 45%）；
+ * - Lv.51–100：平滑衔接二周目怪物与装备成长，三周目起硬性封顶 Lv.100。
  */
 function computeHeroBaseStats(level: number, maxCritRate: number): HeroStats {
   const safeLv = Math.max(1, Math.floor(level));
@@ -50,9 +52,9 @@ function computeHeroBaseStats(level: number, maxCritRate: number): HeroStats {
   if (safeLv <= HERO_RULES.maxLevel) {
     const t = safeLv - 1;
     return {
-      maxHp: Math.round(150 + t * 16 + Math.pow(t, 1.47) * 5.38),
-      attack: Math.round(18 + t * 2.5 + Math.pow(t, 1.505) * 0.96),
-      defense: Math.round(13 + t * 1.45 + Math.pow(t, 1.495) * 0.545),
+      maxHp: Math.round(90 + t * 4.5 + Math.pow(t, 1.42) * 0.67),
+      attack: Math.round(10 + t * 0.85 + Math.pow(t, 1.48) * 0.175),
+      defense: Math.round(5 + t * 0.42 + Math.pow(t, 1.46) * 0.083),
       critRate,
     };
   }
@@ -99,7 +101,10 @@ export function getHeroLevelEntry(
   level: number,
   maxLevel: number = HERO_RULES.maxLevel,
 ): HeroLevelEntry {
-  const safeMax = Math.max(HERO_RULES.maxLevel, Math.floor(maxLevel));
+  const safeMax = Math.min(
+    HERO_RULES.absoluteMaxLevel,
+    Math.max(HERO_RULES.maxLevel, Math.floor(maxLevel)),
+  );
   const clamped = Math.max(1, Math.min(safeMax, Math.floor(level)));
   if (clamped < HERO_RULES.maxLevel || (clamped === HERO_RULES.maxLevel && safeMax === HERO_RULES.maxLevel)) {
     return HERO_LEVEL_TABLE[clamped - 1];
@@ -146,7 +151,7 @@ export const HERO_SKILLS: readonly SkillDefinition[] = [
   {
     id: 'skill_azure_thrust',
     name: '突刺',
-    description: '向前迅捷冲锋位移（距离等同于闪避）并刺出凝光剑锋，穿透前方目标造成高额伤害并附带 1.5 秒眩晕（可直接打断怪物/BOSS 技能前摇）；每升 1 级伤害倍率 +24%、眩晕 +0.1 秒，冷却 20 秒。',
+    description: '向前迅捷冲锋位移（距离等同于闪避）并刺出凝光剑锋，穿透前方目标造成高额伤害（无眩晕效果，不可打断怪物/BOSS 技能前摇）；每升 1 级伤害倍率 +24%，冷却 20 秒。',
     kind: 'sword_skill',
     unlockLevel: 3,
     maxRank: 20,
@@ -154,8 +159,6 @@ export const HERO_SKILLS: readonly SkillDefinition[] = [
     cooldownReductionPerRankSec: 0,
     baseDamageMultiplier: 1.65,
     damageMultiplierPerRank: 0.24,
-    baseStunSec: 1.5,
-    stunSecPerRank: 0.1,
     range: 4.5,
     arcDegrees: 70,
     requiresFullCritGauge: false,
@@ -163,7 +166,7 @@ export const HERO_SKILLS: readonly SkillDefinition[] = [
   {
     id: 'skill_fortitude',
     name: '坚毅',
-    description: '凝结白色气泡与环绕蓝盾的护体圣域，初始 12 秒内承受伤害降低 50%；每升 1 级减伤 +3%（上限 90%）、持续 +0.5 秒、冷却 -3 秒。',
+    description: '凝结白色气泡与环绕蓝盾的护体圣域，初始 12 秒内承受伤害降低 50%；每升 1 级减伤 +3%（上限 100%）、持续 +0.5 秒、冷却 -3 秒。',
     kind: 'buff_skill',
     unlockLevel: 5,
     maxRank: 20,

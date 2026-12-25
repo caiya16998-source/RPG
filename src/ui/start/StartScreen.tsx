@@ -5,7 +5,9 @@ import {
   Compass,
   Maximize2,
   Minimize2,
+  Minus,
   Play,
+  Plus,
   RotateCcw,
   Settings,
   SlidersHorizontal,
@@ -13,7 +15,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { getCycleDisplayLabel } from '../../data/ngPlus.data.ts';
+import { getCycleDisplayLabel, getNgPlusMaxLevel } from '../../data/ngPlus.data.ts';
 import { QUALITY_ORDER, QUALITY_PRESETS } from '../../data/quality.data.ts';
 import { REALM_BY_ID } from '../../data/realms.data.ts';
 import type { QualityTier, RealmId } from '../../data/types.ts';
@@ -34,8 +36,8 @@ interface StartScreenProps {
   compactLandscape?: boolean;
   isTouchDevice?: boolean;
   onRequestLandscapeFullscreen?: () => void;
-  onStartNewOrMap: (selectedCycle: 0 | 1) => void;
-  onContinueAdventure: (selectedCycle: 0 | 1) => void;
+  onStartNewOrMap: (selectedCycle: number) => void;
+  onContinueAdventure: (selectedCycle: number) => void;
   onResetSave: () => void;
   onUpdateSettings: (patch: Partial<GameUserSettings>) => void;
   onOpenDesignDocs?: () => void;
@@ -67,11 +69,11 @@ export function StartScreen({
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [resetSuccessBanner, setResetSuccessBanner] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const currentSavedCycle: 0 | 1 = heroSnapshot.newGamePlusCycle > 0 ? 1 : 0;
-  const [selectedCycle, setSelectedCycle] = useState<0 | 1>(currentSavedCycle);
+  const currentSavedCycle = Math.max(0, Math.floor(heroSnapshot.newGamePlusCycle));
+  const [selectedCycle, setSelectedCycle] = useState<number>(currentSavedCycle);
 
   useEffect(() => {
-    setSelectedCycle(heroSnapshot.newGamePlusCycle > 0 ? 1 : 0);
+    setSelectedCycle(Math.max(0, Math.floor(heroSnapshot.newGamePlusCycle)));
   }, [heroSnapshot.newGamePlusCycle]);
 
   useEffect(() => {
@@ -261,7 +263,7 @@ export function StartScreen({
             </div>
           )}
 
-          {/* 游戏周目栏：支持直接切换并进入一周目 / 二周目 */}
+          {/* 游戏周目栏：支持自由选择一周目 / 二周目 / 三周目及更高周目 */}
           <section
             aria-label="游戏周目选择"
             data-testid="start-cycle-selector"
@@ -275,19 +277,12 @@ export function StartScreen({
                 当前存档：<strong className="text-sky-200">{savedCycleLabel}</strong>
               </span>
             </div>
-            <div className={`grid grid-cols-2 gap-2 ${compactLandscape ? 'mt-1.5' : 'mt-2'}`}>
+            <div className={`grid grid-cols-3 gap-1.5 ${compactLandscape ? 'mt-1.5' : 'mt-2'}`}>
               {(
                 [
-                  {
-                    cycle: 0 as const,
-                    label: '一周目',
-                    sub: '标准冒险 · Lv.50',
-                  },
-                  {
-                    cycle: 1 as const,
-                    label: '二周目',
-                    sub: '继承成长 · Lv.100',
-                  },
+                  { cycle: 0, label: '一周目', sub: '上限 Lv.50' },
+                  { cycle: 1, label: '二周目', sub: '上限 Lv.100' },
+                  { cycle: 2, label: '三周目', sub: '封顶 Lv.100' },
                 ] as const
               ).map((opt) => {
                 const active = selectedCycle === opt.cycle;
@@ -298,20 +293,20 @@ export function StartScreen({
                     aria-pressed={active}
                     data-testid={`cycle-option-${opt.cycle}`}
                     onClick={() => setSelectedCycle(opt.cycle)}
-                    className={`flex flex-col items-start rounded-lg border px-3 transition-colors cursor-pointer ${
-                      compactLandscape ? 'py-1.5' : 'py-2'
+                    className={`flex flex-col items-start rounded-lg border px-2.5 transition-colors cursor-pointer ${
+                      compactLandscape ? 'py-1' : 'py-1.5'
                     } ${
                       active
-                        ? opt.cycle === 1
+                        ? opt.cycle > 0
                           ? 'border-amber-300/80 bg-amber-400 text-slate-950 shadow-sm'
                           : 'border-sky-300/80 bg-sky-400 text-slate-950 shadow-sm'
                         : 'border-white/12 bg-slate-950/65 text-slate-200 hover:bg-slate-800/85'
                     }`}
                   >
-                    <span className="text-xs sm:text-sm font-bold leading-tight">{opt.label}</span>
+                    <span className="text-xs font-bold leading-tight">{opt.label}</span>
                     {!compactLandscape && (
                       <span
-                        className={`mt-0.5 text-[10px] font-medium ${
+                        className={`mt-0.5 text-[10px] font-medium tabular-nums ${
                           active ? 'text-slate-900/80' : 'text-slate-400'
                         }`}
                       >
@@ -322,11 +317,55 @@ export function StartScreen({
                 );
               })}
             </div>
+            <div
+              className={`flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-slate-950/55 px-2.5 ${
+                compactLandscape ? 'mt-1.5 py-1' : 'mt-2 py-1.5'
+              }`}
+            >
+              <span className="text-[11px] text-slate-300">
+                自由调节：
+                <strong
+                  data-testid="cycle-current-value"
+                  className={selectedCycle > 0 ? 'text-amber-300' : 'text-sky-200'}
+                >
+                  {selectedCycleLabel}
+                </strong>
+                <span className="ml-1.5 text-[10px] text-slate-400 tabular-nums">
+                  {selectedCycle >= 2
+                    ? `(封顶 Lv.${getNgPlusMaxLevel(selectedCycle)} · 不再升级)`
+                    : `(上限 Lv.${getNgPlusMaxLevel(selectedCycle)})`}
+                </span>
+              </span>
+              <div className="inline-flex items-center gap-1">
+                <button
+                  type="button"
+                  data-testid="cycle-step-prev"
+                  aria-label="上一周目"
+                  disabled={selectedCycle <= 0}
+                  onClick={() => setSelectedCycle((c) => Math.max(0, c - 1))}
+                  className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-white/15 bg-slate-800/90 text-slate-100 transition-colors hover:bg-slate-700 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <Minus className="h-3 w-3" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  data-testid="cycle-step-next"
+                  aria-label="下一周目"
+                  disabled={selectedCycle >= 98}
+                  onClick={() => setSelectedCycle((c) => Math.min(98, c + 1))}
+                  className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-amber-300/35 bg-amber-500/20 text-amber-200 transition-colors hover:bg-amber-500/35 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <Plus className="h-3 w-3" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
             {!compactLandscape && (
-              <p className="mt-2 text-[11px] leading-snug text-slate-300/90">
-                {selectedCycle === 1
-                  ? '二周目自动继承角色等级、属性、技能、装备与金币，魔物首领与商店掉落同步进阶。'
-                  : '一周目体验完整十境主线与标准难度成长曲线；切换周目不会清除角色已获成长与装备。'}
+              <p className="mt-1.5 text-[11px] leading-snug text-slate-300/90">
+                {selectedCycle >= 2
+                  ? `${selectedCycleLabel}角色与装备等级均封顶 Lv.100（不再升级），专注更高周目神装属性进阶与首领极限试炼。`
+                  : selectedCycle > 0
+                    ? `${selectedCycleLabel}自动继承角色等级、属性、技能、装备与金币，等级上限拓展至 Lv.100，魔物首领与商店装备同步进阶。`
+                    : '一周目体验完整十境主线与标准难度成长曲线；自由切换周目不会清除角色已获成长与装备。'}
               </p>
             )}
           </section>
@@ -348,7 +387,7 @@ export function StartScreen({
                   type="button"
                   onClick={() => onContinueAdventure(selectedCycle)}
                   className={`inline-flex min-h-13 w-full items-center justify-between rounded-xl px-5 py-3 text-sm sm:text-base font-bold text-slate-950 shadow-lg transition-colors cursor-pointer ${
-                    selectedCycle === 1
+                    selectedCycle > 0
                       ? 'bg-amber-400 hover:bg-amber-300'
                       : 'bg-sky-500 hover:bg-sky-400'
                   }`}
@@ -358,7 +397,7 @@ export function StartScreen({
                     进入{selectedCycleLabel}
                   </span>
                   <span className="text-xs font-semibold text-slate-900/80">
-                    {selectedCycle === 1 ? '继承成长 · 启程湖泊秘境' : '标准难度 · 启程湖泊秘境'}
+                    {selectedCycle > 0 ? '继承成长 · 启程湖泊秘境' : '标准难度 · 启程湖泊秘境'}
                   </span>
                 </button>
                 <button

@@ -377,8 +377,8 @@ function FoundationShell() {
             if (landscape.isTouchDevice) {
               void landscape.requestLandscapeFullscreen();
             }
-            const currentCycle = heroProfileRef.current?.getSnapshot().newGamePlusCycle ?? 0;
-            const switched = selectedCycle !== (currentCycle > 0 ? 1 : 0);
+            const currentCycle = Math.max(0, Math.floor(heroProfileRef.current?.getSnapshot().newGamePlusCycle ?? 0));
+            const switched = selectedCycle !== currentCycle;
             if (switched) {
               heroProfileRef.current?.selectGameCycle(selectedCycle);
               setSelectedRealmId('lake_secret');
@@ -396,8 +396,8 @@ function FoundationShell() {
             if (landscape.isTouchDevice) {
               void landscape.requestLandscapeFullscreen();
             }
-            const currentCycle = heroProfileRef.current?.getSnapshot().newGamePlusCycle ?? 0;
-            const switched = selectedCycle !== (currentCycle > 0 ? 1 : 0);
+            const currentCycle = Math.max(0, Math.floor(heroProfileRef.current?.getSnapshot().newGamePlusCycle ?? 0));
+            const switched = selectedCycle !== currentCycle;
             if (switched) {
               heroProfileRef.current?.selectGameCycle(selectedCycle);
               setSaveRevision((v) => v + 1);
@@ -952,7 +952,7 @@ function FoundationShell() {
                     <div className="flex items-center justify-between">
                       <dt className="text-slate-500">区域怪物生态</dt>
                       <dd className="font-medium text-slate-900 tabular-nums">
-                        三层平台各 10 只高阶精英（共 30 只，永久击杀）
+                        三层平台各 30 只高阶精英（共 90 只，永久击杀）
                       </dd>
                     </div>
                     <div className="flex items-center justify-between">

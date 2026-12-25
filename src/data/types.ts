@@ -18,12 +18,7 @@ export type EquipmentSlot =
   | 'boots'
   | 'accessory';
 
-export type EquipmentQuality =
-  | 'common'
-  | 'uncommon'
-  | 'rare'
-  | 'epic'
-  | 'legendary';
+export type EquipmentQuality = 'epic' | 'legendary';
 
 export type PotionEffectType = 'heal' | 'attack_boost' | 'defense_boost';
 

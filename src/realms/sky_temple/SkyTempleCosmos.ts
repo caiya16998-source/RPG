@@ -1,11 +1,9 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { QualityPreset } from '../../data/types.ts';
 
 const _shardMat4 = new THREE.Matrix4();
 const _shardPos = new THREE.Vector3();
 const _shardQuat = new THREE.Quaternion();
-const _shardEuler = new THREE.Euler();
 const _shardScale = new THREE.Vector3();
 const _tmpColor = new THREE.Color();
 
@@ -572,207 +570,6 @@ function createCosmicEye(
   return { mesh, material };
 }
 
-function applyFauxShadedVertexColors(
-  geo: THREE.BufferGeometry,
-  baseHex: number,
-  highlightHex: number,
-  lightDir: THREE.Vector3,
-): THREE.BufferGeometry {
-  const nonIdx = geo.index ? geo.toNonIndexed() : geo.clone();
-  if (!nonIdx.getAttribute('normal')) nonIdx.computeVertexNormals();
-  const pos = nonIdx.getAttribute('position');
-  const norm = nonIdx.getAttribute('normal');
-  const baseC = new THREE.Color(baseHex);
-  const hiC = new THREE.Color(highlightHex);
-  const tmpC = new THREE.Color();
-  const nVec = new THREE.Vector3();
-  const colArr = new Float32Array(pos.count * 3);
-  for (let i = 0; i < pos.count; i += 1) {
-    nVec.fromBufferAttribute(norm, i).normalize();
-    const ndl = Math.max(0, nVec.dot(lightDir)) * 0.85 + 0.15;
-    tmpC.copy(baseC).lerp(hiC, ndl);
-    colArr[i * 3] = tmpC.r;
-    colArr[i * 3 + 1] = tmpC.g;
-    colArr[i * 3 + 2] = tmpC.b;
-  }
-  nonIdx.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
-  geo.dispose();
-  return nonIdx;
-}
-
-interface ShatterShardInstance {
-  mesh: THREE.InstancedMesh;
-  index: number;
-  basePos: THREE.Vector3;
-  dir: THREE.Vector3;
-  rot: [number, number, number];
-  scale: [number, number, number];
-  spin: [number, number, number];
-}
-
-function createShatteredPlanet(
-  name: string,
-  pos: [number, number, number],
-  radius: number,
-  crustDarkHex: number,
-  crustLightHex: number,
-  coreHex: number,
-  ringHex: number,
-  seedVal: number,
-): {
-  group: THREE.Group;
-  shatterShards: ShatterShardInstance[];
-} {
-  const rand = seeded(seedVal);
-  const group = new THREE.Group();
-  group.name = name;
-  group.position.set(pos[0], pos[1], pos[2]);
-
-  const lightDir = new THREE.Vector3(-pos[0], 110, -pos[2]).normalize();
-  const crustMat = new THREE.MeshBasicMaterial({
-    vertexColors: true,
-    fog: false,
-  });
-  const coreMat = new THREE.MeshBasicMaterial({
-    color: coreHex,
-    fog: false,
-  });
-  const glowMat = new THREE.MeshBasicMaterial({
-    color: coreHex,
-    transparent: true,
-    opacity: 0.36,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    fog: false,
-  });
-
-  // 1. 崩裂暴露的炽亮行星内核（从撕裂的岩壳缝隙中耀眼透出）
-  const coreSphere = new THREE.Mesh(new THREE.SphereGeometry(radius * 0.56, 20, 14), coreMat);
-  coreSphere.frustumCulled = false;
-  coreSphere.renderOrder = -922;
-  group.add(coreSphere);
-
-  const coreHalo = new THREE.Mesh(new THREE.SphereGeometry(radius * 0.82, 18, 12), glowMat);
-  coreHalo.frustumCulled = false;
-  coreHalo.renderOrder = -921;
-  group.add(coreHalo);
-
-  // 2. 5 块清晰撕裂的巨大行星板块半球/地壳巨块（合批为 1 个 Mesh，节省 4 DC/星球）
-  const tectonicSpecs: Array<{ phiStart: number; phiLen: number; thetaStart: number; thetaLen: number; pull: number }> = [
-    { phiStart: 0.0, phiLen: 1.95, thetaStart: 0.12, thetaLen: 1.35, pull: 0.18 },
-    { phiStart: 2.15, phiLen: 2.05, thetaStart: 0.25, thetaLen: 1.45, pull: 0.24 },
-    { phiStart: 4.35, phiLen: 1.75, thetaStart: 0.18, thetaLen: 1.25, pull: 0.32 },
-    { phiStart: 0.35, phiLen: 2.65, thetaStart: 1.65, thetaLen: 1.35, pull: 0.22 },
-    { phiStart: 3.25, phiLen: 2.75, thetaStart: 1.72, thetaLen: 1.28, pull: 0.28 },
-  ];
-
-  const shellParts: THREE.BufferGeometry[] = [];
-  for (const ts of tectonicSpecs) {
-    const rawShell = new THREE.SphereGeometry(radius, 14, 10, ts.phiStart, ts.phiLen, ts.thetaStart, ts.thetaLen);
-    const shellGeo = applyFauxShadedVertexColors(rawShell, crustDarkHex, crustLightHex, lightDir);
-    if (shellGeo.getAttribute('uv')) shellGeo.deleteAttribute('uv');
-    const midPhi = ts.phiStart + ts.phiLen * 0.5;
-    const midTheta = ts.thetaStart + ts.thetaLen * 0.5;
-    const dir = new THREE.Vector3(
-      -Math.cos(midPhi) * Math.sin(midTheta),
-      Math.cos(midTheta),
-      Math.sin(midPhi) * Math.sin(midTheta),
-    ).normalize();
-    shellGeo.translate(dir.x * radius * ts.pull, dir.y * radius * ts.pull, dir.z * radius * ts.pull);
-    shellParts.push(shellGeo);
-  }
-  const mergedShellsGeo = mergeGeometries(shellParts, false);
-  for (const part of shellParts) part.dispose();
-  if (!mergedShellsGeo) throw new Error(`Failed to merge shattered planet shells for ${name}`);
-  const mergedShellsMesh = new THREE.Mesh(mergedShellsGeo, crustMat);
-  mergedShellsMesh.name = `${name}_crust_shells`;
-  mergedShellsMesh.frustumCulled = false;
-  mergedShellsMesh.renderOrder = -920;
-  group.add(mergedShellsMesh);
-
-  // 3. 14 块飞溅崩裂的尖锐岩石地壳碎块（合批为 1 个 InstancedMesh，节省 13 DC/星球）
-  const shardCount = 14;
-  const baseShardGeo = applyFauxShadedVertexColors(
-    new THREE.DodecahedronGeometry(radius * 0.2, 0),
-    crustDarkHex,
-    crustLightHex,
-    lightDir,
-  );
-  if (baseShardGeo.getAttribute('uv')) baseShardGeo.deleteAttribute('uv');
-  const shardInst = new THREE.InstancedMesh(baseShardGeo, crustMat, shardCount);
-  shardInst.name = `${name}_shards`;
-  shardInst.frustumCulled = false;
-  shardInst.renderOrder = -919;
-
-  const shatterShards: ShatterShardInstance[] = [];
-  for (let i = 0; i < shardCount; i += 1) {
-    const u = rand() * Math.PI * 2;
-    const v = Math.acos(2 * rand() - 1);
-    const dir = new THREE.Vector3(
-      Math.sin(v) * Math.cos(u),
-      Math.cos(v),
-      Math.sin(v) * Math.sin(u),
-    ).normalize();
-    const dist = radius * (1.22 + rand() * 0.92);
-    const sizeFactor = (0.13 + rand() * 0.16) / 0.2;
-    const scale: [number, number, number] = [
-      sizeFactor * (0.75 + rand() * 0.7),
-      sizeFactor * (0.55 + rand() * 0.65),
-      sizeFactor * (0.75 + rand() * 0.7),
-    ];
-    const basePos = dir.clone().multiplyScalar(dist);
-    const rot: [number, number, number] = [rand() * Math.PI, rand() * Math.PI, rand() * Math.PI];
-
-    _shardEuler.set(rot[0], rot[1], rot[2]);
-    _shardQuat.setFromEuler(_shardEuler);
-    _shardScale.set(scale[0], scale[1], scale[2]);
-    _shardMat4.compose(basePos, _shardQuat, _shardScale);
-    shardInst.setMatrixAt(i, _shardMat4);
-
-    shatterShards.push({
-      mesh: shardInst,
-      index: i,
-      basePos,
-      dir,
-      rot,
-      scale,
-      spin: [(rand() - 0.5) * 0.32, (rand() - 0.5) * 0.36, (rand() - 0.5) * 0.28],
-    });
-  }
-  shardInst.instanceMatrix.needsUpdate = true;
-  group.add(shardInst);
-
-  // 4. 断裂行星光环（两段带缺口的残破行星环合批为 1 个 Mesh，节省 1 DC/星球）
-  const ringMat = new THREE.MeshBasicMaterial({
-    color: ringHex,
-    transparent: true,
-    opacity: 0.45,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-    fog: false,
-  });
-  const ringParts: THREE.BufferGeometry[] = [];
-  for (const [startA, lenA] of [
-    [0.2, 2.35],
-    [3.15, 2.55],
-  ] as const) {
-    const rawRing = new THREE.RingGeometry(radius * 1.48, radius * 2.08, 28, 1, startA, lenA);
-    ringParts.push(rawRing.index ? rawRing.toNonIndexed() : rawRing);
-    if (rawRing.index) rawRing.dispose();
-  }
-  const mergedRingGeo = mergeGeometries(ringParts, false);
-  for (const part of ringParts) part.dispose();
-  if (!mergedRingGeo) throw new Error(`Failed to merge shattered planet ring for ${name}`);
-  const rMesh = new THREE.Mesh(mergedRingGeo, ringMat);
-  rMesh.name = `${name}_broken_ring`;
-  rMesh.rotation.set(Math.PI * 0.42, 0.28, 0.35);
-  rMesh.frustumCulled = false;
-  rMesh.renderOrder = -923;
-  group.add(rMesh);
-
-  return { group, shatterShards };
-}
-
 export function createSkyTempleCosmos(): SkyTempleCosmosSystem {
   const group = new THREE.Group();
   group.name = 'sky_temple_cosmos_root';
@@ -927,68 +724,7 @@ export function createSkyTempleCosmos(): SkyTempleCosmosSystem {
     disposableGeometries.push(built.mesh.geometry);
   }
 
-  // 8. 清晰的碎裂星球群（3 颗大型裂解行星：炽焰赤星、碎晶蔚星、崩裂紫星，均位于 222~246m 球壳内）
-  const shatteredPlanetSpecs: Array<{
-    name: string;
-    pos: [number, number, number];
-    radius: number;
-    crustDark: number;
-    crustLight: number;
-    core: number;
-    ring: number;
-    seed: number;
-  }> = [
-    {
-      name: 'sky_temple_shattered_planet_ember',
-      pos: [108, 72, -196],
-      radius: 21,
-      crustDark: 0x38282b,
-      crustLight: 0x8a6154,
-      core: 0xff8c2b,
-      ring: 0xffb86b,
-      seed: 9101,
-    },
-    {
-      name: 'sky_temple_shattered_planet_crystal',
-      pos: [-188, 86, -112],
-      radius: 19,
-      crustDark: 0x263854,
-      crustLight: 0x7cb4e0,
-      core: 0x5ceeff,
-      ring: 0x9ceaff,
-      seed: 9202,
-    },
-    {
-      name: 'sky_temple_shattered_planet_aether',
-      pos: [48, 92, 212],
-      radius: 18,
-      crustDark: 0x33244a,
-      crustLight: 0xa288d6,
-      core: 0xe67aff,
-      ring: 0xd9b3ff,
-      seed: 9303,
-    },
-  ];
-
   const shatteredPlanets: THREE.Group[] = [];
-  const allShatterShards: ShatterShardInstance[] = [];
-  const dirtyShardMeshes = new Set<THREE.InstancedMesh>();
-  for (const sp of shatteredPlanetSpecs) {
-    const built = createShatteredPlanet(
-      sp.name,
-      sp.pos,
-      sp.radius,
-      sp.crustDark,
-      sp.crustLight,
-      sp.core,
-      sp.ring,
-      sp.seed,
-    );
-    group.add(built.group);
-    shatteredPlanets.push(built.group);
-    allShatterShards.push(...built.shatterShards);
-    if (built.shatterShards.length > 0) dirtyShardMeshes.add(built.shatterShards[0].mesh);
-  }
 
   return {
     group,
@@ -1027,26 +763,6 @@ export function createSkyTempleCosmos(): SkyTempleCosmosSystem {
       for (const cem of cosmicEyeMats) {
         cem.uniforms.uTime.value = elapsedSec;
       }
-      for (let i = 0; i < shatteredPlanets.length; i += 1) {
-        shatteredPlanets[i].rotation.y = elapsedSec * (0.018 + i * 0.005);
-      }
-      for (let i = 0; i < allShatterShards.length; i += 1) {
-        const sp = allShatterShards[i];
-        const pulse = Math.sin(elapsedSec * 0.55 + i * 0.7) * 0.85;
-        _shardPos.copy(sp.basePos).addScaledVector(sp.dir, pulse);
-        _shardEuler.set(
-          sp.rot[0] + sp.spin[0] * elapsedSec,
-          sp.rot[1] + sp.spin[1] * elapsedSec,
-          sp.rot[2] + sp.spin[2] * elapsedSec,
-        );
-        _shardQuat.setFromEuler(_shardEuler);
-        _shardScale.set(sp.scale[0], sp.scale[1], sp.scale[2]);
-        _shardMat4.compose(_shardPos, _shardQuat, _shardScale);
-        sp.mesh.setMatrixAt(sp.index, _shardMat4);
-      }
-      for (const inst of dirtyShardMeshes) {
-        inst.instanceMatrix.needsUpdate = true;
-      }
     },
     applyQuality(preset: QualityPreset) {
       const starRatio =
@@ -1055,7 +771,7 @@ export function createSkyTempleCosmos(): SkyTempleCosmosSystem {
       dome.material.uniforms.uRichness.value =
         preset.tier === 'low' ? 0.72 : preset.tier === 'medium' ? 0.88 : 1.0;
 
-      // 低画质仍保留核心黑洞、中子星、6 只巨眼与碎裂星球，只隐藏次要远景星系
+      // 低画质仍保留核心黑洞、中子星与 6 只巨眼，只隐藏次要远景星系
       for (let i = 0; i < galaxies.length; i += 1) {
         galaxies[i].visible = preset.tier === 'low' ? i < 2 : preset.tier === 'medium' ? i < 4 : true;
       }

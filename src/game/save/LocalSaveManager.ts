@@ -10,6 +10,8 @@ export const SAVE_STORAGE_KEY = 'dreamland_journey_save_v1';
 export const SAVE_V1_PRE_V2_BACKUP_KEY = 'dreamland_journey_save_v1_pre_v2_backup';
 export const SAVE_V2_PRE_V3_BACKUP_KEY = 'dreamland_journey_save_v1_pre_v3_backup';
 export const SAVE_SCHEMA_VERSION = 3;
+/** BOSS 击败后重置冷却时长：固定 5 分钟（300,000 毫秒），按真实时间跨场景/重进持久计时 */
+export const BOSS_RESPAWN_DURATION_MS = 5 * 60 * 1000;
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -22,8 +24,10 @@ export interface DreamlandSaveData {
   updatedAt: number;
   /** 各区域旧版普通怪实例唯一 ID 列表（原样保留兼容 legacy_v1，不折算为新版名册） */
   defeatedEnemiesByRealm: Record<string, string[]>;
-  /** 各区域已永久击败的正式 BOSS 唯一 ID 列表（如 deep_lake_croc，跨版本永久继承） */
+  /** 各区域已永久击败的正式 BOSS 唯一 ID 列表（用于传送门永久解锁与首杀进度继承） */
   defeatedBossesByRealm: Record<string, string[]>;
+  /** 各区域 BOSS 下次重置复活的真实时间戳（ms）；到期后 BOSS 刷新可重复击杀获取宝箱与金币 */
+  bossRespawnAtByRealm: Record<string, number>;
   /** 各区域旧版普通怪全清标志（原样保留兼容 legacy_v1） */
   realmClearedNormalEnemies: Record<string, boolean>;
   /** V2 独立命名空间：各权威名册已击败实例唯一 ID 列表（如 lake_secret:s01_v2） */
@@ -41,6 +45,7 @@ const KNOWN_TOP_LEVEL_KEYS = new Set([
   'updatedAt',
   'defeatedEnemiesByRealm',
   'defeatedBossesByRealm',
+  'bossRespawnAtByRealm',
   'realmClearedNormalEnemies',
   'rosterDefeatedByRealm',
   'rosterClearedByRealm',
@@ -81,6 +86,7 @@ function createEmptySaveData(now = Date.now()): DreamlandSaveData {
     updatedAt: now,
     defeatedEnemiesByRealm: {},
     defeatedBossesByRealm: {},
+    bossRespawnAtByRealm: {},
     realmClearedNormalEnemies: {},
     rosterDefeatedByRealm: {},
     rosterClearedByRealm: {},
@@ -134,6 +140,15 @@ function migrateAndNormalizeSave(raw: unknown): DreamlandSaveData {
       const clean = sanitizeStringArray(ids);
       if (clean.length > 0) {
         base.defeatedBossesByRealm[realmId] = clean;
+      }
+    }
+  }
+
+  const rawRespawnMap = obj.bossRespawnAtByRealm;
+  if (rawRespawnMap && typeof rawRespawnMap === 'object' && !Array.isArray(rawRespawnMap)) {
+    for (const [realmId, ts] of Object.entries(rawRespawnMap as Record<string, unknown>)) {
+      if (typeof ts === 'number' && Number.isFinite(ts) && ts > 0) {
+        base.bossRespawnAtByRealm[realmId] = Math.floor(ts);
       }
     }
   }
@@ -317,6 +332,7 @@ export class LocalSaveManager {
       updatedAt: this.data.updatedAt,
       defeatedEnemiesByRealm: defeatedCopy,
       defeatedBossesByRealm: defeatedBossCopy,
+      bossRespawnAtByRealm: { ...this.data.bossRespawnAtByRealm },
       realmClearedNormalEnemies: { ...this.data.realmClearedNormalEnemies },
       rosterDefeatedByRealm: rosterDefeatedCopy,
       rosterClearedByRealm: { ...this.data.rosterClearedByRealm },
@@ -374,16 +390,66 @@ export class LocalSaveManager {
     return Array.isArray(list) ? list.includes(bossId) : false;
   }
 
-  markBossDefeated(realmId: RealmId | string, bossId: string): boolean {
+  markBossDefeated(realmId: RealmId | string, bossId: string, now = Date.now()): boolean {
     if (!bossId || bossId.trim().length === 0) return false;
     const list = this.data.defeatedBossesByRealm[realmId] ?? [];
-    if (!list.includes(bossId)) {
+    const isFirstKill = !list.includes(bossId);
+    if (isFirstKill) {
       list.push(bossId);
       this.data.defeatedBossesByRealm[realmId] = list;
-      this.save();
-      return true;
     }
-    return false;
+    // S10 一/二阶段过渡击退不开启 5 分钟冷却，仅正式首领击败（含 S10 三阶终战）自动开启 5 分钟重置倒计时
+    const isIntermediateS10Stage =
+      bossId === 'sky_temple_sovereign_stage_1' || bossId === 'sky_temple_sovereign_stage_2';
+    if (!isIntermediateS10Stage) {
+      this.data.bossRespawnAtByRealm[realmId] = Math.floor(now) + BOSS_RESPAWN_DURATION_MS;
+    }
+    this.save();
+    return isFirstKill;
+  }
+
+  scheduleBossRespawn(
+    realmId: RealmId | string,
+    now = Date.now(),
+    durationMs = BOSS_RESPAWN_DURATION_MS,
+  ): number {
+    const target = Math.floor(now) + Math.max(0, Math.floor(durationMs));
+    this.data.bossRespawnAtByRealm[realmId] = target;
+    this.save();
+    return target;
+  }
+
+  getBossRespawnAt(realmId: RealmId | string): number | null {
+    const ts = this.data.bossRespawnAtByRealm[realmId];
+    return typeof ts === 'number' && Number.isFinite(ts) && ts > 0 ? ts : null;
+  }
+
+  getBossRespawnRemainingMs(realmId: RealmId | string, now = Date.now()): number {
+    const ts = this.getBossRespawnAt(realmId);
+    if (ts === null) return 0;
+    return Math.max(0, ts - now);
+  }
+
+  isBossOnRespawnCooldown(realmId: RealmId | string, now = Date.now()): boolean {
+    return this.getBossRespawnRemainingMs(realmId, now) > 0;
+  }
+
+  /**
+   * 判断 BOSS 当前是否处于「击败后 5 分钟重置冷却中」状态：
+   * - 未首杀过 -> false（等待触发战斗）
+   * - 处于 5 分钟倒计时内 -> true（BOSS 暂不刷新）
+   * - 倒计时已满 5 分钟（或无冷却戳的旧存档）-> false（BOSS 可重新刷新挑战，同时传送门保持永久开启）
+   */
+  isBossCurrentlyDefeated(realmId: RealmId | string, bossId: string, now = Date.now()): boolean {
+    if (!this.isBossDefeated(realmId, bossId)) return false;
+    return this.isBossOnRespawnCooldown(realmId, now);
+  }
+
+  clearBossRespawn(realmId: RealmId | string): void {
+    if (realmId in this.data.bossRespawnAtByRealm) {
+      delete this.data.bossRespawnAtByRealm[realmId];
+      this.save();
+    }
   }
 
   setRealmNormalEnemiesCleared(realmId: RealmId | string, cleared: boolean): void {
@@ -446,6 +512,7 @@ export class LocalSaveManager {
   clearRealmProgress(realmId: RealmId | string): void {
     delete this.data.defeatedEnemiesByRealm[realmId];
     delete this.data.defeatedBossesByRealm[realmId];
+    delete this.data.bossRespawnAtByRealm[realmId];
     delete this.data.realmClearedNormalEnemies[realmId];
     this.save();
   }
@@ -459,6 +526,7 @@ export class LocalSaveManager {
     }
     this.data.defeatedEnemiesByRealm = {};
     this.data.defeatedBossesByRealm = {};
+    this.data.bossRespawnAtByRealm = {};
     this.data.realmClearedNormalEnemies = {};
     this.data.rosterDefeatedByRealm = {};
     this.data.rosterClearedByRealm = {};
@@ -484,6 +552,7 @@ export class LocalSaveManager {
     const safeCycle = Math.max(0, Math.floor(nextCycle));
     this.data.defeatedEnemiesByRealm = {};
     this.data.defeatedBossesByRealm = {};
+    this.data.bossRespawnAtByRealm = {};
     this.data.realmClearedNormalEnemies = {};
     this.data.rosterDefeatedByRealm = {};
     this.data.rosterClearedByRealm = {};

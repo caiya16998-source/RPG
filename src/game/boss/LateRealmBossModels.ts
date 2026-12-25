@@ -13,9 +13,9 @@ interface LateBossReactionTuning {
 
 const LATE_BOSS_REACTION_TUNING: Readonly<Record<string, LateBossReactionTuning>> = {
   everwinter_monarch: { pitchMult: 0.78, rollMult: 0.68, squashMult: 0.72 },
-  ocean_emperor: { pitchMult: 0.72, rollMult: 0.7, squashMult: 0.78 },
-  star_eclipse_blade: { pitchMult: 1.02, rollMult: 0.96, squashMult: 0.82 },
-  thunder_mountain_king: { pitchMult: 0.58, rollMult: 0.52, squashMult: 0.68 },
+  abyssal_mirror_hero: { pitchMult: 1.04, rollMult: 0.98, squashMult: 0.86 },
+  stellar_sand_behemoth: { pitchMult: 0.62, rollMult: 0.56, squashMult: 0.68 },
+  celestial_thunder_qilin: { pitchMult: 0.58, rollMult: 0.52, squashMult: 0.66 },
 };
 const DEFAULT_LATE_BOSS_TUNING: LateBossReactionTuning = {
   pitchMult: 0.72,
@@ -40,11 +40,12 @@ export interface LateBossVisualPose {
 }
 
 /**
- * 场景 06–09 四大首领专属三阶段精雕骨架模型句柄：
+ * 场景 06–10 首领专属三阶段精雕骨架模型句柄：
  * - 永冬巫王（寒铁哥特板甲 + 霜冠 + 寒冰符文巨剑 + P2浮冰阵 + P3结晶冰翼）
- * - 沧海神皇（青金贝鳞铠 + 珍珠珊瑚王冠 + 黄金水晶三叉戟 + P2怒涛双戟 + P3海浪双翼与珊瑚圣环）
- * - 蚀星魔刃君（深靛星图铠 + 胡狼冠盔 + 双曲月蚀星刃 + P2双日蚀轮流沙涡 + P3星云烈焰双翼）
- * - 雷霆山丘之王（雷钢云纹重铠 + 黄金雷冠银须 + 符文雷霆战锤 + P2双肩气旋雷枪 + P3日轮雷云双翼）
+ * - 沧澜幻影 · 渊海镜像（深渊靛紫主角剑盾镜像形态 + 暗金浪冠 + 绯红晶刃 + P2坚毅泡盾 + P3绯星双翼）
+ * - 噬星沙海巨兽（12.5m 曜黑鎏金圣甲蝎龙巨兽 + 熔沙缝隙 + 天蓝星核 + 旋转日蚀蝎尾炮 + P3噬星沙暴星轮）
+ * - 苍穹雷翼神兽（13.8m / 19m翼展 雪白鎏金四翼雷云麒麟神兽 + 电青雷角 + 踏云四蹄 + P3万雷符文日轮）
+ * - 星穹神殿圣主（白金圣殿神铠 + 创世十二芒圣轮 + 三阶递进光翼）
  */
 export class LateRealmBossModelHandle {
   public readonly root = new THREE.Group();
@@ -139,92 +140,209 @@ export class LateRealmBossModelHandle {
     let headRotX = 0;
     let leftLegX = 0;
     let rightLegX = 0;
+    let rearLeftLegX = 0;
+    let rearRightLegX = 0;
     let rightArmX = -0.06;
     let rightArmZ = 0;
     let leftArmX = -0.06;
     let leftArmZ = 0;
     let capeRotX = 0.08 + Math.sin(pose.elapsedSec * 2.4) * 0.06;
+    let tailRotX = Math.sin(pose.elapsedSec * 2.1) * 0.08;
+    let tailTipRotX = Math.cos(pose.elapsedSec * 2.6) * 0.1;
 
+    const archetype = this.rig.rigArchetype ?? 'biped';
     const style = this.rig.dualWieldStyle;
 
-    if (pose.aiState === 'Awakening') {
-      const k = Math.min(1, pose.stateTimeSec / 2.2);
-      torsoY = -2.0 * (1 - k) + breath;
-      headRotX = -0.25 * Math.sin(k * Math.PI);
-      rightArmX = -1.25 * Math.sin(k * Math.PI);
-      leftArmX = -1.15 * Math.sin(k * Math.PI);
-      capeRotX = 0.35 * Math.sin(k * Math.PI);
-    } else if (pose.aiState === 'Attack') {
-      if (pose.attackSubPhase === 'telegraph') {
-        const t = pose.telegraphProgress;
-        torsoRotX = -0.24 * t;
-        headRotX = -0.15 * t;
-        capeRotX = 0.28 * t;
-        if (style === 'dual_blades') {
-          rightArmX = -1.55 * t;
-          leftArmX = -1.42 * t;
-          rightArmZ = -0.45 * t;
-          leftArmZ = 0.45 * t;
-        } else if (style === 'heavy_twohand') {
-          rightArmX = -1.78 * t;
-          leftArmX = -1.35 * t;
-          rightArmZ = -0.22 * t;
+    if (archetype === 'scorpion_behemoth') {
+      // 超巨型沙漠圣甲蝎龙四足姿态：沉重对角步态 + 巨螯横扫 + 蝎尾日蚀星环前探炮击
+      torsoY = Math.sin(pose.elapsedSec * 1.8) * 0.08;
+      if (pose.aiState === 'Awakening') {
+        const k = Math.min(1, pose.stateTimeSec / 2.2);
+        torsoY = -2.6 * (1 - k);
+        torsoRotX = -0.18 * Math.sin(k * Math.PI);
+        tailRotX = -0.45 * Math.sin(k * Math.PI);
+      } else if (pose.aiState === 'Attack') {
+        if (pose.attackSubPhase === 'telegraph') {
+          const t = pose.telegraphProgress;
+          torsoRotX = -0.16 * t;
+          headRotX = -0.22 * t;
+          rightArmX = -0.75 * t;
+          leftArmX = -0.75 * t;
+          rightArmZ = -0.35 * t;
+          leftArmZ = 0.35 * t;
+          tailRotX = -0.32 * t;
+          tailTipRotX = 0.38 * t;
+        } else if (pose.attackSubPhase === 'active') {
+          torsoRotX = 0.2;
+          headRotX = 0.14;
+          rightArmX = 0.65;
+          leftArmX = 0.65;
+          rightArmZ = 0.42;
+          leftArmZ = -0.42;
+          tailRotX = 0.48;
+          tailTipRotX = 0.35;
         } else {
-          rightArmX = -1.62 * t;
-          leftArmX = -0.92 * t;
-          leftArmZ = 0.32 * t;
+          torsoRotX = 0.06;
+          tailRotX = 0.12;
         }
-      } else if (pose.attackSubPhase === 'active') {
-        torsoRotX = 0.34;
-        headRotX = 0.14;
-        capeRotX = 0.42;
-        if (style === 'dual_blades') {
-          rightArmX = 0.95;
-          leftArmX = 0.88;
-          rightArmZ = 0.38;
-          leftArmZ = -0.38;
-        } else {
-          rightArmX = 0.96;
-          leftArmX = 0.48;
-        }
-      } else {
-        torsoRotX = 0.1;
-        rightArmX = 0.22;
-        leftArmX = 0.15;
-        capeRotX = 0.18;
+      } else if (pose.aiState === 'PhaseTransition') {
+        const s = Math.sin(pose.stateTimeSec * Math.PI * 1.4);
+        torsoY = 0.36 * Math.abs(s);
+        torsoRotX = -0.24;
+        tailRotX = -0.36;
+      } else if (pose.aiState === 'Dead') {
+        const f = Math.min(1, pose.stateTimeSec / 1.5);
+        torsoY = -1.65 * f;
+        torsoRotX = 0.22 * f;
+        torsoRotZ = 0.28 * f;
+        tailRotX = 0.85 * f;
+      } else if (pose.aiState === 'Chase' || pose.aiState === 'Patrol' || pose.aiState === 'Return') {
+        const w = Math.sin(pose.elapsedSec * 4.4);
+        torsoY = Math.abs(w) * 0.18;
+        torsoRotZ = w * 0.04;
+        leftLegX = w * 0.38;
+        rightLegX = -w * 0.38;
+        rearLeftLegX = -w * 0.36;
+        rearRightLegX = w * 0.36;
+        tailRotX = Math.sin(pose.elapsedSec * 4.4) * 0.12;
+      } else if (pose.aiState === 'Stagger') {
+        torsoRotZ = Math.sin(pose.elapsedSec * 14) * 0.1;
+        headRotX = 0.24;
       }
-    } else if (pose.aiState === 'PhaseTransition') {
-      const s = Math.sin(pose.stateTimeSec * Math.PI * 1.4);
-      torsoY = 0.42 * Math.abs(s);
-      headRotX = -0.34;
-      rightArmX = -1.52;
-      leftArmX = -1.52;
-      rightArmZ = -0.42;
-      leftArmZ = 0.42;
-      capeRotX = 0.48 + Math.abs(s) * 0.22;
-    } else if (pose.aiState === 'Dead') {
-      const f = Math.min(1, pose.stateTimeSec / 1.4);
-      torsoY = -0.78 * f;
-      torsoRotX = -1.38 * f;
-      torsoRotZ = 0.42 * f;
-      rightArmX = 0.4 * f;
-      leftArmX = 0.35 * f;
-    } else if (pose.aiState === 'Chase' || pose.aiState === 'Patrol' || pose.aiState === 'Return') {
-      const w = Math.sin(pose.elapsedSec * 5.8);
-      torsoY = Math.abs(w) * 0.14;
-      torsoRotX = 0.08;
-      leftLegX = w * 0.42;
-      rightLegX = -w * 0.42;
-      rightArmX = -w * 0.26;
-      leftArmX = w * 0.24;
-      capeRotX = 0.26 + Math.abs(w) * 0.14;
-    } else if (pose.aiState === 'Stagger') {
-      const shake = Math.sin(pose.elapsedSec * 15) * 0.12;
-      torsoRotZ = shake;
-      headRotX = 0.22;
+    } else if (archetype === 'winged_qilin') {
+      // 超巨型四翼苍穹神兽姿态：轻盈踏云步态 + 4 巨翼永久动态扇动 + 昂首天雷吐息
+      torsoY = 0.16 + Math.sin(pose.elapsedSec * 2.5) * 0.16;
+      if (pose.aiState === 'Awakening') {
+        const k = Math.min(1, pose.stateTimeSec / 2.2);
+        torsoY = 3.2 * (1 - k) + 0.16;
+        headRotX = -0.32 * Math.sin(k * Math.PI);
+      } else if (pose.aiState === 'Attack') {
+        if (pose.attackSubPhase === 'telegraph') {
+          const t = pose.telegraphProgress;
+          torsoY += 0.55 * t;
+          torsoRotX = -0.24 * t;
+          headRotX = -0.28 * t;
+          leftLegX = -0.65 * t;
+          rightLegX = -0.65 * t;
+        } else if (pose.attackSubPhase === 'active') {
+          torsoRotX = 0.24;
+          headRotX = 0.18;
+          leftLegX = 0.45;
+          rightLegX = 0.45;
+        } else {
+          torsoRotX = 0.06;
+        }
+      } else if (pose.aiState === 'PhaseTransition') {
+        const s = Math.sin(pose.stateTimeSec * Math.PI * 1.4);
+        torsoY = 0.85 * Math.abs(s) + 0.25;
+        torsoRotX = -0.28;
+        headRotX = -0.38;
+      } else if (pose.aiState === 'Dead') {
+        const f = Math.min(1, pose.stateTimeSec / 1.5);
+        torsoY = -2.2 * f;
+        torsoRotZ = 0.68 * f;
+        torsoRotX = 0.18 * f;
+      } else if (pose.aiState === 'Chase' || pose.aiState === 'Patrol' || pose.aiState === 'Return') {
+        const w = Math.sin(pose.elapsedSec * 5.2);
+        torsoY = 0.24 + Math.abs(w) * 0.24;
+        leftLegX = w * 0.52;
+        rightLegX = -w * 0.52;
+        rearLeftLegX = -w * 0.48;
+        rearRightLegX = w * 0.48;
+      } else if (pose.aiState === 'Stagger') {
+        torsoRotZ = Math.sin(pose.elapsedSec * 15) * 0.12;
+        headRotX = 0.22;
+      }
+    } else {
+      // 标准人形首领 / 主角剑盾镜像型首领
+      const isMirrorHero = archetype === 'mirror_hero';
+      if (pose.aiState === 'Awakening') {
+        const k = Math.min(1, pose.stateTimeSec / 2.2);
+        torsoY = -2.0 * (1 - k) + breath;
+        headRotX = -0.25 * Math.sin(k * Math.PI);
+        rightArmX = -1.25 * Math.sin(k * Math.PI);
+        leftArmX = -1.15 * Math.sin(k * Math.PI);
+        capeRotX = 0.35 * Math.sin(k * Math.PI);
+      } else if (pose.aiState === 'Attack') {
+        if (pose.attackSubPhase === 'telegraph') {
+          const t = pose.telegraphProgress;
+          torsoRotX = (isMirrorHero ? -0.28 : -0.24) * t;
+          headRotX = -0.15 * t;
+          capeRotX = 0.28 * t;
+          if (style === 'dual_blades') {
+            rightArmX = -1.55 * t;
+            leftArmX = -1.42 * t;
+            rightArmZ = -0.45 * t;
+            leftArmZ = 0.45 * t;
+          } else if (style === 'heavy_twohand') {
+            rightArmX = -1.78 * t;
+            leftArmX = -1.35 * t;
+            rightArmZ = -0.22 * t;
+          } else if (isMirrorHero) {
+            rightArmX = -1.72 * t;
+            leftArmX = -0.68 * t;
+            leftArmZ = -0.25 * t; // raise shield diagonally forward
+          } else {
+            rightArmX = -1.62 * t;
+            leftArmX = -0.92 * t;
+            leftArmZ = 0.32 * t;
+          }
+        } else if (pose.attackSubPhase === 'active') {
+          torsoRotX = isMirrorHero ? 0.38 : 0.34;
+          headRotX = 0.14;
+          capeRotX = 0.48;
+          if (style === 'dual_blades') {
+            rightArmX = 0.95;
+            leftArmX = 0.88;
+            rightArmZ = 0.38;
+            leftArmZ = -0.38;
+          } else if (isMirrorHero) {
+            rightArmX = 1.08;
+            leftArmX = -0.35;
+            rightArmZ = 0.28;
+          } else {
+            rightArmX = 0.96;
+            leftArmX = 0.48;
+          }
+        } else {
+          torsoRotX = 0.1;
+          rightArmX = 0.22;
+          leftArmX = 0.15;
+          capeRotX = 0.18;
+        }
+      } else if (pose.aiState === 'PhaseTransition') {
+        const s = Math.sin(pose.stateTimeSec * Math.PI * 1.4);
+        torsoY = 0.42 * Math.abs(s);
+        headRotX = -0.34;
+        rightArmX = -1.52;
+        leftArmX = -1.52;
+        rightArmZ = -0.42;
+        leftArmZ = 0.42;
+        capeRotX = 0.48 + Math.abs(s) * 0.22;
+      } else if (pose.aiState === 'Dead') {
+        const f = Math.min(1, pose.stateTimeSec / 1.4);
+        torsoY = -0.78 * f;
+        torsoRotX = -1.38 * f;
+        torsoRotZ = 0.42 * f;
+        rightArmX = 0.4 * f;
+        leftArmX = 0.35 * f;
+      } else if (pose.aiState === 'Chase' || pose.aiState === 'Patrol' || pose.aiState === 'Return') {
+        const w = Math.sin(pose.elapsedSec * (isMirrorHero ? 6.6 : 5.8));
+        torsoY = Math.abs(w) * 0.14;
+        torsoRotX = isMirrorHero ? 0.12 : 0.08;
+        leftLegX = w * 0.42;
+        rightLegX = -w * 0.42;
+        rightArmX = -w * 0.28;
+        leftArmX = w * 0.24;
+        capeRotX = 0.28 + Math.abs(w) * 0.16;
+      } else if (pose.aiState === 'Stagger') {
+        const shake = Math.sin(pose.elapsedSec * 15) * 0.12;
+        torsoRotZ = shake;
+        headRotX = 0.22;
+      }
     }
 
-    // 局部加性受击反馈（按四大首领各自重量感调校，从当前帧姿态重新叠加、绝不累积）
+    // 局部加性受击反馈（按首领各自重量感调校，从当前帧姿态重新叠加、绝不累积）
     let rPitch = 0;
     let rRoll = 0;
     let rSquashY = 1;
@@ -246,9 +364,34 @@ export class LateRealmBossModelHandle {
     this.rig.headGroup.rotation.x = headRotX;
     this.rig.leftLegPivot.rotation.x = leftLegX;
     this.rig.rightLegPivot.rotation.x = rightLegX;
+    if (this.rig.rearLeftLegPivot) this.rig.rearLeftLegPivot.rotation.x = rearLeftLegX;
+    if (this.rig.rearRightLegPivot) this.rig.rearRightLegPivot.rotation.x = rearRightLegX;
     this.rig.rightArmPivot.rotation.set(rightArmX, 0, rightArmZ);
     this.rig.leftArmPivot.rotation.set(leftArmX, 0, leftArmZ);
     this.rig.capeGroup.rotation.x = capeRotX;
+    if (this.rig.tailGroup) {
+      this.rig.tailGroup.rotation.x = tailRotX;
+      if (archetype === 'winged_qilin') {
+        this.rig.tailGroup.rotation.y = Math.sin(pose.elapsedSec * 2.8) * 0.22;
+      }
+    }
+    if (this.rig.tailTipGroup) this.rig.tailTipGroup.rotation.x = tailTipRotX;
+    if (this.rig.extraSpinGroup) {
+      this.rig.extraSpinGroup.rotation.z =
+        pose.elapsedSec * (pose.aiState === 'Attack' ? 3.8 : pose.phase === 3 ? 2.6 : 1.5);
+    }
+    if (this.rig.p1LeftWing && this.rig.p1RightWing) {
+      const wingSpeed = pose.aiState === 'Attack' ? 5.6 : pose.aiState === 'Chase' ? 4.2 : 2.8;
+      const flap = Math.sin(pose.elapsedSec * wingSpeed) * (pose.aiState === 'Dead' ? 0.04 : 0.22);
+      const roll = Math.cos(pose.elapsedSec * wingSpeed) * 0.14;
+      this.rig.p1LeftWing.rotation.set(0, -0.14 + flap, roll);
+      this.rig.p1RightWing.rotation.set(0, 0.14 - flap, -roll);
+      if (this.rig.p1LeftWingLower && this.rig.p1RightWingLower) {
+        const flapLow = Math.sin(pose.elapsedSec * wingSpeed - 0.55) * 0.18;
+        this.rig.p1LeftWingLower.rotation.set(0, -0.22 + flapLow, roll * 0.8);
+        this.rig.p1RightWingLower.rotation.set(0, 0.22 - flapLow, -roll * 0.8);
+      }
+    }
 
     // Tint matte & armor on telegraph & hitFlash (protecting warnColor telegraph hue from being clobbered)
     const { matte, armor, trim, glow, energy, all } = this.rig.materials;

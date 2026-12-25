@@ -381,7 +381,8 @@ export class LateRealmBoss implements CombatTarget {
             break;
           }
         }
-        if (distToPlayer > 5.0) {
+        const chaseStopDist = Math.max(2.6, this.config.bodySeparationRadius + 1.0);
+        if (distToPlayer > chaseStopDist) {
           const speedMult = this.phase === 3 ? 1.22 : this.phase === 2 ? 1.12 : 1.0;
           this.moveToward(
             ctx.playerPos.x,
@@ -454,7 +455,8 @@ export class LateRealmBoss implements CombatTarget {
       if (this.phase < spec.minPhase) continue;
       if ((this.cooldowns.get(spec.id) ?? 0) > 0) continue;
       if ((spec.shape === 'cone' || spec.shape === 'cleave') && distToPlayer > spec.radius + 1.2) continue;
-      if (spec.shape === 'line' && distToPlayer < 3.6) continue;
+      const minLineDist = Math.max(3.6, this.config.bodySeparationRadius + 0.8);
+      if (spec.shape === 'line' && distToPlayer < minLineDist) continue;
       ready.push(spec);
     }
     if (ready.length === 0) return null;
@@ -617,7 +619,8 @@ export class LateRealmBoss implements CombatTarget {
 
     let nx = this.position.x + (dx / dist) * speed * dt;
     let nz = this.position.z + (dz / dist) * speed * dt;
-    const maxR = Math.max(4, this.arenaRadius - 3.2);
+    const arenaMargin = Math.max(3.2, this.config.colliderRadius + 0.6);
+    const maxR = Math.max(4, this.arenaRadius - arenaMargin);
     const cdx = nx - this.arenaCenter.x;
     const cdz = nz - this.arenaCenter.z;
     const cd = Math.hypot(cdx, cdz);

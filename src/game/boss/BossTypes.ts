@@ -44,7 +44,7 @@ export const BOSS_AI_STATE_RULES: Readonly<Record<BossAIState, BossAIStateRule>>
     canMove: false,
     canDealDamage: false,
     interruptibleBy: ['Awakening'],
-    description: '未满足 12/12 普通怪清场条件前休眠隐藏，零伤害、不可受击',
+    description: '未满足当境（或当层）全清守卫条件前休眠隐藏，零伤害、不可受击',
   },
   Awakening: {
     state: 'Awakening',
@@ -52,7 +52,7 @@ export const BOSS_AI_STATE_RULES: Readonly<Record<BossAIState, BossAIStateRule>>
     canMove: false,
     canDealDamage: false,
     interruptibleBy: ['Idle', 'Alert'],
-    description: '深湖水波涌动与巨鳄浮出湖心岛登场演出，演出期间绝不伤害玩家',
+    description: '全清当境/当层守卫后的首领专属登场演出，演出期间绝不伤害玩家',
   },
   Idle: {
     state: 'Idle',
@@ -60,7 +60,7 @@ export const BOSS_AI_STATE_RULES: Readonly<Record<BossAIState, BossAIStateRule>>
     canMove: false,
     canDealDamage: false,
     interruptibleBy: ['Patrol', 'Alert', 'HitReact', 'Stagger', 'PhaseTransition', 'Dead'],
-    description: '湖心岛中央沉稳吐息待机',
+    description: '首领战场中央沉稳吐息待机',
   },
   Patrol: {
     state: 'Patrol',
@@ -68,7 +68,7 @@ export const BOSS_AI_STATE_RULES: Readonly<Record<BossAIState, BossAIStateRule>>
     canMove: true,
     canDealDamage: false,
     interruptibleBy: ['Idle', 'Alert', 'HitReact', 'Stagger', 'PhaseTransition', 'Dead'],
-    description: '在湖心岛 BOSS 战场中央区域低速巡逻游弋',
+    description: '在当境 BOSS 战场中央区域低速巡逻游弋',
   },
   Alert: {
     state: 'Alert',
@@ -84,7 +84,7 @@ export const BOSS_AI_STATE_RULES: Readonly<Record<BossAIState, BossAIStateRule>>
     canMove: true,
     canDealDamage: false,
     interruptibleBy: ['Attack', 'Return', 'HitReact', 'Stagger', 'PhaseTransition', 'Dead'],
-    description: '沿湖心岛可行走地面逼近主角并择机出招',
+    description: '沿 BOSS 战场可行走地面逼近主角并择机出招',
   },
   Attack: {
     state: 'Attack',
@@ -92,7 +92,7 @@ export const BOSS_AI_STATE_RULES: Readonly<Record<BossAIState, BossAIStateRule>>
     canMove: true,
     canDealDamage: true,
     interruptibleBy: ['Stagger', 'PhaseTransition', 'Dead'],
-    description: '执行巨鳄撕咬 / 巨尾横扫 / 深湖水浪（前摇预警 → 有效判定 → 收招硬直）',
+    description: '执行当境首领专属招式（前摇预警 → 有效判定 → 收招硬直）',
   },
   HitReact: {
     state: 'HitReact',
@@ -100,7 +100,7 @@ export const BOSS_AI_STATE_RULES: Readonly<Record<BossAIState, BossAIStateRule>>
     canMove: false,
     canDealDamage: false,
     interruptibleBy: ['Chase', 'Stagger', 'PhaseTransition', 'Return', 'Dead'],
-    description: '非出招态承受普攻后的短促受击反应',
+    description: '非出招态承受普攻后的短促受击反应（协同局部加性骨骼受击反馈）',
   },
   Stagger: {
     state: 'Stagger',
@@ -108,7 +108,7 @@ export const BOSS_AI_STATE_RULES: Readonly<Record<BossAIState, BossAIStateRule>>
     canMove: false,
     canDealDamage: false,
     interruptibleBy: ['Chase', 'PhaseTransition', 'Return', 'Dead'],
-    description: '承受高强度重击/连击破防后的短暂失衡（受失衡免疫保护，绝不可无限控死）',
+    description: '承受盾击/突刺/星辉终结技控制或破防后的短暂失衡（受免控免疫保护，绝不可无限控死）',
   },
   PhaseTransition: {
     state: 'PhaseTransition',
@@ -116,7 +116,7 @@ export const BOSS_AI_STATE_RULES: Readonly<Record<BossAIState, BossAIStateRule>>
     canMove: false,
     canDealDamage: false,
     interruptibleBy: ['Chase', 'Dead'],
-    description: '生命跌破 50% 时唯一触发一次的狂暴怒吼与湖蓝能量爆发，绝不重置血量或无条件伤人',
+    description: '生命跌破阶段阈值（S01 为 50%；S02–S10 为 70% / 35%）时唯一触发的阶段狂暴演出，绝不重置血量或无条件伤人',
   },
   Return: {
     state: 'Return',
@@ -124,7 +124,7 @@ export const BOSS_AI_STATE_RULES: Readonly<Record<BossAIState, BossAIStateRule>>
     canMove: true,
     canDealDamage: false,
     interruptibleBy: ['Idle', 'Alert', 'HitReact', 'Stagger', 'PhaseTransition', 'Dead'],
-    description: '主角撤离湖心岛或越界后平滑步回战场中心并回复状态（绝不瞬移）',
+    description: '主角撤离首领战场或越界后平滑步回战场中心并回复状态（绝不瞬移）',
   },
   Dead: {
     state: 'Dead',

@@ -20,6 +20,21 @@ export interface EquipmentInstance {
   readonly ngPlusCycle?: number;
 }
 
+export interface PendingBossLootChest {
+  readonly chestId: string;
+  readonly realmId: RealmId;
+  readonly bossId: string;
+  readonly bossName: string;
+  readonly ngPlusCycle: number;
+  readonly items: readonly EquipmentInstance[];
+  readonly position: {
+    readonly x: number;
+    readonly y: number;
+    readonly z: number;
+  };
+  readonly createdAt: number;
+}
+
 export interface ActiveBuffState {
   readonly kind: 'attack_boost' | 'defense_boost' | 'damage_reduction' | 'double_damage';
   readonly name: string;
@@ -78,10 +93,13 @@ export interface KillRewardReceipt {
   readonly entityName: string;
   readonly tier: 'normal' | 'elite' | 'boss';
   readonly alreadyClaimed: boolean;
+  readonly isRepeatBossKill?: boolean;
   readonly xpGained: number;
   readonly goldGained: number;
   readonly droppedItemIds: readonly string[];
   readonly droppedInstances: readonly EquipmentInstance[];
+  readonly deferredToChest?: boolean;
+  readonly lootChest?: PendingBossLootChest | null;
   readonly levelBefore: number;
   readonly levelAfter: number;
   readonly levelsGained: number;
@@ -115,6 +133,7 @@ export interface HeroProfileSaveData {
   readonly xpCurveVersion?: number;
   readonly newGamePlusCycle?: number;
   readonly campaignClears?: number;
+  readonly pendingBossChests?: readonly PendingBossLootChest[];
 }
 
 export interface HeroProfileSnapshot {
@@ -144,6 +163,7 @@ export interface HeroProfileSnapshot {
   readonly totalBossKills: number;
   readonly newGamePlusCycle: number;
   readonly campaignClears: number;
+  readonly pendingBossChests: readonly PendingBossLootChest[];
   readonly recentToasts: readonly RpgToastEvent[];
 }
 

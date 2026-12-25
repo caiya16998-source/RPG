@@ -157,7 +157,7 @@ describe('13-Item Optimization, S10 Sky Temple Combat & New Game+ Suite', () => 
     const s10Scale = RPG_COMBAT_RULES.realmIncomingAttackScale.cloud_terrace;
     const [b1, b2, b3] = S10_BOSS_STAGES.map((s) => s.bossConfig);
 
-    // S10 一阶全面超越 S09 雷霆山丘之王，且一阶 → 二阶 → 三阶血量、攻击、防御与招式倍率均严格梯次增强
+    // S10 一阶全面超越 S09 苍穹雷翼神兽，且一阶 → 二阶 → 三阶血量、攻击、防御与招式倍率均严格梯次增强
     expect(b1.maxHp).toBeGreaterThan(s09Boss.maxHp);
     expect(b2.maxHp).toBeGreaterThan(b1.maxHp);
     expect(b3.maxHp).toBeGreaterThan(b2.maxHp);
@@ -196,9 +196,10 @@ describe('13-Item Optimization, S10 Sky Temple Combat & New Game+ Suite', () => 
     expect(bossReward.drops.length).toBeGreaterThan(0);
   });
 
-  it('Item 11: S10 Sky Temple equipment drops and shop inventory surpass S09 gear along the growth curve', () => {
+  it('Item 11: S10 Sky Temple equipment pool surpasses S09 gear along the growth curve and shops are potion-only', () => {
     const s10Shop = REALM_SHOP_ITEM_IDS.cloud_terrace;
-    expect(s10Shop.equipment.length).toBeGreaterThanOrEqual(5);
+    expect(s10Shop.equipment).toEqual([]);
+    expect(s10Shop.potions.length).toBeGreaterThanOrEqual(2);
 
     const s09Weapon = EQUIPMENT_BY_ID['eq_s09_sword_epic'];
     const s10Weapon = EQUIPMENT_BY_ID['eq_s10_sword_epic'];
@@ -241,7 +242,7 @@ describe('13-Item Optimization, S10 Sky Temple Combat & New Game+ Suite', () => 
     expect(ngSnap.maxLevel).toBe(getNgPlusMaxLevel(1));
     expect(ngSnap.maxLevel).toBe(100);
     expect(getNgPlusSkillMaxRankBonus(1)).toBe(0);
-    expect(getNgPlusSkillMaxRankBonus(2)).toBe(10);
+    expect(getNgPlusSkillMaxRankBonus(2)).toBe(0);
     expect(ngSnap.level).toBe(preLevel);
     expect(ngSnap.gold).toBe(preGold);
     expect(ngSnap.equipmentBag.length).toBe(preBagCount);
@@ -256,10 +257,10 @@ describe('13-Item Optimization, S10 Sky Temple Combat & New Game+ Suite', () => 
     expect(lv75.baseStats.maxHp).toBeGreaterThan(lv50.baseStats.maxHp);
     expect(lv75.baseStats.defense).toBeGreaterThan(lv50.baseStats.defense);
 
-    const ng0Sword = resolveEquipmentDefinition('eq_lake_sword_common', 0)!;
-    const ng1Sword = resolveEquipmentDefinition('eq_lake_sword_common', 1)!;
+    const ng0Sword = resolveEquipmentDefinition('eq_lake_sword_epic', 0)!;
+    const ng1Sword = resolveEquipmentDefinition('eq_lake_sword_epic', 1)!;
     expect(ng1Sword.stats.attack!).toBeGreaterThan(ng0Sword.stats.attack!);
-    expect(ng1Sword.buyPrice).toBeGreaterThan(ng0Sword.buyPrice);
+    expect(ng1Sword.sellPrice).toBe(1);
     expect(ng1Sword.name).toContain('二周目');
 
     const ng0Store = new HeroProfileStore(null);
@@ -335,15 +336,15 @@ describe('13-Item Optimization, S10 Sky Temple Combat & New Game+ Suite', () => 
     expect(appSrc).toContain('handleStartNewGamePlus');
   });
 
-  it('S10 high-tier potions (2400 HP & 4800 HP) are sold in S10/NG+ shops and usable via F / 6 hotkeys', () => {
+  it('S10 high-tier potions (compact 1/5 scale 750 HP & 1400 HP) are sold in S10/NG+ shops and usable via F / 6 hotkeys', () => {
     const s10Potions = REALM_SHOP_ITEM_IDS.cloud_terrace.potions;
     expect(s10Potions).toContain('potion_hp_celestial');
     expect(s10Potions).toContain('potion_hp_genesis');
 
     const celestial = POTION_CATALOG.find((p) => p.id === 'potion_hp_celestial');
     const genesis = POTION_CATALOG.find((p) => p.id === 'potion_hp_genesis');
-    expect(celestial?.value).toBe(2400);
-    expect(genesis?.value).toBe(4800);
+    expect(celestial?.value).toBe(750);
+    expect(genesis?.value).toBe(1400);
 
     const store = new HeroProfileStore(null);
     store.grantXp(500_000);
@@ -364,12 +365,12 @@ describe('13-Item Optimization, S10 Sky Temple Combat & New Game+ Suite', () => 
     expect(store.buyPotion('potion_hp_celestial', 1).ok).toBe(true);
     expect(store.buyPotion('potion_hp_genesis', 1).ok).toBe(true);
 
-    // 掉血超过 1800 时，快捷键一键喝药优先饮用高阶星穹神殿圣泉/创世星辉神露
+    // 掉血超过 400 时，快捷键一键喝药优先饮用高阶星穹神殿圣泉/创世星辉神露
     store.syncCurrentHp(1);
     const res = store.useBestHealPotion();
     expect(res.ok).toBe(true);
     expect(['potion_hp_celestial', 'potion_hp_genesis']).toContain(res.potionId);
-    expect(res.healedAmount).toBeGreaterThan(800);
+    expect(res.healedAmount).toBeGreaterThan(400);
 
     // 二周目起任意区域商店均上架两款高阶药水
     store.recordCampaignClear();
@@ -426,39 +427,34 @@ describe('13-Item Optimization, S10 Sky Temple Combat & New Game+ Suite', () => 
 
   it('All 6 equipment slots grow strictly monotonically S01→S10 and S10 3-stage BOSS threat exceeds S09 BOSS with fair blocked P3 ult (< 20%)', () => {
     const realmIds = DREAMLAND_REALMS.map((r) => r.id);
-    const shopSlots = ['weapon', 'shield', 'helmet', 'armor', 'boots'] as const;
+    const allSlots = ['weapon', 'shield', 'helmet', 'armor', 'boots', 'accessory'] as const;
 
-    for (const slot of shopSlots) {
+    for (const slot of allSlots) {
       let prevPower = -1;
       for (const realmId of realmIds) {
-        const shopIds = new Set(REALM_SHOP_ITEM_IDS[realmId]?.equipment ?? []);
-        const candidates = EQUIPMENT_CATALOG.filter((e) => e.realmId === realmId && e.slot === slot && shopIds.has(e.id));
-        expect(candidates.length, `Missing shop ${slot} in ${realmId}`).toBeGreaterThan(0);
-        const best = candidates.reduce((a, b) =>
-          (b.stats.attack ?? 0) + (b.stats.defense ?? 0) + (b.stats.maxHp ?? 0) >
-          (a.stats.attack ?? 0) + (a.stats.defense ?? 0) + (a.stats.maxHp ?? 0)
-            ? b
-            : a,
-        );
+        const candidates = EQUIPMENT_CATALOG.filter((e) => e.realmId === realmId && e.slot === slot);
+        expect(candidates.length, `Missing ${slot} in ${realmId}`).toBe(2);
+        const best = candidates.find((c) => c.quality === 'legendary')!;
         const power = slot === 'weapon' ? (best.stats.attack ?? 0) : (best.stats.defense ?? 0) * 10 + (best.stats.maxHp ?? 0);
         expect(power, `${slot} in ${realmId} should surpass previous realm`).toBeGreaterThan(prevPower);
         prevPower = power;
       }
     }
 
-    // 全部 10 境 BOSS 掉落传说武器与饰品严格递增（修复早期 S02 武器 / S06 饰品倒挂）
+    // 全部 10 境 BOSS 掉落传说武器与饰品严格递增
     let prevBossWpnAtk = 0;
     let prevAccAtk = 0;
     let prevAccDef = 0;
     let prevAccHp = 0;
     for (const realmId of realmIds) {
-      const shopIds = new Set(REALM_SHOP_ITEM_IDS[realmId]?.equipment ?? []);
       const bossWpn = EQUIPMENT_CATALOG.find(
-        (e) => e.realmId === realmId && e.slot === 'weapon' && e.quality === 'legendary' && !shopIds.has(e.id),
+        (e) => e.realmId === realmId && e.slot === 'weapon' && e.quality === 'legendary',
       )!;
-      const acc = EQUIPMENT_CATALOG.find((e) => e.realmId === realmId && e.slot === 'accessory')!;
+      const acc = EQUIPMENT_CATALOG.find(
+        (e) => e.realmId === realmId && e.slot === 'accessory' && e.quality === 'legendary',
+      )!;
       expect(bossWpn, `Missing legendary boss weapon in ${realmId}`).toBeDefined();
-      expect(acc, `Missing boss accessory in ${realmId}`).toBeDefined();
+      expect(acc, `Missing legendary boss accessory in ${realmId}`).toBeDefined();
       expect(bossWpn.stats.attack!).toBeGreaterThan(prevBossWpnAtk);
       expect(acc.stats.attack!).toBeGreaterThan(prevAccAtk);
       expect(acc.stats.defense!).toBeGreaterThan(prevAccDef);
@@ -469,14 +465,14 @@ describe('13-Item Optimization, S10 Sky Temple Combat & New Game+ Suite', () => 
       prevAccHp = acc.stats.maxHp!;
     }
 
-    // 校验 S09 雷霆山丘之王 vs S10 一/二/三阶圣主：在当境装备+满级修为下，S10 一阶即严格高于 S09，且三阶格挡大招 < 20% MaxHP
+    // 校验 S09 苍穹雷翼神兽 vs S10 一/二/三阶圣主（紧凑 1/5 尺度当境满装角色防御/血量）
     const s09Boss = LATE_REALM_BOSS_CONFIGS.sky_realm;
     const s09Scale = getRealmIncomingAttackScale('sky_realm');
     const s10Scale = getRealmIncomingAttackScale('cloud_terrace');
-    const s09HeroDef = 401;
-    const s09HeroMaxHp = 3771;
-    const s10HeroDef = 476;
-    const s10HeroMaxHp = 4829;
+    const s09HeroDef = 99;
+    const s09HeroMaxHp = 932;
+    const s10HeroDef = 115;
+    const s10HeroMaxHp = 1090;
 
     const s09P1Threat =
       DamageCalculator.calculate({
@@ -567,7 +563,7 @@ describe('13-Item Optimization, S10 Sky Temple Combat & New Game+ Suite', () => 
     const fortitude = maxedSnap.skills.find((s) => s.id === 'skill_fortitude')!;
     expect(fortitude.rank).toBe(20);
     expect(fortitude.maxRank).toBe(20);
-    expect(fortitude.buffValue).toBeCloseTo(0.9, 4);
+    expect(fortitude.buffValue).toBeCloseTo(1.0, 4);
     expect(fortitude.cooldownSec).toBe(63);
 
     const finisher = maxedSnap.skills.find((s) => s.id === 'skill_dreamlight_finisher')!;
@@ -720,7 +716,11 @@ describe('13-Item Optimization, S10 Sky Temple Combat & New Game+ Suite', () => 
 
     const mobHit = combat.receiveIncomingAttack({ attackerId: 'test_mob', attackerPosition: { x: 0, y: 0, z: 2 }, baseDamage: 10 }, { x: 0, y: 0, z: 0 }, 0);
     const bossHit = combat.receiveIncomingAttack({ attackerId: 'test_boss', attackerPosition: { x: 0, y: 0, z: 2 }, baseDamage: 10 }, { x: 0, y: 0, z: 0 }, 0);
-    expect(bossHit.finalDamage).toBeGreaterThan(mobHit.finalDamage * 4);
+    expect(mobHit.finalDamage).not.toBe(bossHit.finalDamage);
+    expect(bossHit.finalDamage / mobHit.finalDamage).toBeCloseTo(
+      lakeNg1.bossAtkMult / lakeNg1.atkMult,
+      1,
+    );
   });
 
   it('二周目全 6 部位装备属性无缝衔接一周目 S10 并严格递增（每境商店武器超越上境 BOSS 武器，三周目继续递增）', () => {
@@ -730,7 +730,7 @@ describe('13-Item Optimization, S10 Sky Temple Combat & New Game+ Suite', () => 
     // 一周目 S10 终章装备基线
     const ng0S10Items = EQUIPMENT_CATALOG.filter((it) => it.realmId === 'cloud_terrace');
     const ng0S10BossWpn = ng0S10Items.find((it) => it.slot === 'weapon' && it.quality === 'legendary')!;
-    const ng0S10Acc = ng0S10Items.find((it) => it.slot === 'accessory')!;
+    const ng0S10Acc = ng0S10Items.find((it) => it.slot === 'accessory' && it.quality === 'legendary')!;
     let prevBossWpnAtk = ng0S10BossWpn.stats.attack!;
     let prevAccAtk = ng0S10Acc.stats.attack!;
     let prevAccDef = ng0S10Acc.stats.defense!;
@@ -738,7 +738,7 @@ describe('13-Item Optimization, S10 Sky Temple Combat & New Game+ Suite', () => 
     const prevArmorDef: Record<string, number> = {};
     const prevArmorHp: Record<string, number> = {};
     for (const s of slots) {
-      const piece = ng0S10Items.find((it) => it.slot === s)!;
+      const piece = ng0S10Items.find((it) => it.slot === s && it.quality === 'legendary')!;
       prevArmorDef[s] = piece.stats.defense!;
       prevArmorHp[s] = piece.stats.maxHp!;
     }
@@ -759,15 +759,15 @@ describe('13-Item Optimization, S10 Sky Temple Combat & New Game+ Suite', () => 
         }
         const bestShopWpn = wpns[wpns.length - 2];
         const bossWpn = wpns[wpns.length - 1];
-        expect(bestShopWpn.stats.attack!, `NG${cycle} ${r} shop wpn > prev boss wpn`).toBeGreaterThan(
+        expect(bestShopWpn.stats.attack!, `NG${cycle} ${r} epic wpn > prev leg wpn`).toBeGreaterThan(
           prevBossWpnAtk,
         );
-        expect(bossWpn.stats.attack!, `NG${cycle} ${r} boss wpn > shop wpn`).toBeGreaterThan(
+        expect(bossWpn.stats.attack!, `NG${cycle} ${r} leg wpn > epic wpn`).toBeGreaterThan(
           bestShopWpn.stats.attack!,
         );
         prevBossWpnAtk = bossWpn.stats.attack!;
 
-        const acc = ngItems.find((it) => it.slot === 'accessory')!;
+        const acc = ngItems.find((it) => it.slot === 'accessory' && it.quality === 'legendary')!;
         expect(acc.stats.attack!, `NG${cycle} ${r} acc atk > prev`).toBeGreaterThan(prevAccAtk);
         expect(acc.stats.defense!, `NG${cycle} ${r} acc def > prev`).toBeGreaterThan(prevAccDef);
         expect(acc.stats.maxHp!, `NG${cycle} ${r} acc hp > prev`).toBeGreaterThan(prevAccHp);

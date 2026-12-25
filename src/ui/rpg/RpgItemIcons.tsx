@@ -115,18 +115,12 @@ export function SkillIconBadge({
 }
 
 const QUALITY_FRAME_CLASS: Readonly<Record<EquipmentQuality, string>> = {
-  common: 'border-slate-400/45 bg-gradient-to-br from-slate-600/35 to-slate-900 text-slate-200',
-  uncommon: 'border-emerald-400/60 bg-gradient-to-br from-emerald-500/30 to-slate-900 text-emerald-200',
-  rare: 'border-sky-400/65 bg-gradient-to-br from-sky-500/35 to-slate-900 text-sky-200',
   epic: 'border-violet-400/70 bg-gradient-to-br from-violet-500/35 to-slate-900 text-violet-200',
   legendary:
     'border-amber-300/85 bg-gradient-to-br from-amber-400/40 via-orange-500/30 to-slate-950 text-amber-200 shadow-[0_0_10px_rgba(251,191,36,0.28)]',
 };
 
 const QUALITY_DOT_CLASS: Readonly<Record<EquipmentQuality, string>> = {
-  common: 'bg-slate-400',
-  uncommon: 'bg-emerald-400',
-  rare: 'bg-sky-400',
   epic: 'bg-violet-400',
   legendary: 'bg-amber-300',
 };

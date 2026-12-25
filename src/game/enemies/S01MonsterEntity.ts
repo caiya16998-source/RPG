@@ -440,6 +440,7 @@ export class S01MonsterEntity implements CombatTarget {
     sourcePos: { x: number; y: number; z: number },
     knockback: number,
     isHeavy: boolean,
+    options?: { preventWindupInterrupt?: boolean },
   ): void {
     if (!this.isAlive()) return;
 
@@ -472,10 +473,14 @@ export class S01MonsterEntity implements CombatTarget {
     this.forceReturnUntilHome = false;
     this.lostSightSec = 0;
 
-    // 已取消怪物失衡状态
+    // 已取消怪物失衡状态；不可打断前摇的技能（如突刺）绝不打断攻击前摇
     if (this.aiState !== 'Stagger') {
       if (this.aiState === 'Attack') {
-        if (this.tuning.lightHitInterruptsAttack && this.attackSubPhase !== 'active') {
+        if (
+          this.tuning.lightHitInterruptsAttack &&
+          this.attackSubPhase !== 'active' &&
+          !options?.preventWindupInterrupt
+        ) {
           this.attackCooldownSec = Math.max(this.attackCooldownSec, this.tuning.attackCooldownSec);
           this.cancelActiveAttack();
           this.transitionTo('HitReact');

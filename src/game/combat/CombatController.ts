@@ -189,12 +189,12 @@ export class CombatController {
     this.heroMaxHp = nextMaxHp;
     this.heroAttack = Math.max(1, Math.round(stats.attack));
     this.heroDefense = Math.max(0, Math.round(stats.defense));
-    this.heroCritRate = Math.max(0, Math.min(0.85, stats.critRate));
+    this.heroCritRate = Math.max(0, Math.min(0.9, stats.critRate));
     if (typeof stats.outgoingDamageMultiplier === 'number' && Number.isFinite(stats.outgoingDamageMultiplier)) {
       this.heroOutgoingDamageMultiplier = Math.max(0.1, stats.outgoingDamageMultiplier);
     }
     if (typeof stats.incomingDamageReduction === 'number' && Number.isFinite(stats.incomingDamageReduction)) {
-      this.heroIncomingDamageReduction = Math.max(0, Math.min(0.95, stats.incomingDamageReduction));
+      this.heroIncomingDamageReduction = Math.max(0, Math.min(1.0, stats.incomingDamageReduction));
     }
     if (typeof stats.blockDamageReduction === 'number' && Number.isFinite(stats.blockDamageReduction)) {
       this.shieldCombat.setBlockDamageReduction(stats.blockDamageReduction);
@@ -876,7 +876,8 @@ export class CombatController {
       });
 
       const knockback = spec.kind === 'crit_finisher' ? 1.25 : 0.78;
-      cand.target.applyDamage(dmg, heroPos, knockback, true);
+      const preventWindupInterrupt = spec.skillId === 'skill_azure_thrust';
+      cand.target.applyDamage(dmg, heroPos, knockback, true, { preventWindupInterrupt });
       this.totalHitsLanded += 1;
       totalDamage += dmg.finalDamage;
       if (isCrit) critCount += 1;
@@ -1031,9 +1032,12 @@ export class CombatController {
     });
 
     const hasFortitude = this.heroIncomingDamageReduction > 0.001;
+    const isFullDamageImmune = this.heroIncomingDamageReduction >= 0.9999;
     const finalDamage =
       baseDmg.finalDamage > 0 && hasFortitude
-        ? Math.max(1, Math.round(baseDmg.finalDamage * (1 - this.heroIncomingDamageReduction)))
+        ? isFullDamageImmune
+          ? 0
+          : Math.max(1, Math.round(baseDmg.finalDamage * (1 - this.heroIncomingDamageReduction)))
         : baseDmg.finalDamage;
     const dmg = {
       ...baseDmg,

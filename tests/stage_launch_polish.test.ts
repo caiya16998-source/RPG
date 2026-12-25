@@ -80,13 +80,13 @@ describe('Launch Polish 11项核心验收回归测试', () => {
     }
   });
 
-  it('4. 技能 2 突刺冷却 20 秒且初始眩晕 1.5 秒（每级 +0.1 秒），技能 3 坚毅为 50% 减伤且每级减少 3 秒冷却', () => {
+  it('4. 技能 2 突刺冷却 20 秒且无眩晕效果，技能 3 坚毅为 50% 减伤且每级减少 3 秒冷却', () => {
     const thrust = HERO_SKILLS.find((s) => s.id === 'skill_azure_thrust')!;
     const fortitude = HERO_SKILLS.find((s) => s.id === 'skill_fortitude')!;
     expect(thrust.name).toBe('突刺');
     expect(thrust.cooldownSec).toBe(20);
-    expect(thrust.baseStunSec).toBeCloseTo(1.5, 4);
-    expect(thrust.stunSecPerRank).toBeCloseTo(0.1, 4);
+    expect(thrust.baseStunSec ?? 0).toBe(0);
+    expect(thrust.stunSecPerRank ?? 0).toBe(0);
     expect(fortitude.buffValue).toBeCloseTo(0.5, 4);
     expect(fortitude.cooldownReductionPerRankSec).toBe(3);
   });

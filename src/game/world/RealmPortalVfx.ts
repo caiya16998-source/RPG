@@ -19,6 +19,7 @@ export interface RealmPortalConfig {
   readonly nextRealmId: RealmId;
   readonly nextRealmName: string;
   readonly position: { readonly x: number; readonly y: number; readonly z: number };
+  readonly isVictoryPortal?: boolean;
 }
 
 export interface RealmPortalSnapshot {
@@ -29,10 +30,19 @@ export interface RealmPortalSnapshot {
   readonly distanceMeters: number;
   readonly promptOpen: boolean;
   readonly position: { readonly x: number; readonly y: number; readonly z: number };
+  readonly isVictoryPortal?: boolean;
 }
 
 const COMBAT_REALM_PORTAL_MAP: Partial<
-  Record<RealmId, { nextRealmId: RealmId; rawPos: { x: number; y: number; z: number } }>
+  Record<
+    RealmId,
+    {
+      nextRealmId: RealmId;
+      rawPos: { x: number; y: number; z: number };
+      isVictoryPortal?: boolean;
+      overrideNextRealmName?: string;
+    }
+  >
 > = {
   lake_secret: {
     nextRealmId: 'whisper_meadow',
@@ -70,6 +80,12 @@ const COMBAT_REALM_PORTAL_MAP: Partial<
     nextRealmId: 'cloud_terrace',
     rawPos: SKY_REALM_LAYOUT.portalPosition,
   },
+  cloud_terrace: {
+    nextRealmId: 'lake_secret',
+    rawPos: { x: 0, y: 28.0, z: -146.5 },
+    isVictoryPortal: true,
+    overrideNextRealmName: '星空轮回门 · 下一周目',
+  },
 };
 
 export function resolveRealmPortalConfig(
@@ -84,8 +100,9 @@ export function resolveRealmPortalConfig(
   return {
     realmId,
     nextRealmId: entry.nextRealmId,
-    nextRealmName: nextRealm?.name ?? '下一秘境',
+    nextRealmName: entry.overrideNextRealmName ?? nextRealm?.name ?? '下一秘境',
     position: { x: entry.rawPos.x, y, z: entry.rawPos.z },
+    ...(entry.isVictoryPortal ? { isVictoryPortal: true } : {}),
   };
 }
 
@@ -195,8 +212,15 @@ export class RealmPortalVfx {
     this.runeRingMesh.visible = active;
     this.beaconMesh.visible = active;
     if (active) {
-      this.archMat.color.setHex(0x38bdf8);
-      this.archMat.emissive.setHex(0x0ea5e9);
+      if (this.config.isVictoryPortal) {
+        this.archMat.color.setHex(0xfbbf24);
+        this.archMat.emissive.setHex(0xf59e0b);
+        this.vortexMat.color.setHex(0xfde047);
+        this.beaconMat.color.setHex(0xfef08a);
+      } else {
+        this.archMat.color.setHex(0x38bdf8);
+        this.archMat.emissive.setHex(0x0ea5e9);
+      }
       this.archMat.emissiveIntensity = 1.35;
       this.vortexMat.opacity = 0.52;
       this.runeMat.opacity = 0.72;
@@ -270,6 +294,7 @@ export class RealmPortalVfx {
       distanceMeters: Number(this.lastDistance.toFixed(1)),
       promptOpen: this.promptOpen,
       position: { ...this.config.position },
+      ...(this.config.isVictoryPortal ? { isVictoryPortal: true } : {}),
     };
   }
 

@@ -14,8 +14,34 @@ import {
   LATE_REALM_BOSS_CONFIGS,
   type LateRealmId,
 } from '../../data/s06_09Enemies.data.ts';
+import { S10_FINAL_BOSS_ID, S10_FINAL_BOSS_NAME } from '../../data/s10Enemies.data.ts';
 import { ICE_CROWN_FORTRESS_CONFIG } from '../../data/sceneViewTypes.ts';
 import type { QualityTier, RealmConfig, RealmId } from '../../data/types.ts';
+
+const REALM_BOSS_META: Record<RealmId, { readonly bossId: string; readonly bossName: string }> = {
+  lake_secret: { bossId: 'deep_lake_croc', bossName: '深湖巨鳄' },
+  whisper_meadow: { bossId: 'waterfall_water_wyrm', bossName: '瀑灵水蛟' },
+  crystal_grove: { bossId: 'ancient_treant_guardian', bossName: '古松守卫' },
+  amber_canyon: { bossId: 'amber_rock_drake', bossName: '琥珀岩龙' },
+  frost_mirror: { bossId: 'glacier_yeti_lord', bossName: '冰川巨灵王' },
+  moonlit_marsh: {
+    bossId: LATE_REALM_BOSS_CONFIGS.moonlit_marsh.id,
+    bossName: LATE_REALM_BOSS_CONFIGS.moonlit_marsh.name,
+  },
+  coral_coast: {
+    bossId: LATE_REALM_BOSS_CONFIGS.coral_coast.id,
+    bossName: LATE_REALM_BOSS_CONFIGS.coral_coast.name,
+  },
+  starlight_ruins: {
+    bossId: LATE_REALM_BOSS_CONFIGS.starlight_ruins.id,
+    bossName: LATE_REALM_BOSS_CONFIGS.starlight_ruins.name,
+  },
+  sky_realm: {
+    bossId: LATE_REALM_BOSS_CONFIGS.sky_realm.id,
+    bossName: LATE_REALM_BOSS_CONFIGS.sky_realm.name,
+  },
+  cloud_terrace: { bossId: S10_FINAL_BOSS_ID, bossName: S10_FINAL_BOSS_NAME },
+};
 import { BossDynamicBounds } from '../../game/camera/BossDynamicBounds.ts';
 import { CameraCollision } from '../../game/camera/CameraCollision.ts';
 import { ThirdPersonCamera } from '../../game/camera/ThirdPersonCamera.ts';
@@ -29,6 +55,10 @@ import {
   findNearestCheckpoint,
   type ResolvedRespawnPoint,
 } from '../../game/world/RealmCheckpoints.ts';
+import {
+  BossLootChestVfx,
+  type BossLootChestSnapshot,
+} from '../../game/world/BossLootChestVfx.ts';
 import {
   RealmPortalVfx,
   resolveRealmPortalConfig,
@@ -69,7 +99,11 @@ import type { PlayerModelHandle } from '../../game/player/PlayerModel.ts';
 import { DODGE_MOBILITY_CONFIG } from '../../game/player/PlayerMovement.ts';
 import type { PlayerRuntimeSnapshot } from '../../game/player/types.ts';
 import { HeroProfileStore } from '../../game/rpg/HeroProfileStore.ts';
-import type { HeroProfileSnapshot, SkillId } from '../../game/rpg/HeroProfileTypes.ts';
+import type {
+  HeroProfileSnapshot,
+  PendingBossLootChest,
+  SkillId,
+} from '../../game/rpg/HeroProfileTypes.ts';
 import { LocalSaveManager } from '../../game/save/LocalSaveManager.ts';
 import type { AssetManager, ReleaseScopeStats } from '../AssetManager.ts';
 import type { AudioVolumeSettings } from '../audio/AudioBusSystem.ts';
@@ -176,10 +210,17 @@ export interface WorldRuntimeTelemetry {
   rpg: HeroProfileSnapshot;
   remainingEnemyHints: readonly RemainingEnemyHint[];
   portal: RealmPortalSnapshot | null;
+  bossLootChests: readonly BossLootChestSnapshot[];
+  activeBossLootChest: {
+    readonly chest: PendingBossLootChest;
+    readonly snapshot: BossLootChestSnapshot;
+  } | null;
   finisherCinematic: FinisherCinematicSnapshot | null;
   heroDeath: HeroDeathPromptSnapshot | null;
   skyTempleProgress: SkyTempleStageProgressSnapshot | null;
   campaignVictoryPending: boolean;
+  bossRespawnRemainingSec: number;
+  bossRespawnBossName: string | null;
   temporaryAssets: readonly TemporaryAssetRecord[];
   lastDisposeReport: {
     scene: SceneDisposeStats;
@@ -225,6 +266,7 @@ export class SceneLifecycle {
   private combatController: CombatController | null = null;
   private heroBuffVfx: HeroBuffVfx | null = null;
   private realmPortalVfx: RealmPortalVfx | null = null;
+  private bossLootChests: BossLootChestVfx[] = [];
   private enemyManager: EnemyManager | null = null;
   private bossManager: BossManager | null = null;
   private s02EnemyManager: S02EnemyManager | null = null;
@@ -246,6 +288,9 @@ export class SceneLifecycle {
   } | null = null;
   private awakeningCameraTimerSec = 0;
   private resettingEnemies = false;
+  private bossRespawnInFlight = false;
+  private bossRespawnCheckAccumSec = 0;
+  private lastBossRespawnSec = -1;
   private dummyCount = 0;
   private cachedTempAssets: readonly TemporaryAssetRecord[] = [];
   private loadSeq = 0;
@@ -625,15 +670,24 @@ export class SceneLifecycle {
       extraTempAssets.push(...mounted);
     }
 
-    // 在每关 BOSS 战场地附近挂载传送门；若本关 BOSS 已被击败则立刻激活
+    // 在每关 BOSS 战场地附近挂载传送门；只要本关首领曾被首通击败，传送门永久保持激活（即使 5 分钟后首领重新刷新）
     const portalCfg = resolveRealmPortalConfig(canonicalRealmId, this.collisionWorld);
     if (portalCfg) {
       const portalVfx = new RealmPortalVfx(portalCfg);
       const bossSnap = this.getActiveBossManager()?.getSnapshot() ?? null;
-      portalVfx.setActivated(Boolean(bossSnap?.permanentlyDefeated));
+      const realmBossMeta = REALM_BOSS_META[canonicalRealmId];
+      const isBossAlreadyDefeated = Boolean(
+        this.saveManager.isBossDefeated(canonicalRealmId, realmBossMeta.bossId) ||
+          bossSnap?.permanentlyDefeated ||
+          this.skyTempleCombatManager?.isBossPermanentlyDefeated(),
+      );
+      portalVfx.setActivated(isBossAlreadyDefeated);
       this.realmPortalVfx = portalVfx;
       this.sceneManager.addToLayer('props', portalVfx.root);
     }
+
+    // 恢复本场景尚未拾取的首领战利品宝箱（跨场景切换或刷新后绝不丢失掉落）
+    this.syncPendingBossLootChestsForRealm(canonicalRealmId);
 
     this.cachedTempAssets = [
       ...this.activeRealm.temporaryAssets,
@@ -792,6 +846,62 @@ export class SceneLifecycle {
   dismissPortalPrompt(): void {
     this.realmPortalVfx?.dismissPrompt();
     this.emitTelemetry();
+  }
+
+  openBossLootChestPrompt(chestId: string): void {
+    let opened = false;
+    for (const chest of this.bossLootChests) {
+      if (chest.record.chestId === chestId) {
+        chest.openPromptManually();
+        opened = true;
+      } else if (chest.getSnapshot().promptOpen) {
+        chest.dismissPrompt();
+      }
+    }
+    if (opened) {
+      this.emitTelemetry();
+    }
+  }
+
+  dismissBossLootChestPrompt(chestId?: string): void {
+    let changed = false;
+    for (const chest of this.bossLootChests) {
+      if (!chestId || chest.record.chestId === chestId) {
+        if (chest.getSnapshot().promptOpen) {
+          chest.dismissPrompt();
+          changed = true;
+        }
+      }
+    }
+    if (changed) {
+      this.emitTelemetry();
+    }
+  }
+
+  claimBossLootChest(chestId: string, autoEquip = false): boolean {
+    const result = this.heroProfile.claimBossLootChest(chestId, { autoEquip });
+    if (!result.ok) {
+      if (result.reason) {
+        this.combatController?.notifyEventMessage(result.reason);
+      }
+      this.emitTelemetry();
+      return false;
+    }
+
+    const idx = this.bossLootChests.findIndex((c) => c.record.chestId === chestId);
+    if (idx >= 0) {
+      const [vfx] = this.bossLootChests.splice(idx, 1);
+      vfx.root.parent?.remove(vfx.root);
+      vfx.dispose();
+    }
+
+    this.combatController?.notifyEventMessage(
+      result.equippedItemIds.length > 0
+        ? `已开启首领宝箱并自动穿戴 ${result.equippedItemIds.length} 件装备！`
+        : `已拾取首领宝箱内 ${result.claimedItems.length} 件装备并收入背包！`,
+    );
+    this.emitTelemetry();
+    return true;
   }
 
   /**
@@ -1157,6 +1267,7 @@ export class SceneLifecycle {
   dismissCampaignVictory(): void {
     if (!this.campaignVictoryPending) return;
     this.campaignVictoryPending = false;
+    this.realmPortalVfx?.dismissPrompt();
     this.emitTelemetry();
   }
 
@@ -1198,6 +1309,15 @@ export class SceneLifecycle {
       rpg: this.heroProfile.getSnapshot(),
       remainingEnemyHints,
       portal: this.realmPortalVfx ? this.realmPortalVfx.getSnapshot() : null,
+      bossLootChests: this.bossLootChests.map((c) => c.getSnapshot()),
+      activeBossLootChest: (() => {
+        const opened = this.bossLootChests.find((c) => c.getSnapshot().promptOpen);
+        if (!opened) return null;
+        return {
+          chest: opened.record,
+          snapshot: opened.getSnapshot(),
+        };
+      })(),
       finisherCinematic,
       heroDeath: this.heroDeathState?.active
         ? {
@@ -1208,6 +1328,17 @@ export class SceneLifecycle {
         : null,
       skyTempleProgress: this.skyTempleCombatManager?.getStageProgress() ?? null,
       campaignVictoryPending: this.campaignVictoryPending,
+      ...(() => {
+        if (!this.activeRealm) {
+          return { bossRespawnRemainingSec: 0, bossRespawnBossName: null };
+        }
+        const cid = this.resolveCanonicalRealmId(this.activeRealm.realmConfig);
+        const remMs = this.saveManager.getBossRespawnRemainingMs(cid);
+        return {
+          bossRespawnRemainingSec: remMs > 0 ? Math.ceil(remMs / 1000) : 0,
+          bossRespawnBossName: remMs > 0 ? REALM_BOSS_META[cid].bossName : null,
+        };
+      })(),
       temporaryAssets: this.cachedTempAssets,
       lastDisposeReport: this.lastDisposeReport,
     };
@@ -1259,6 +1390,9 @@ export class SceneLifecycle {
 
     const realmId = this.activeRealm?.realmConfig.id ?? 'lake_secret';
     this.awakeningCameraTimerSec = 0;
+    this.bossRespawnInFlight = false;
+    this.bossRespawnCheckAccumSec = 0;
+    this.lastBossRespawnSec = -1;
     this.activeChargeSkill = null;
     this.activeFinisherCinematic = null;
     this.heroDeathState = null;
@@ -1266,6 +1400,11 @@ export class SceneLifecycle {
     this.heroBuffVfx = null;
     this.realmPortalVfx?.dispose();
     this.realmPortalVfx = null;
+    for (const chest of this.bossLootChests) {
+      chest.root.parent?.remove(chest.root);
+      chest.dispose();
+    }
+    this.bossLootChests = [];
     this.lastShadowFocus.x = NaN;
     this.lastShadowFocus.y = NaN;
     this.lastShadowFocus.z = NaN;
@@ -1630,9 +1769,35 @@ export class SceneLifecycle {
     if (this.realmPortalVfx) {
       const portalTick = this.realmPortalVfx.update(dtSec, elapsedSec, this.explorerPos);
       if (portalTick.promptJustOpened) {
+        if (this.realmPortalVfx.config.isVictoryPortal) {
+          this.campaignVictoryPending = true;
+        }
         this.emitTelemetry();
       }
     }
+
+    // 4.25 驱动首领战利品宝箱特效与靠近触碰检测
+    if (this.bossLootChests.length > 0) {
+      let chestPromptOpenedId: string | null = null;
+      for (let i = 0; i < this.bossLootChests.length; i += 1) {
+        const chest = this.bossLootChests[i];
+        const tick = chest.update(dtSec, elapsedSec, this.explorerPos);
+        if (tick.promptJustOpened) {
+          chestPromptOpenedId = chest.record.chestId;
+        }
+      }
+      if (chestPromptOpenedId) {
+        for (const chest of this.bossLootChests) {
+          if (chest.record.chestId !== chestPromptOpenedId && chest.getSnapshot().promptOpen) {
+            chest.dismissPrompt();
+          }
+        }
+        this.emitTelemetry();
+      }
+    }
+
+    // 4.28 首领 5 分钟重生倒计时巡检与到期自动刷新
+    this.tickBossRespawn(dtSec);
 
     // 登场短暂镜头演出倒计时结束自动平滑回归主角第三人称跟随（绝不强制锁死操作）
     if (this.awakeningCameraTimerSec > 0) {
@@ -2129,7 +2294,7 @@ export class SceneLifecycle {
       onFinalBossDefeated: (bossId, bossName) => {
         this.handleBossDefeatedReward('cloud_terrace', bossId, bossName);
         this.heroProfile.recordCampaignClear();
-        this.campaignVictoryPending = true;
+        // 通关 S10 后不直接弹窗，而是激活第三平台北侧终章传送门，玩家步入传送门后弹出恭喜通关与开启下一周目弹窗
         this.emitTelemetry();
       },
     });
@@ -2817,21 +2982,440 @@ export class SceneLifecycle {
     this.emitTelemetry();
   }
 
+  private mountBossLootChest(record: PendingBossLootChest): void {
+    if (this.bossLootChests.some((c) => c.record.chestId === record.chestId)) {
+      return;
+    }
+    const vfx = new BossLootChestVfx(record);
+    this.bossLootChests.push(vfx);
+    this.sceneManager.addToLayer('props', vfx.root);
+  }
+
+  private syncPendingBossLootChestsForRealm(realmId: RealmId): void {
+    const pending = this.heroProfile.getPendingBossChests(realmId);
+    for (const record of pending) {
+      const ground = this.collisionWorld.sampleGround(
+        record.position.x,
+        record.position.z,
+        record.position.y + 1.5,
+      );
+      const resolvedRecord: PendingBossLootChest =
+        ground.surfaceType !== 'deep_water' && Number.isFinite(ground.height)
+          ? {
+              ...record,
+              position: {
+                x: record.position.x,
+                y: Number(ground.height.toFixed(2)),
+                z: record.position.z,
+              },
+            }
+          : record;
+      this.mountBossLootChest(resolvedRecord);
+    }
+  }
+
+  private resolveBossLootChestPosition(): { x: number; y: number; z: number } {
+    const boss =
+      this.getActiveBossManager()?.getBoss() ??
+      this.skyTempleCombatManager?.getBoss() ??
+      null;
+    const rawBossPos = boss?.position ?? null;
+    const playerX = this.explorerPos.x;
+    const playerY = this.explorerPos.y;
+    const playerZ = this.explorerPos.z;
+
+    let candX = rawBossPos && Number.isFinite(rawBossPos.x) ? rawBossPos.x : playerX;
+    let candZ = rawBossPos && Number.isFinite(rawBossPos.z) ? rawBossPos.z : playerZ;
+    const refY = rawBossPos && Number.isFinite(rawBossPos.y) ? rawBossPos.y : playerY;
+
+    // 若宝箱与主角水平距离过近（< 2.85m），优先沿首领方向顺延至 3.0m 外，避免击杀瞬间立刻弹出阻塞界面，让玩家亲眼看到宝箱坠落再靠近触碰
+    const dx = candX - playerX;
+    const dz = candZ - playerZ;
+    const horizDist = Math.hypot(dx, dz);
+    if (horizDist < 2.85) {
+      const dirX = horizDist > 0.05 ? dx / horizDist : Math.sin(this.explorerYaw);
+      const dirZ = horizDist > 0.05 ? dz / horizDist : Math.cos(this.explorerYaw);
+      const nudgedX = playerX + dirX * 3.1;
+      const nudgedZ = playerZ + dirZ * 3.1;
+      const nudgedGround = this.collisionWorld.sampleGround(nudgedX, nudgedZ, playerY + 1.5);
+      if (
+        nudgedGround.surfaceType !== 'deep_water' &&
+        nudgedGround.walkable &&
+        Math.abs(nudgedGround.height - playerY) <= 2.8
+      ) {
+        candX = nudgedX;
+        candZ = nudgedZ;
+      }
+    }
+
+    // 若目标点在深水区（如深湖巨鳄 / 瀑灵水蛟在水边被击杀），向主角陆地方向逐级回拉确保 100% 可达
+    let sampled = this.collisionWorld.sampleGround(candX, candZ, refY + 1.5);
+    if (sampled.surfaceType === 'deep_water' || !sampled.walkable) {
+      for (const ratio of [0.35, 0.65, 0.85, 1.0]) {
+        const tryX = candX + (playerX - candX) * ratio;
+        const tryZ = candZ + (playerZ - candZ) * ratio;
+        const g = this.collisionWorld.sampleGround(tryX, tryZ, playerY + 1.5);
+        if (g.surfaceType !== 'deep_water' && g.walkable) {
+          candX = tryX;
+          candZ = tryZ;
+          sampled = g;
+          break;
+        }
+      }
+    }
+
+    const finalY =
+      sampled.surfaceType !== 'deep_water' && Number.isFinite(sampled.height)
+        ? sampled.height
+        : playerY;
+    return {
+      x: Number(candX.toFixed(2)),
+      y: Number(finalY.toFixed(2)),
+      z: Number(candZ.toFixed(2)),
+    };
+  }
+
   private handleBossDefeatedReward(realmId: RealmId, bossId: string, bossTitle: string): void {
-    this.heroProfile.settleKillReward({
+    const chestPos = this.resolveBossLootChestPosition();
+    const receipt = this.heroProfile.settleKillReward({
       entityId: bossId,
       speciesOrBossId: bossId,
       realmId,
       entityName: bossTitle,
       tier: 'boss',
+      deferDropsToChest: true,
+      chestPosition: chestPos,
+      allowRepeatBossKill: true,
     });
+    // 启动/重置 5 分钟首领刷新倒计时
+    this.saveManager.scheduleBossRespawn(realmId);
+    this.lastBossRespawnSec = -1;
+
+    if (receipt.lootChest) {
+      this.mountBossLootChest(receipt.lootChest);
+    }
     if (this.realmPortalVfx && this.realmPortalVfx.config.realmId === realmId) {
       this.realmPortalVfx.setActivated(true);
-      this.combatController?.notifyEventMessage(
-        `首领已击败！传送门已激活，前往传送门可进入「${this.realmPortalVfx.config.nextRealmName}」！`,
-      );
+      const chestHint = receipt.lootChest
+        ? '金色战利品宝箱已出现（含 4 件随机装备），靠近触碰即可拾取；'
+        : '';
+      if (receipt.isRepeatBossKill) {
+        this.combatController?.notifyEventMessage(
+          `再次击败「${bossTitle}」！获得 +${receipt.goldGained} 金币，${chestHint}5 分钟后首领将再次刷新。`,
+        );
+      } else {
+        this.combatController?.notifyEventMessage(
+          this.realmPortalVfx.config.isVictoryPortal
+            ? `星穹神殿圣主已被彻底击败！${chestHint}北侧终章传送门已激活，步入传送门即可完成通关并开启下一周目（5 分钟后圣主可再次刷新挑战）！`
+            : `首领已击败！${chestHint}传送门已激活，前往传送门可进入「${this.realmPortalVfx.config.nextRealmName}」（5 分钟后首领可再次刷新挑战）！`,
+        );
+      }
     }
     this.emitTelemetry();
+  }
+
+  private tickBossRespawn(dtSec: number): void {
+    if (
+      !this.activeRealm ||
+      this.state !== 'running' ||
+      this.bossRespawnInFlight ||
+      this.heroDeathState?.active
+    ) {
+      return;
+    }
+    this.bossRespawnCheckAccumSec += dtSec;
+    if (this.bossRespawnCheckAccumSec < 0.25) return;
+    this.bossRespawnCheckAccumSec = 0;
+
+    const canonicalRealmId = this.resolveCanonicalRealmId(this.activeRealm.realmConfig);
+    const respawnAt = this.saveManager.getBossRespawnAt(canonicalRealmId);
+    if (respawnAt === null) {
+      if (this.lastBossRespawnSec > 0) {
+        this.lastBossRespawnSec = 0;
+        this.emitTelemetry();
+      }
+      return;
+    }
+
+    const remainingMs = this.saveManager.getBossRespawnRemainingMs(canonicalRealmId);
+    if (remainingMs > 0) {
+      const sec = Math.ceil(remainingMs / 1000);
+      if (sec !== this.lastBossRespawnSec) {
+        this.lastBossRespawnSec = sec;
+        this.emitTelemetry();
+      }
+      return;
+    }
+
+    // 5 分钟计时到期：立即清除冷却并重生本境首领
+    this.lastBossRespawnSec = 0;
+    this.saveManager.clearBossRespawn(canonicalRealmId);
+    void this.respawnActiveRealmBoss(canonicalRealmId);
+  }
+
+  private async respawnActiveRealmBoss(realmId: RealmId): Promise<void> {
+    if (
+      this.bossRespawnInFlight ||
+      (this.state as LifecycleState) === 'disposed' ||
+      !this.combatController ||
+      !this.activeRealm
+    ) {
+      return;
+    }
+    const seq = this.loadSeq;
+    const qualityInfo = this.qualityManager.getInfo();
+    const bossMeta = REALM_BOSS_META[realmId];
+    this.bossRespawnInFlight = true;
+    try {
+      if (realmId === 'cloud_terrace') {
+        if (this.skyTempleCombatManager) {
+          this.skyTempleCombatManager.resetForBossRespawn();
+          this.combatController.notifyEventMessage(
+            `「${bossMeta.bossName}」已重新苏醒！前往第一平台可再次挑战三阶圣主并赢取 4 件装备宝箱。`,
+          );
+        }
+        return;
+      }
+
+      if (realmId === 'lake_secret' && this.enemyManager) {
+        const prevRoot = this.bossManager?.getRenderRoot();
+        prevRoot?.parent?.remove(prevRoot);
+        this.bossManager?.dispose();
+        this.bossManager = null;
+
+        const [{ BossManager }, { DEEP_LAKE_CROC_CONFIG }] = await Promise.all([
+          import('../../game/boss/BossManager.ts'),
+          import('../../game/boss/BossTypes.ts'),
+        ]);
+        if ((this.state as LifecycleState) === 'disposed' || seq !== this.loadSeq || !this.combatController || !this.enemyManager) {
+          return;
+        }
+        const bossManager = new BossManager('lake_secret');
+        await bossManager.initialize({
+          realmId: 'lake_secret',
+          collisionWorld: this.collisionWorld,
+          combatController: this.combatController,
+          enemyManager: this.enemyManager,
+          assetManager: this.assetManager,
+          saveManager: this.saveManager,
+          qualityInfo,
+          onAwakeningStarted: () => {
+            this.awakeningCameraTimerSec = DEEP_LAKE_CROC_CONFIG.awakeningDurationSec;
+            this.emitTelemetry();
+          },
+          onAwakeningCompleted: () => {
+            this.awakeningCameraTimerSec = 0;
+            this.emitTelemetry();
+          },
+          onBossDefeated: () => {
+            this.handleBossDefeatedReward('lake_secret', 'deep_lake_croc', '深湖巨鳄');
+          },
+        });
+        if ((this.state as LifecycleState) === 'disposed' || seq !== this.loadSeq) {
+          bossManager.dispose();
+          return;
+        }
+        this.bossManager = bossManager;
+        const root = bossManager.getRenderRoot();
+        if (root) this.sceneManager.addToLayer('props', root);
+        this.combatController.notifyEventMessage(
+          `「${bossMeta.bossName}」已重新苏醒！可再次击败并开启 4 件装备战利品宝箱。`,
+        );
+        return;
+      }
+
+      if (realmId === 'whisper_meadow' && this.s02EnemyManager) {
+        const prevRoot = this.s02BossManager?.getRenderRoot();
+        prevRoot?.parent?.remove(prevRoot);
+        this.s02BossManager?.dispose();
+        this.s02BossManager = null;
+
+        const [{ S02BossManager }] = await Promise.all([
+          import('../../game/boss/S02BossManager.ts'),
+        ]);
+        if ((this.state as LifecycleState) === 'disposed' || seq !== this.loadSeq || !this.combatController || !this.s02EnemyManager) {
+          return;
+        }
+        const bossManager = new S02BossManager('whisper_meadow');
+        await bossManager.initialize({
+          realmId: 'whisper_meadow',
+          collisionWorld: this.collisionWorld,
+          combatController: this.combatController,
+          enemyManager: this.s02EnemyManager,
+          assetManager: this.assetManager,
+          saveManager: this.saveManager,
+          qualityInfo,
+          onBossDefeated: () => {
+            this.handleBossDefeatedReward('whisper_meadow', 'waterfall_water_wyrm', '瀑灵水蛟');
+          },
+        });
+        if ((this.state as LifecycleState) === 'disposed' || seq !== this.loadSeq) {
+          bossManager.dispose();
+          return;
+        }
+        this.s02BossManager = bossManager;
+        const root = bossManager.getRenderRoot();
+        if (root) this.sceneManager.addToLayer('props', root);
+        this.combatController.notifyEventMessage(
+          `「${bossMeta.bossName}」已重新苏醒！可再次击败并开启 4 件装备战利品宝箱。`,
+        );
+        return;
+      }
+
+      if (realmId === 'crystal_grove' && this.s03EnemyManager) {
+        const prevRoot = this.s03BossManager?.getRenderRoot();
+        prevRoot?.parent?.remove(prevRoot);
+        this.s03BossManager?.dispose();
+        this.s03BossManager = null;
+
+        const [{ S03BossManager }] = await Promise.all([
+          import('../../game/boss/S03BossManager.ts'),
+        ]);
+        if ((this.state as LifecycleState) === 'disposed' || seq !== this.loadSeq || !this.combatController || !this.s03EnemyManager) {
+          return;
+        }
+        const bossManager = new S03BossManager('crystal_grove');
+        await bossManager.initialize({
+          realmId: 'crystal_grove',
+          collisionWorld: this.collisionWorld,
+          combatController: this.combatController,
+          enemyManager: this.s03EnemyManager,
+          assetManager: this.assetManager,
+          saveManager: this.saveManager,
+          qualityInfo,
+          onBossDefeated: () => {
+            this.handleBossDefeatedReward('crystal_grove', 'ancient_treant_guardian', '古松守卫');
+          },
+        });
+        if ((this.state as LifecycleState) === 'disposed' || seq !== this.loadSeq) {
+          bossManager.dispose();
+          return;
+        }
+        this.s03BossManager = bossManager;
+        const root = bossManager.getRenderRoot();
+        if (root) this.sceneManager.addToLayer('props', root);
+        this.combatController.notifyEventMessage(
+          `「${bossMeta.bossName}」已重新苏醒！可再次击败并开启 4 件装备战利品宝箱。`,
+        );
+        return;
+      }
+
+      if (realmId === 'amber_canyon' && this.s04EnemyManager) {
+        const prevRoot = this.s04BossManager?.getRenderRoot();
+        prevRoot?.parent?.remove(prevRoot);
+        this.s04BossManager?.dispose();
+        this.s04BossManager = null;
+
+        const [{ S04BossManager }] = await Promise.all([
+          import('../../game/boss/S04BossManager.ts'),
+        ]);
+        if ((this.state as LifecycleState) === 'disposed' || seq !== this.loadSeq || !this.combatController || !this.s04EnemyManager) {
+          return;
+        }
+        const bossManager = new S04BossManager('amber_canyon');
+        await bossManager.initialize({
+          realmId: 'amber_canyon',
+          collisionWorld: this.collisionWorld,
+          combatController: this.combatController,
+          enemyManager: this.s04EnemyManager,
+          assetManager: this.assetManager,
+          saveManager: this.saveManager,
+          qualityInfo,
+          onBossDefeated: () => {
+            this.handleBossDefeatedReward('amber_canyon', 'amber_rock_drake', '琥珀岩龙');
+          },
+        });
+        if ((this.state as LifecycleState) === 'disposed' || seq !== this.loadSeq) {
+          bossManager.dispose();
+          return;
+        }
+        this.s04BossManager = bossManager;
+        const root = bossManager.getRenderRoot();
+        if (root) this.sceneManager.addToLayer('props', root);
+        this.combatController.notifyEventMessage(
+          `「${bossMeta.bossName}」已重新苏醒！可再次击败并开启 4 件装备战利品宝箱。`,
+        );
+        return;
+      }
+
+      if (realmId === 'frost_mirror' && this.s05EnemyManager) {
+        const prevRoot = this.s05BossManager?.getRenderRoot();
+        prevRoot?.parent?.remove(prevRoot);
+        this.s05BossManager?.dispose();
+        this.s05BossManager = null;
+
+        const [{ S05BossManager }] = await Promise.all([
+          import('../../game/boss/S05BossManager.ts'),
+        ]);
+        if ((this.state as LifecycleState) === 'disposed' || seq !== this.loadSeq || !this.combatController || !this.s05EnemyManager) {
+          return;
+        }
+        const bossManager = new S05BossManager('frost_mirror');
+        await bossManager.initialize({
+          realmId: 'frost_mirror',
+          collisionWorld: this.collisionWorld,
+          combatController: this.combatController,
+          enemyManager: this.s05EnemyManager,
+          assetManager: this.assetManager,
+          saveManager: this.saveManager,
+          qualityInfo,
+          onBossDefeated: () => {
+            this.handleBossDefeatedReward('frost_mirror', 'glacier_yeti_lord', '冰川巨灵王');
+          },
+        });
+        if ((this.state as LifecycleState) === 'disposed' || seq !== this.loadSeq) {
+          bossManager.dispose();
+          return;
+        }
+        this.s05BossManager = bossManager;
+        const root = bossManager.getRenderRoot();
+        if (root) this.sceneManager.addToLayer('props', root);
+        this.combatController.notifyEventMessage(
+          `「${bossMeta.bossName}」已重新苏醒！可再次击败并开启 4 件装备战利品宝箱。`,
+        );
+        return;
+      }
+
+      if (isLateCombatRealm(realmId) && this.lateRealmEnemyManager) {
+        const prevRoot = this.lateRealmBossManager?.getRenderRoot();
+        prevRoot?.parent?.remove(prevRoot);
+        this.lateRealmBossManager?.dispose();
+        this.lateRealmBossManager = null;
+
+        const bossCfg = LATE_REALM_BOSS_CONFIGS[realmId];
+        const [{ LateRealmBossManager }] = await Promise.all([
+          import('../../game/boss/LateRealmBossManager.ts'),
+        ]);
+        if ((this.state as LifecycleState) === 'disposed' || seq !== this.loadSeq || !this.combatController || !this.lateRealmEnemyManager) {
+          return;
+        }
+        const bossManager = new LateRealmBossManager(realmId);
+        await bossManager.initialize({
+          realmId,
+          collisionWorld: this.collisionWorld,
+          combatController: this.combatController,
+          enemyManager: this.lateRealmEnemyManager,
+          saveManager: this.saveManager,
+          qualityInfo,
+          onBossDefeated: () => {
+            this.handleBossDefeatedReward(realmId, bossCfg.id, bossCfg.name);
+          },
+        });
+        if ((this.state as LifecycleState) === 'disposed' || seq !== this.loadSeq) {
+          bossManager.dispose();
+          return;
+        }
+        this.lateRealmBossManager = bossManager;
+        const root = bossManager.getRenderRoot();
+        if (root) this.sceneManager.addToLayer('props', root);
+        this.combatController.notifyEventMessage(
+          `「${bossMeta.bossName}」已重新苏醒！可再次击败并开启 4 件装备战利品宝箱。`,
+        );
+      }
+    } finally {
+      this.bossRespawnInFlight = false;
+      this.emitTelemetry();
+    }
   }
 
   private resetAllEnemiesAndBossesForHeroDefeat(): void {

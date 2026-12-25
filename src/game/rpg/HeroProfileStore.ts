@@ -6,16 +6,19 @@ import {
 } from '../../data/hero.data.ts';
 import {
   EQUIPMENT_BY_ID,
+  EQUIPMENT_UNIFIED_SELL_PRICE,
   LAKE_SHOP_ITEM_IDS,
   POTION_BY_ID,
   POTION_CATALOG,
   REALM_SHOP_ITEM_IDS,
+  rollBossRealmChestItemIds,
 } from '../../data/items.data.ts';
 import {
   getCycleDisplayLabel,
   getNgPlusMaxLevel,
   getNgPlusMultipliers,
   getNgPlusSkillMaxRankBonus,
+  GLOBAL_MAX_HERO_LEVEL,
   resolveEquipmentDefinition,
 } from '../../data/ngPlus.data.ts';
 import {
@@ -32,6 +35,7 @@ import type {
   HeroProfileSaveData,
   HeroProfileSnapshot,
   KillRewardReceipt,
+  PendingBossLootChest,
   RpgToastEvent,
   ShopCatalogView,
   SkillId,
@@ -73,6 +77,14 @@ export interface SimpleActionResult {
   readonly reason?: string;
 }
 
+export interface ClaimBossChestResult {
+  readonly ok: boolean;
+  readonly reason?: string;
+  readonly chestId: string;
+  readonly claimedItems: readonly EquipmentInstance[];
+  readonly equippedItemIds: readonly string[];
+}
+
 /**
  * 统一跨场景角色成长、技能、经济、装备与奖励核心管理器（HeroProfileStore）：
  * - 全 01–10 场景共享单一角色档案，跨场景切换完整继承等级、经验、生命、技能点、金币、背包与 6 槽装备；
@@ -104,6 +116,7 @@ export class HeroProfileStore {
   private xpCurveVersion: number = HERO_XP_CURVE_VERSION;
   private newGamePlusCycle = 0;
   private campaignClears = 0;
+  private pendingBossChests: PendingBossLootChest[] = [];
   private nextToastId = 1;
   private recentToasts: RpgToastEvent[] = [];
   private cachedSnapshot: HeroProfileSnapshot | null = null;
@@ -151,7 +164,10 @@ export class HeroProfileStore {
   }
 
   private getEffectiveMaxLevel(): number {
-    return Math.max(getNgPlusMaxLevel(this.newGamePlusCycle), this.level);
+    return Math.min(
+      GLOBAL_MAX_HERO_LEVEL,
+      Math.max(getNgPlusMaxLevel(this.newGamePlusCycle), this.level),
+    );
   }
 
   private getEffectiveSkillMaxRank(baseMaxRank: number, currentRank = 0): number {
@@ -211,7 +227,7 @@ export class HeroProfileStore {
       const baseBuffVal = sk.buffValue ?? 0;
       const buffValPerRank = sk.buffValuePerRank ?? 0;
       const capBuffValue = (rawVal: number) =>
-        sk.buffKind === 'damage_reduction' ? Math.min(0.9, rawVal) : rawVal;
+        sk.buffKind === 'damage_reduction' ? Math.min(1.0, rawVal) : rawVal;
       const buffValue =
         baseBuffVal > 0
           ? unlocked
@@ -320,7 +336,7 @@ export class HeroProfileStore {
       critGaugeMax: HERO_RULES.critGaugeMax,
       critHits: Math.min(
         HERO_RULES.critHitsToFull,
-        Math.floor(this.critGauge / HERO_RULES.critGainPerHit),
+        Math.floor((this.critGauge + 1e-4) / HERO_RULES.critGainPerHit),
       ),
       critHitsMax: HERO_RULES.critHitsToFull,
       skillPoints: this.skillPoints,
@@ -338,6 +354,11 @@ export class HeroProfileStore {
       totalBossKills: this.totalBossKills,
       newGamePlusCycle: this.newGamePlusCycle,
       campaignClears: this.campaignClears,
+      pendingBossChests: this.pendingBossChests.map((c) => ({
+        ...c,
+        items: c.items.map((i) => ({ ...i })),
+        position: { ...c.position },
+      })),
       recentToasts: this.recentToasts.map((t) => ({ ...t })),
     };
     this.cachedSnapshot = snap;
@@ -481,7 +502,11 @@ export class HeroProfileStore {
   addCritGauge(amount: number): number {
     if (amount <= 0) return this.critGauge;
     const prev = this.critGauge;
-    this.critGauge = Math.min(HERO_RULES.critGaugeMax, this.critGauge + amount);
+    const rawNext = this.critGauge + amount;
+    this.critGauge =
+      rawNext >= HERO_RULES.critGaugeMax - 0.05
+        ? HERO_RULES.critGaugeMax
+        : Math.min(HERO_RULES.critGaugeMax, rawNext);
     if (this.critGauge !== prev) {
       if (prev < HERO_RULES.critGaugeMax && this.critGauge >= HERO_RULES.critGaugeMax) {
         this.pushToast(
@@ -536,7 +561,7 @@ export class HeroProfileStore {
       sk.buffValue && sk.buffValue > 0 ? sk.buffValue + rankIdx * (sk.buffValuePerRank ?? 0) : 0;
     const buffValue =
       rawBuffValue > 0
-        ? Number((sk.buffKind === 'damage_reduction' ? Math.min(0.9, rawBuffValue) : rawBuffValue).toFixed(4))
+        ? Number((sk.buffKind === 'damage_reduction' ? Math.min(1.0, rawBuffValue) : rawBuffValue).toFixed(4))
         : 0;
     const buffDurationSec =
       sk.buffDurationSec && sk.buffDurationSec > 0
@@ -585,7 +610,7 @@ export class HeroProfileStore {
     if (sk.requiresFullCritGauge && this.critGauge < HERO_RULES.critGaugeMax) {
       const currentHits = Math.min(
         HERO_RULES.critHitsToFull,
-        Math.floor(this.critGauge / HERO_RULES.critGainPerHit),
+        Math.floor((this.critGauge + 1e-4) / HERO_RULES.critGainPerHit),
       );
       return {
         ok: false,
@@ -660,9 +685,16 @@ export class HeroProfileStore {
     entityName: string;
     tier: 'normal' | 'elite' | 'boss';
     rng?: () => number;
+    deferDropsToChest?: boolean;
+    allowRepeatBossKill?: boolean;
+    chestPosition?: { readonly x: number; readonly y: number; readonly z: number };
   }): KillRewardReceipt {
     const claimKey = `${params.realmId}:${params.entityId}`;
-    if (this.claimedRewardEntityIds.has(claimKey)) {
+    const alreadyFirstCleared = this.claimedRewardEntityIds.has(claimKey);
+    const isRepeatBossKill =
+      params.tier === 'boss' && alreadyFirstCleared && params.allowRepeatBossKill === true;
+
+    if (alreadyFirstCleared && !isRepeatBossKill) {
       return {
         entityId: params.entityId,
         speciesOrBossId: params.speciesOrBossId,
@@ -670,10 +702,13 @@ export class HeroProfileStore {
         entityName: params.entityName,
         tier: params.tier,
         alreadyClaimed: true,
+        isRepeatBossKill: false,
         xpGained: 0,
         goldGained: 0,
         droppedItemIds: [],
         droppedInstances: [],
+        deferredToChest: false,
+        lootChest: null,
         levelBefore: this.level,
         levelAfter: this.level,
         levelsGained: 0,
@@ -682,7 +717,9 @@ export class HeroProfileStore {
       };
     }
 
-    this.claimedRewardEntityIds.add(claimKey);
+    if (!alreadyFirstCleared) {
+      this.claimedRewardEntityIds.add(claimKey);
+    }
     this.totalKills += 1;
     if (params.tier === 'boss') {
       this.totalBossKills += 1;
@@ -690,7 +727,11 @@ export class HeroProfileStore {
 
     const spec = resolveEnemyRewardSpec(params.speciesOrBossId);
     const ngMult = getNgPlusMultipliers(params.realmId, this.newGamePlusCycle);
-    const scaledXp = spec.xpReward > 0 ? Math.max(1, Math.round(spec.xpReward * ngMult.xpMult)) : 0;
+    // 重复击杀 5 分钟刷新后的 BOSS：照常发放金币与 4 件随机装备宝箱，经验仅首杀发放以保持等级曲线稳定
+    const scaledXp =
+      !isRepeatBossKill && spec.xpReward > 0
+        ? Math.max(1, Math.round(spec.xpReward * ngMult.xpMult))
+        : 0;
     const scaledGold =
       spec.goldReward > 0 ? Math.max(1, Math.round(spec.goldReward * ngMult.goldMult)) : 0;
     const rng = params.rng ?? Math.random;
@@ -699,30 +740,59 @@ export class HeroProfileStore {
 
     const droppedItemIds: string[] = [];
     const droppedInstances: EquipmentInstance[] = [];
+    const shouldDeferToChest = params.tier === 'boss' && params.deferDropsToChest === true;
     if (params.tier === 'boss') {
-      for (const drop of spec.drops) {
-        if (!EQUIPMENT_BY_ID[drop.itemId]) continue;
-        if (drop.chance >= 1 || rng() < drop.chance) {
-          const inst = this.createEquipmentInstance(drop.itemId);
+      // 每次击败 BOSS 固定从当境 12 件装备池随机抽取 4 件（2 件 100% 传说 + 2 件 50% 史诗 / 50% 传说）
+      const rolledIds = rollBossRealmChestItemIds(params.realmId, rng);
+      for (const itemId of rolledIds) {
+        if (!EQUIPMENT_BY_ID[itemId]) continue;
+        const inst = this.createEquipmentInstance(itemId);
+        if (!shouldDeferToChest) {
           this.equipmentBag.push(inst);
-          droppedItemIds.push(drop.itemId);
-          droppedInstances.push(inst);
         }
+        droppedItemIds.push(itemId);
+        droppedInstances.push(inst);
       }
+    }
+
+    let lootChest: PendingBossLootChest | null = null;
+    if (shouldDeferToChest && droppedInstances.length > 0) {
+      const pos = params.chestPosition ?? { x: 0, y: 0, z: 0 };
+      const chestSeq = ++this.nextInstanceSeq;
+      lootChest = {
+        chestId: `boss_chest_${params.realmId}_${params.entityId}_${chestSeq}`,
+        realmId: params.realmId,
+        bossId: params.speciesOrBossId,
+        bossName: params.entityName,
+        ngPlusCycle: this.newGamePlusCycle,
+        items: droppedInstances.map((i) => ({ ...i })),
+        position: {
+          x: Number(pos.x.toFixed(2)),
+          y: Number(pos.y.toFixed(2)),
+          z: Number(pos.z.toFixed(2)),
+        },
+        createdAt: Date.now(),
+      };
+      this.pendingBossChests.push(lootChest);
     }
 
     const xpOutcome = this.grantXp(scaledXp);
 
     const dropText =
-      droppedItemIds.length > 0
-        ? ` · 掉落：${droppedItemIds
-            .map((id) => resolveEquipmentDefinition(id, this.newGamePlusCycle)?.name ?? id)
-            .join('、')}`
-        : '';
+      lootChest !== null
+        ? ` · 战利品宝箱已出现（含 ${droppedInstances.length} 件随机装备），靠近触碰拾取`
+        : droppedItemIds.length > 0
+          ? ` · 掉落：${droppedItemIds
+              .map((id) => resolveEquipmentDefinition(id, this.newGamePlusCycle)?.name ?? id)
+              .join('、')}`
+          : '';
+    const rewardPrefix = isRepeatBossKill
+      ? `再次击败 · +${scaledGold} 金币`
+      : `+${scaledXp} XP · +${scaledGold} 金币`;
     this.pushToast(
       droppedItemIds.length > 0 ? 'drop' : 'reward',
       `击败 ${params.entityName}`,
-      `+${scaledXp} XP · +${scaledGold} 金币${dropText}`,
+      `${rewardPrefix}${dropText}`,
     );
 
     this.persist();
@@ -735,15 +805,96 @@ export class HeroProfileStore {
       entityName: params.entityName,
       tier: params.tier,
       alreadyClaimed: false,
+      isRepeatBossKill,
       xpGained: scaledXp,
       goldGained: scaledGold,
       droppedItemIds,
       droppedInstances,
+      deferredToChest: lootChest !== null,
+      lootChest,
       levelBefore: xpOutcome.levelBefore,
       levelAfter: xpOutcome.levelAfter,
       levelsGained: xpOutcome.levelsGained,
       skillPointsGained: xpOutcome.skillPointsGained,
       newlyUnlockedSkillIds: xpOutcome.newlyUnlockedSkillIds,
+    };
+  }
+
+  getPendingBossChests(realmId?: RealmId): readonly PendingBossLootChest[] {
+    const filtered = realmId
+      ? this.pendingBossChests.filter((c) => c.realmId === realmId)
+      : this.pendingBossChests;
+    return filtered.map((c) => ({
+      ...c,
+      items: c.items.map((i) => ({ ...i })),
+      position: { ...c.position },
+    }));
+  }
+
+  /**
+   * 拾取首领战利品宝箱内的全部装备（支持一键拾取并自动穿戴满足等级要求的装备）。
+   * 拾取后宝箱即从待领列表中移除，严格防重复拾取。
+   */
+  claimBossLootChest(
+    chestId: string,
+    options?: { readonly autoEquip?: boolean },
+  ): ClaimBossChestResult {
+    const idx = this.pendingBossChests.findIndex((c) => c.chestId === chestId);
+    if (idx < 0) {
+      return {
+        ok: false,
+        reason: '宝箱已被拾取或不存在',
+        chestId,
+        claimedItems: [],
+        equippedItemIds: [],
+      };
+    }
+
+    const [chest] = this.pendingBossChests.splice(idx, 1);
+    const claimedItems: EquipmentInstance[] = [];
+    const equippedItemIds: string[] = [];
+    const prevMaxHp = this.getComputedStats().total.maxHp;
+
+    for (const rawInst of chest.items) {
+      if (!EQUIPMENT_BY_ID[rawInst.itemId]) continue;
+      const inst: EquipmentInstance = { ...rawInst };
+      this.equipmentBag.push(inst);
+      claimedItems.push(inst);
+
+      if (options?.autoEquip) {
+        const def = resolveEquipmentDefinition(inst.itemId, inst.ngPlusCycle ?? 0);
+        if (def && this.level >= def.requiredLevel) {
+          this.equippedBySlot[def.slot] = inst.instanceId;
+          equippedItemIds.push(inst.itemId);
+        }
+      }
+    }
+
+    const nextMaxHp = this.getComputedStats().total.maxHp;
+    if (nextMaxHp > prevMaxHp) {
+      this.currentHp = Math.min(nextMaxHp, this.currentHp + (nextMaxHp - prevMaxHp));
+    } else {
+      this.currentHp = Math.min(this.currentHp, nextMaxHp);
+    }
+
+    const itemNames = claimedItems
+      .map((inst) => resolveEquipmentDefinition(inst.itemId, inst.ngPlusCycle ?? 0)?.name ?? inst.itemId)
+      .join('、');
+    this.pushToast(
+      'drop',
+      `开启「${chest.bossName}」战利品宝箱`,
+      equippedItemIds.length > 0
+        ? `获得 ${itemNames}（已自动穿戴 ${equippedItemIds.length} 件）`
+        : `已将 ${itemNames} 收入装备背包`,
+    );
+
+    this.persist();
+    this.emit();
+    return {
+      ok: true,
+      chestId,
+      claimedItems,
+      equippedItemIds,
     };
   }
 
@@ -805,45 +956,51 @@ export class HeroProfileStore {
     };
   }
 
-  buyEquipment(itemId: string, realmId?: RealmId): SimpleActionResult {
-    const def = resolveEquipmentDefinition(itemId, this.newGamePlusCycle);
-    if (!def) return { ok: false, reason: '商品不存在' };
-    const isLegendaryArmor =
-      def.quality === 'legendary' &&
-      (def.slot === 'shield' ||
-        def.slot === 'helmet' ||
-        def.slot === 'armor' ||
-        def.slot === 'boots');
-    if (isLegendaryArmor && realmId !== 'cloud_terrace') {
-      return { ok: false, reason: '传说级防具仅限天空神殿（S10）商店购买' };
-    }
-    if (this.gold < def.buyPrice) {
-      return { ok: false, reason: `金币不足（需要 ${def.buyPrice} 金币）` };
-    }
-    this.gold -= def.buyPrice;
-    const inst = this.createEquipmentInstance(itemId);
-    this.equipmentBag.push(inst);
-    this.pushToast('shop', `购入 ${def.name}`, `花费 ${def.buyPrice} 金币，已放入装备背包`);
-    this.persist();
-    this.emit();
-    return { ok: true };
+  buyEquipment(_itemId: string, _realmId?: RealmId): SimpleActionResult {
+    return {
+      ok: false,
+      reason: '商店已取消装备出售，装备仅可通过击败 BOSS 开启战利品宝箱获得',
+    };
   }
 
   sellEquipment(instanceId: string): SimpleActionResult {
     if (this.isInstanceEquipped(instanceId)) {
-      return { ok: false, reason: '请先卸下已穿戴的装备再出售' };
+      return { ok: false, reason: '请先卸下已穿戴的装备再回收' };
     }
     const idx = this.equipmentBag.findIndex((e) => e.instanceId === instanceId);
     if (idx < 0) return { ok: false, reason: '装备不存在' };
     const inst = this.equipmentBag[idx];
     const def = resolveEquipmentDefinition(inst.itemId, inst.ngPlusCycle ?? 0);
-    const sellPrice = def?.sellPrice ?? 10;
+    const sellPrice = EQUIPMENT_UNIFIED_SELL_PRICE;
     this.equipmentBag.splice(idx, 1);
     this.gold += sellPrice;
-    this.pushToast('shop', `出售 ${def?.name ?? inst.itemId}`, `获得 +${sellPrice} 金币`);
+    this.pushToast('shop', `回收 ${def?.name ?? inst.itemId}`, `获得 +${sellPrice} 金币`);
     this.persist();
     this.emit();
     return { ok: true };
+  }
+
+  sellAllUnequippedEquipment(): { readonly ok: boolean; readonly soldCount: number; readonly goldEarned: number; readonly reason?: string } {
+    const equippedSet = new Set(Object.values(this.equippedBySlot));
+    const kept: EquipmentInstance[] = [];
+    let soldCount = 0;
+    for (const inst of this.equipmentBag) {
+      if (equippedSet.has(inst.instanceId)) {
+        kept.push(inst);
+      } else {
+        soldCount += 1;
+      }
+    }
+    if (soldCount <= 0) {
+      return { ok: false, soldCount: 0, goldEarned: 0, reason: '背包中没有未穿戴的装备可回收' };
+    }
+    const goldEarned = soldCount * EQUIPMENT_UNIFIED_SELL_PRICE;
+    this.equipmentBag = kept;
+    this.gold += goldEarned;
+    this.pushToast('shop', `批量回收 ${soldCount} 件未穿戴装备`, `统一 1 金币/件，共获得 +${goldEarned} 金币`);
+    this.persist();
+    this.emit();
+    return { ok: true, soldCount, goldEarned };
   }
 
   buyPotion(potionId: string, quantity = 1): SimpleActionResult {
@@ -1044,6 +1201,7 @@ export class HeroProfileStore {
       this.campaignClears = this.newGamePlusCycle;
     }
     this.claimedRewardEntityIds = new Set();
+    this.pendingBossChests = [];
     this.activeBuffs = [];
     this.potionCooldownRemainingSec = 0;
     for (const sk of HERO_SKILLS) {
@@ -1056,7 +1214,9 @@ export class HeroProfileStore {
     this.pushToast(
       'level_up',
       `已开启${cycleLabel}！`,
-      `完整继承等级/属性/技能/装备/金币，等级上限提升至 Lv.${this.getEffectiveMaxLevel()}，全境魔物与首领全面强化`,
+      this.newGamePlusCycle >= 2
+        ? `完整继承等级/属性/技能/装备/金币，角色与装备等级封顶 Lv.${GLOBAL_MAX_HERO_LEVEL}（不再升级），全境魔物与首领全面强化`
+        : `完整继承等级/属性/技能/装备/金币，等级上限提升至 Lv.${this.getEffectiveMaxLevel()}，全境魔物与首领全面强化`,
     );
     this.cachedSnapshot = null;
     this.persist();
@@ -1080,6 +1240,7 @@ export class HeroProfileStore {
 
     this.newGamePlusCycle = safeTarget;
     this.claimedRewardEntityIds = new Set();
+    this.pendingBossChests = [];
     this.activeBuffs = [];
     this.potionCooldownRemainingSec = 0;
     for (const sk of HERO_SKILLS) {
@@ -1095,7 +1256,9 @@ export class HeroProfileStore {
       `已切换至${cycleLabel}`,
       safeTarget === 0
         ? '保留角色成长与装备，全境魔物与首领按一周目标准难度重置'
-        : `完整继承等级/属性/技能/装备/金币，等级上限 Lv.${this.getEffectiveMaxLevel()}，全境魔物与首领全面进阶`,
+        : safeTarget >= 2
+          ? `完整继承等级/属性/技能/装备/金币，等级封顶 Lv.${GLOBAL_MAX_HERO_LEVEL}（不再升级），全境魔物与首领全面进阶`
+          : `完整继承等级/属性/技能/装备/金币，等级上限 Lv.${this.getEffectiveMaxLevel()}，全境魔物与首领全面进阶`,
     );
 
     this.cachedSnapshot = null;
@@ -1113,7 +1276,7 @@ export class HeroProfileStore {
       level: this.level,
       xp: this.xp,
       currentHp: this.currentHp,
-      critGauge: Math.round(this.critGauge),
+      critGauge: Number(this.critGauge.toFixed(2)),
       skillPoints: this.skillPoints,
       skillRanks: { ...this.skillRanks },
       gold: this.gold,
@@ -1127,17 +1290,27 @@ export class HeroProfileStore {
       xpCurveVersion: this.xpCurveVersion,
       newGamePlusCycle: this.newGamePlusCycle,
       campaignClears: this.campaignClears,
+      pendingBossChests: this.pendingBossChests.map((c) => ({
+        ...c,
+        items: c.items.map((i) => ({ ...i })),
+        position: { ...c.position },
+      })),
     };
   }
 
   hydrateFromSaveData(data: HeroProfileSaveData): void {
     this.newGamePlusCycle = Math.max(0, Math.floor(data.newGamePlusCycle || 0));
     this.campaignClears = Math.max(0, Math.floor(data.campaignClears || 0));
-    const rawSavedLevel = Math.max(1, Math.min(200, Math.floor(data.level || 1)));
-    const effectiveMaxLevel = Math.max(getNgPlusMaxLevel(this.newGamePlusCycle), rawSavedLevel);
+    const cycleMaxLevel = getNgPlusMaxLevel(this.newGamePlusCycle);
+    const rawSavedLevel = Math.max(1, Math.min(GLOBAL_MAX_HERO_LEVEL, Math.floor(data.level || 1)));
+    const effectiveMaxLevel = Math.min(GLOBAL_MAX_HERO_LEVEL, Math.max(cycleMaxLevel, rawSavedLevel));
     this.level = Math.max(1, Math.min(effectiveMaxLevel, rawSavedLevel));
-    this.xp = Math.max(0, Math.floor(data.xp || 0));
-    this.critGauge = Math.max(0, Math.min(HERO_RULES.critGaugeMax, Math.floor(data.critGauge || 0)));
+    this.xp = this.level >= effectiveMaxLevel ? 0 : Math.max(0, Math.floor(data.xp || 0));
+    const loadedCrit = Number(data.critGauge) || 0;
+    this.critGauge =
+      loadedCrit >= HERO_RULES.critGaugeMax - 0.05
+        ? HERO_RULES.critGaugeMax
+        : Math.max(0, Math.min(HERO_RULES.critGaugeMax, loadedCrit));
     this.skillPoints = Math.max(0, Math.floor(data.skillPoints || 0));
     this.skillRanks = {};
     const legacySkillIdMap: Record<string, SkillId> = {
@@ -1147,16 +1320,18 @@ export class HeroProfileStore {
     for (const [rawKey, v] of Object.entries(data.skillRanks ?? {})) {
       const mappedKey = legacySkillIdMap[rawKey] ?? rawKey;
       if (SKILL_BY_ID[mappedKey] && typeof v === 'number' && Number.isFinite(v) && v >= 1) {
-        const clamped = Math.min(
-          Math.max(this.getEffectiveSkillMaxRank(SKILL_BY_ID[mappedKey].maxRank), Math.min(40, Math.floor(v))),
-          Math.floor(v),
+        const effectiveCap = Math.max(
+          40,
+          this.getEffectiveSkillMaxRank(SKILL_BY_ID[mappedKey].maxRank),
         );
+        const clamped = Math.min(effectiveCap, Math.floor(v));
         this.skillRanks[mappedKey] = Math.max(this.skillRanks[mappedKey] ?? 0, clamped);
       }
     }
     this.initDefaultSkillsForLevel(this.level);
 
     this.gold = Math.max(0, Math.floor(data.gold ?? HERO_RULES.startingGold));
+    const rawBagCount = (data.equipmentBag ?? []).length;
     this.equipmentBag = (data.equipmentBag ?? [])
       .filter((inst) => inst && typeof inst.instanceId === 'string' && EQUIPMENT_BY_ID[inst.itemId])
       .map((inst) => ({
@@ -1167,6 +1342,7 @@ export class HeroProfileStore {
           ? { ngPlusCycle: Math.floor(inst.ngPlusCycle) }
           : {}),
       }));
+    const legacyEquipmentCleaned = this.equipmentBag.length < rawBagCount;
 
     const validInstanceIds = new Set(this.equipmentBag.map((i) => i.instanceId));
     this.equippedBySlot = {};
@@ -1187,10 +1363,49 @@ export class HeroProfileStore {
     this.claimedRewardEntityIds = new Set(
       (data.claimedRewardEntityIds ?? []).filter((id): id is string => typeof id === 'string' && id.length > 0),
     );
+    this.pendingBossChests = (data.pendingBossChests ?? [])
+      .filter(
+        (c) =>
+          c &&
+          typeof c.chestId === 'string' &&
+          c.chestId.length > 0 &&
+          typeof c.realmId === 'string' &&
+          Array.isArray(c.items) &&
+          c.items.length > 0 &&
+          c.position &&
+          Number.isFinite(c.position.x) &&
+          Number.isFinite(c.position.y) &&
+          Number.isFinite(c.position.z),
+      )
+      .map((c) => ({
+        chestId: c.chestId,
+        realmId: c.realmId,
+        bossId: typeof c.bossId === 'string' ? c.bossId : '',
+        bossName: typeof c.bossName === 'string' ? c.bossName : '秘境首领',
+        ngPlusCycle: Math.max(0, Math.floor(c.ngPlusCycle || 0)),
+        items: c.items
+          .filter((inst) => inst && typeof inst.instanceId === 'string' && EQUIPMENT_BY_ID[inst.itemId])
+          .map((inst) => ({
+            instanceId: inst.instanceId,
+            itemId: inst.itemId,
+            acquiredAt: typeof inst.acquiredAt === 'number' ? inst.acquiredAt : Date.now(),
+            ...(typeof inst.ngPlusCycle === 'number' && inst.ngPlusCycle > 0
+              ? { ngPlusCycle: Math.floor(inst.ngPlusCycle) }
+              : {}),
+          })),
+        position: {
+          x: Number(c.position.x),
+          y: Number(c.position.y),
+          z: Number(c.position.z),
+        },
+        createdAt: typeof c.createdAt === 'number' ? c.createdAt : Date.now(),
+      }))
+      .filter((c) => c.items.length > 0);
+    const pendingItemCount = this.pendingBossChests.reduce((acc, c) => acc + c.items.length, 0);
     this.totalKills = Math.max(0, Math.floor(data.totalKills || 0));
     this.totalBossKills = Math.max(0, Math.floor(data.totalBossKills || 0));
     this.nextInstanceSeq = Math.max(
-      this.equipmentBag.length + 1,
+      this.equipmentBag.length + pendingItemCount + 1,
       Math.floor(data.nextInstanceSeq || 1),
     );
     this.xpCurveVersion =
@@ -1237,6 +1452,8 @@ export class HeroProfileStore {
           );
         }
       }
+      this.persist();
+    } else if (legacyEquipmentCleaned) {
       this.persist();
     }
 
@@ -1289,6 +1506,7 @@ export class HeroProfileStore {
     this.xpCurveVersion = HERO_XP_CURVE_VERSION;
     this.newGamePlusCycle = 0;
     this.campaignClears = 0;
+    this.pendingBossChests = [];
     this.recentToasts = [];
     this.currentHp = getHeroLevelEntry(HERO_RULES.startingLevel).baseStats.maxHp;
     this.cachedSnapshot = null;

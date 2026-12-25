@@ -159,6 +159,10 @@ describe('S06-S09 high-detail sculpted monster & 3-phase boss models', () => {
       elapsedSec: 2.0,
     };
 
+    expect(LATE_REALM_BOSS_CONFIGS.coral_coast.id).toBe('abyssal_mirror_hero');
+    expect(LATE_REALM_BOSS_CONFIGS.starlight_ruins.id).toBe('stellar_sand_behemoth');
+    expect(LATE_REALM_BOSS_CONFIGS.sky_realm.id).toBe('celestial_thunder_qilin');
+
     for (const realmId of realms) {
       const cfg = LATE_REALM_BOSS_CONFIGS[realmId];
       const handle = new LateRealmBossModelHandle(cfg);
@@ -170,6 +174,7 @@ describe('S06-S09 high-detail sculpted monster & 3-phase boss models', () => {
         if (obj instanceof THREE.Mesh) {
           meshCount += 1;
           totalVerts += obj.geometry.getAttribute('position').count;
+          assertGeometryValid(obj.geometry, `${cfg.id}.${obj.name || meshCount}`);
         }
       });
       expect(meshCount, `${cfg.id} mesh count`).toBeGreaterThan(8);
@@ -181,6 +186,24 @@ describe('S06-S09 high-detail sculpted monster & 3-phase boss models', () => {
       handle.applyPose({ ...basePose, aiState: 'Attack', attackSubPhase: 'active', hitFlash: 0.7 }, 0.05);
       handle.applyPose({ ...basePose, phase: 2, aiState: 'PhaseTransition', stateTimeSec: 0.8 }, 0.5);
       handle.applyPose({ ...basePose, phase: 3, aiState: 'Chase', elapsedSec: 5.2 }, 0.5);
+
+      // Verify idle grounded bounds & scale proportions across mirror hero vs colossal monsters
+      handle.applyPose({ ...basePose, phase: 1, aiState: 'Idle', elapsedSec: 0 }, 0.5);
+      handle.root.updateMatrixWorld(true);
+      const idleBox = new THREE.Box3().setFromObject(handle.root);
+      expect(idleBox.min.y, `${cfg.id} grounded minY`).toBeGreaterThanOrEqual(-0.6);
+      expect(idleBox.min.y, `${cfg.id} grounded minY top`).toBeLessThanOrEqual(0.5);
+      if (cfg.id === 'abyssal_mirror_hero') {
+        expect(idleBox.max.y).toBeGreaterThan(2.3);
+        expect(idleBox.max.y).toBeLessThan(3.4);
+      } else if (cfg.id === 'stellar_sand_behemoth') {
+        expect(idleBox.max.y).toBeGreaterThan(7.0);
+        expect(idleBox.max.z - idleBox.min.z).toBeGreaterThan(7.5);
+      } else if (cfg.id === 'celestial_thunder_qilin') {
+        expect(idleBox.max.x - idleBox.min.x).toBeGreaterThan(14.0);
+        expect(idleBox.max.y).toBeGreaterThan(6.5);
+      }
+
       handle.applyPose({ ...basePose, phase: 3, aiState: 'Dead', stateTimeSec: 1.4, fadeAlpha: 0.35 }, 0.1);
 
       handle.dispose();

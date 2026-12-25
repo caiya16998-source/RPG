@@ -253,14 +253,14 @@ describe('RPG-01 ~ RPG-08：01–05 统一战斗、成长、技能加点、装�
     expect(hit1.hitCount).toBe(1);
     expect(hit1.totalDamage).toBeGreaterThan(0);
     expect(lastAppliedStunSec).toBeCloseTo(2.2, 4);
-    expect(profile.getSnapshot().critGauge).toBe(HERO_RULES.critGainPerHit);
+    expect(profile.getSnapshot().critGauge).toBe(Math.round(HERO_RULES.critGainPerHit));
     expect(profile.getSnapshot().critHits).toBe(1);
-    expect(profile.getSnapshot().critHitsMax).toBe(25);
+    expect(profile.getSnapshot().critHitsMax).toBe(30);
 
     // 冷却期间禁止重复释放
     expect(profile.commitSkillCast('skill_shield_bash').ok).toBe(false);
 
-    // 2) 施放技能 2 突刺：名称为「突刺」，冷却 20s，初始眩晕 1.5s（每级 +0.1s）
+    // 2) 施放技能 2 突刺：名称为「突刺」，冷却 20s，无眩晕效果且不可打断前摇
     lastAppliedStunSec = 0;
     const cast2 = profile.commitSkillCast('skill_azure_thrust');
     expect(cast2.ok).toBe(true);
@@ -268,7 +268,7 @@ describe('RPG-01 ~ RPG-08：01–05 统一战斗、成长、技能加点、装�
     expect(
       profile.getSnapshot().skills.find((s) => s.id === 'skill_azure_thrust')?.cooldownRemainingSec,
     ).toBeCloseTo(20, 1);
-    expect(cast2.stunSec).toBeCloseTo(1.5, 4);
+    expect(cast2.stunSec).toBe(0);
     const hit2 = controller.executeSkill(
       {
         skillId: cast2.skillId,
@@ -285,7 +285,7 @@ describe('RPG-01 ~ RPG-08：01–05 统一战斗、成长、技能加点、装�
       collisionWorld,
     );
     expect(hit2.hitCount).toBe(1);
-    expect(lastAppliedStunSec).toBeCloseTo(1.5, 4);
+    expect(lastAppliedStunSec).toBe(0);
 
     // 3) 施放技能 3 坚毅：15s 内受到伤害减免 90%
     const hpBeforeNoFort = controller.getHeroHp();
@@ -300,7 +300,7 @@ describe('RPG-01 ~ RPG-08：01–05 统一战斗、成长、技能加点、装�
     const castFort = profile.commitSkillCast('skill_fortitude');
     expect(castFort.ok).toBe(true);
     expect(castFort.kind).toBe('buff_skill');
-    expect(profile.getSnapshot().stats.incomingDamageReduction).toBeCloseTo(0.9, 4);
+    expect(profile.getSnapshot().stats.incomingDamageReduction).toBeCloseTo(0.5, 4);
     syncControllerStats();
     const hpBeforeFort = controller.getHeroHp();
     controller.receiveIncomingAttack(
@@ -309,7 +309,7 @@ describe('RPG-01 ~ RPG-08：01–05 统一战斗、成长、技能加点、装�
       Math.PI,
     );
     const fortDmgTaken = hpBeforeFort - controller.getHeroHp();
-    expect(fortDmgTaken).toBeLessThanOrEqual(Math.max(6, Math.ceil(normalDmgTaken * 0.15)));
+    expect(fortDmgTaken).toBeLessThan(normalDmgTaken);
 
     // 4) 施放技能 4 狂暴：12s 内造成伤害提升 55%（1.55×）
     const castBerserk = profile.commitSkillCast('skill_berserk');
@@ -340,17 +340,17 @@ describe('RPG-01 ~ RPG-08：01–05 统一战斗、成长、技能加点、装�
     expect(profile.getSnapshot().stats.outgoingDamageMultiplier).toBe(1);
     syncControllerStats();
 
-    // 5) 暴击条未满（累计 24 次伤害，96/100）时无法释放技能 5 星辉暴击终结
-    while (profile.getSnapshot().critHits < 24) {
+    // 5) 暴击条未满（累计 29 次伤害）时无法释放技能 5 星辉暴击终结
+    while (profile.getSnapshot().critHits < 29) {
       profile.addCritGauge(HERO_RULES.critGainPerHit);
     }
-    expect(profile.getSnapshot().critHits).toBe(24);
-    expect(profile.getSnapshot().critGauge).toBe(96);
+    expect(profile.getSnapshot().critHits).toBe(29);
+    expect(profile.getSnapshot().critGauge).toBeLessThan(100);
     expect(profile.commitSkillCast('skill_dreamlight_finisher').ok).toBe(false);
 
-    // 第 25 次伤害充满暴击条（25/25 = 100%），可释放技能 5 星辉暴击终结（必暴击、清空暴击条且不自充能）
+    // 第 30 次伤害充满暴击条（30/30 = 100%），可释放技能 5 星辉暴击终结（必暴击、清空暴击条且不自充能）
     profile.addCritGauge(HERO_RULES.critGainPerHit);
-    expect(profile.getSnapshot().critHits).toBe(25);
+    expect(profile.getSnapshot().critHits).toBe(30);
     expect(profile.getSnapshot().critGauge).toBe(100);
     const finCast = profile.commitSkillCast('skill_dreamlight_finisher');
     expect(finCast.ok).toBe(true);

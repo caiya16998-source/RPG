@@ -134,15 +134,19 @@ export class SkyTempleCombatManager {
       }
     }
 
-    for (const stageCfg of S10_BOSS_STAGES) {
-      if (options.saveManager.isBossDefeated(this.realmId, stageCfg.stageDefeatId)) {
-        this.clearedBossStages.add(stageCfg.stage);
-      }
-    }
     if (options.saveManager.isBossDefeated(this.realmId, S10_FINAL_BOSS_ID)) {
-      this.clearedBossStages.add(1);
-      this.clearedBossStages.add(2);
-      this.clearedBossStages.add(3);
+      if (options.saveManager.isBossCurrentlyDefeated(this.realmId, S10_FINAL_BOSS_ID)) {
+        this.clearedBossStages.add(1);
+        this.clearedBossStages.add(2);
+        this.clearedBossStages.add(3);
+      }
+      // 若 5 分钟重生倒计时已到期，则清空三阶记录，从第 1 平台重新开始三阶圣主讨伐
+    } else {
+      for (const stageCfg of S10_BOSS_STAGES) {
+        if (options.saveManager.isBossDefeated(this.realmId, stageCfg.stageDefeatId)) {
+          this.clearedBossStages.add(stageCfg.stage);
+        }
+      }
     }
 
     this.batch = new LateRealmMonsterBatch(capacities);
@@ -248,6 +252,15 @@ export class SkyTempleCombatManager {
     }
 
     this.trySpawnNextEligibleBossStage();
+  }
+
+  /** 5 分钟重置冷却到期后，立即在星穹神殿重启三阶圣主讨伐 */
+  resetForBossRespawn(): boolean {
+    if (this.disposed) return false;
+    this.teardownActiveBoss();
+    this.clearedBossStages.clear();
+    this.trySpawnNextEligibleBossStage();
+    return true;
   }
 
   private teardownActiveBoss(): void {

@@ -24,7 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { POTION_CATALOG } from '../../data/items.data.ts';
-import { getCycleDisplayLabel } from '../../data/ngPlus.data.ts';
+import { getCycleDisplayLabel, getNgPlusMaxLevel } from '../../data/ngPlus.data.ts';
 import { QUALITY_ORDER, QUALITY_PRESETS } from '../../data/quality.data.ts';
 import { REALM_BY_ID } from '../../data/realms.data.ts';
 import {
@@ -53,6 +53,7 @@ import type { HeroProfileStore } from '../../game/rpg/HeroProfileStore.ts';
 import type { LocalSaveManager } from '../../game/save/LocalSaveManager.ts';
 import { PotionIconBadge, SkillIconBadge } from '../rpg/RpgItemIcons.tsx';
 import type { RpgDrawerTab } from '../rpg/RpgManagementDrawer.tsx';
+import { BossLootChestModal } from './BossLootChestModal.tsx';
 
 const HEAL_POTION_DEFS = POTION_CATALOG.filter((p) => p.effect === 'heal');
 
@@ -439,9 +440,9 @@ export function LakeExplorerView({
     bossSnap?.bossId === 'amber_rock_drake' ||
     bossSnap?.bossId === 'glacier_yeti_lord' ||
     bossSnap?.bossId === 'everwinter_monarch' ||
-    bossSnap?.bossId === 'ocean_emperor' ||
-    bossSnap?.bossId === 'star_eclipse_blade' ||
-    bossSnap?.bossId === 'thunder_mountain_king';
+    bossSnap?.bossId === 'abyssal_mirror_hero' ||
+    bossSnap?.bossId === 'stellar_sand_behemoth' ||
+    bossSnap?.bossId === 'celestial_thunder_qilin';
   const realmEnemyLabel = isSkyRealm
     ? '苍穹守军'
     : isStellarDune
@@ -460,11 +461,11 @@ export function LakeExplorerView({
                   ? '天瀑魔物'
                   : '湖泡精灵';
   const realmBossLabel = isSkyRealm
-    ? '雷霆山丘之王'
+    ? '苍穹雷翼神兽'
     : isStellarDune
-      ? '蚀星魔刃君'
+      ? '噬星沙海巨兽'
       : isAzureSea
-        ? '沧海神皇'
+        ? '沧澜幻影 · 渊海镜像'
         : isIceCrown
           ? '永冬巫王'
           : isIceKingdom
@@ -488,12 +489,12 @@ export function LakeExplorerView({
               ? '王庭现身'
               : bossSnap.bossId === 'everwinter_monarch'
                 ? '冰冠现身'
-                : bossSnap.bossId === 'ocean_emperor'
-                  ? '沧海现身'
-                  : bossSnap.bossId === 'star_eclipse_blade'
-                    ? '星坛现身'
-                    : bossSnap.bossId === 'thunder_mountain_king'
-                      ? '天巅现身'
+                : bossSnap.bossId === 'abyssal_mirror_hero'
+                  ? '渊海镜像现身'
+                  : bossSnap.bossId === 'stellar_sand_behemoth'
+                    ? '沙海巨兽现身'
+                    : bossSnap.bossId === 'celestial_thunder_qilin'
+                      ? '苍穹神兽现身'
                       : '湖心岛现身'
       : bossSnap.isPhaseTransitioning
         ? bossSnap.phase === 3
@@ -505,12 +506,12 @@ export function LakeExplorerView({
                 ? 'P3 极寒觉醒！'
                 : bossSnap.bossId === 'everwinter_monarch'
                   ? 'P3 冥霜觉醒！'
-                  : bossSnap.bossId === 'ocean_emperor'
-                    ? 'P3 海皇觉醒！'
-                    : bossSnap.bossId === 'star_eclipse_blade'
-                      ? 'P3 魔刃觉醒！'
-                      : bossSnap.bossId === 'thunder_mountain_king'
-                        ? 'P3 天罚觉醒！'
+                  : bossSnap.bossId === 'abyssal_mirror_hero'
+                    ? 'P3 绯星觉醒！'
+                    : bossSnap.bossId === 'stellar_sand_behemoth'
+                      ? 'P3 沙暴觉醒！'
+                      : bossSnap.bossId === 'celestial_thunder_qilin'
+                        ? 'P3 万雷觉醒！'
                         : 'P3 啸天觉醒！'
           : '狂暴觉醒！'
         : bossSnap.isStaggered
@@ -526,12 +527,12 @@ export function LakeExplorerView({
                     ? 'P3 极寒'
                     : bossSnap.bossId === 'everwinter_monarch'
                       ? 'P3 冥霜'
-                      : bossSnap.bossId === 'ocean_emperor'
-                        ? 'P3 海皇'
-                        : bossSnap.bossId === 'star_eclipse_blade'
-                          ? 'P3 魔刃'
-                          : bossSnap.bossId === 'thunder_mountain_king'
-                            ? 'P3 天罚'
+                      : bossSnap.bossId === 'abyssal_mirror_hero'
+                        ? 'P3 绯星狂暴'
+                        : bossSnap.bossId === 'stellar_sand_behemoth'
+                          ? 'P3 噬星沙暴'
+                          : bossSnap.bossId === 'celestial_thunder_qilin'
+                            ? 'P3 万雷神罚'
                             : 'P3 啸天'
               : isThreePhaseBoss && bossSnap.phase === 2
                 ? bossSnap.bossId === 'ancient_treant_guardian'
@@ -542,12 +543,12 @@ export function LakeExplorerView({
                       ? 'P2 霜怒'
                       : bossSnap.bossId === 'everwinter_monarch'
                         ? 'P2 永冬'
-                        : bossSnap.bossId === 'ocean_emperor'
-                          ? 'P2 潮怒'
-                          : bossSnap.bossId === 'star_eclipse_blade'
-                            ? 'P2 蚀星'
-                            : bossSnap.bossId === 'thunder_mountain_king'
-                              ? 'P2 雷怒'
+                        : bossSnap.bossId === 'abyssal_mirror_hero'
+                          ? 'P2 渊海坚毅'
+                          : bossSnap.bossId === 'stellar_sand_behemoth'
+                            ? 'P2 日蚀星甲'
+                            : bossSnap.bossId === 'celestial_thunder_qilin'
+                              ? 'P2 四翼雷云'
                               : 'P2 怒涛'
                 : bossSnap.isEnraged
                   ? '狂暴阶段'
@@ -564,7 +565,7 @@ export function LakeExplorerView({
     ? Math.max(0, Math.min(100, (rpgSnap.critGauge / Math.max(1, rpgSnap.critGaugeMax)) * 100))
     : 0;
   const critHits = rpgSnap?.critHits ?? 0;
-  const critHitsMax = rpgSnap?.critHitsMax ?? 25;
+  const critHitsMax = rpgSnap?.critHitsMax ?? 30;
   const critGaugeReady = rpgSnap ? rpgSnap.critGauge >= rpgSnap.critGaugeMax : false;
   const totalHealPotions = rpgSnap
     ? HEAL_POTION_DEFS.reduce((sum, p) => sum + (rpgSnap.potions[p.id] ?? 0), 0)
@@ -579,6 +580,14 @@ export function LakeExplorerView({
     : [];
   const remainingHints = telemetry?.remainingEnemyHints ?? [];
   const portalSnap = telemetry?.portal ?? null;
+  const bossLootChests = telemetry?.bossLootChests ?? [];
+  const nearestBossChest =
+    bossLootChests.length > 0
+      ? bossLootChests.reduce((best, cur) =>
+          cur.distanceMeters < best.distanceMeters ? cur : best,
+        )
+      : null;
+  const activeBossLootChest = telemetry?.activeBossLootChest ?? null;
   const finisherSnap = telemetry?.finisherCinematic ?? null;
   const activePlayerCc = combatSnap?.activePlayerCc ?? null;
   const ccImmunityRemainingSec = combatSnap?.ccImmunityRemainingSec ?? 0;
@@ -1638,21 +1647,94 @@ export function LakeExplorerView({
         </div>
       )}
 
-      {/* BOSS 击败后传送门激活距离指引条（画面最上方透明提示） */}
-      {!initError && portalSnap?.activated && !portalSnap.promptOpen && !bossSnap?.visible && (
-        <div
-          role="status"
-          aria-label="秘境传送门已激活"
-          className="pointer-events-none absolute top-11 sm:top-10 left-1/2 z-20 w-[min(86vw,380px)] -translate-x-1/2 rounded-xl border border-sky-200/45 bg-sky-950/20 px-3 py-1.5 text-center text-[11px] text-white backdrop-blur-[3px] [text-shadow:0_1px_3px_rgba(15,23,42,0.92)]"
-        >
-          <span className="font-bold text-amber-200">秘境传送门已激活</span>
-          <span className="mx-1.5 text-white/60">·</span>
-          <span>前往「{portalSnap.nextRealmName}」</span>
-          <span className="ml-1 font-semibold text-cyan-200 tabular-nums">
-            ({portalSnap.distanceMeters}m)
-          </span>
-        </div>
-      )}
+      {/* BOSS 击败后顶部中央指引叠层（战利品宝箱 + 秘境传送门 + 5 分钟首领重生倒计时，垂直排布互不遮挡） */}
+      {!initError &&
+        !bossSnap?.visible &&
+        ((nearestBossChest && !activeBossLootChest) ||
+          (telemetry?.bossRespawnRemainingSec ?? 0) > 0 ||
+          (portalSnap?.activated &&
+            !portalSnap.promptOpen &&
+            !telemetry?.campaignVictoryPending)) && (
+          <div className="pointer-events-none absolute top-11 sm:top-10 left-1/2 z-20 flex w-[min(88vw,430px)] -translate-x-1/2 flex-col items-center gap-1.5">
+            {nearestBossChest && !activeBossLootChest && (
+              <div
+                role="status"
+                aria-label="首领战利品宝箱待拾取"
+                data-testid="boss-loot-chest-banner"
+                className="pointer-events-auto flex w-full items-center justify-center gap-2 rounded-xl border border-amber-300/65 bg-amber-950/78 px-3 py-1.5 text-center text-[11px] text-white shadow-md [text-shadow:0_1px_3px_rgba(15,23,42,0.92)]"
+              >
+                <span className="font-bold text-amber-300">首领宝箱</span>
+                <span className="truncate">
+                  {nearestBossChest.bossName} · {nearestBossChest.itemCount} 件装备待拾取
+                </span>
+                <span className="font-semibold text-cyan-200 tabular-nums shrink-0">
+                  ({nearestBossChest.distanceMeters}m)
+                </span>
+                {nearestBossChest.distanceMeters <= 4.5 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      lifecycleRef.current?.openBossLootChestPrompt(nearestBossChest.chestId)
+                    }
+                    className="ml-1 shrink-0 rounded-md bg-amber-400 px-2 py-0.5 text-[10px] font-extrabold text-slate-950 transition-colors hover:bg-amber-300 cursor-pointer"
+                  >
+                    开启
+                  </button>
+                )}
+              </div>
+            )}
+
+            {(telemetry?.bossRespawnRemainingSec ?? 0) > 0 && (() => {
+              const sec = telemetry?.bossRespawnRemainingSec ?? 0;
+              const mins = Math.floor(sec / 60);
+              const remSec = sec % 60;
+              const mmss = `${String(mins).padStart(2, '0')}:${String(remSec).padStart(2, '0')}`;
+              return (
+                <div
+                  role="status"
+                  aria-label="首领重生倒计时"
+                  data-testid="boss-respawn-countdown"
+                  className="w-full rounded-xl border border-violet-300/45 bg-slate-950/62 px-3 py-1.5 text-center text-[11px] text-slate-100 [text-shadow:0_1px_3px_rgba(15,23,42,0.92)] tabular-nums"
+                >
+                  <span className="font-bold text-violet-300">首领刷新倒计时</span>
+                  <span className="mx-1.5 text-white/50">·</span>
+                  <span>{telemetry?.bossRespawnBossName ?? '区域首领'}</span>
+                  <span className="ml-1.5 font-bold text-amber-300">{mmss}</span>
+                  <span className="ml-1.5 text-slate-300">（刷新可再战开箱）</span>
+                </div>
+              );
+            })()}
+
+            {portalSnap?.activated &&
+              !portalSnap.promptOpen &&
+              !telemetry?.campaignVictoryPending && (
+                <div
+                  role="status"
+                  aria-label={
+                    portalSnap.isVictoryPortal ? '终章通关传送门已激活' : '秘境传送门已激活'
+                  }
+                  className={`w-full rounded-xl border px-3 py-1.5 text-center text-[11px] text-white [text-shadow:0_1px_3px_rgba(15,23,42,0.92)] ${
+                    portalSnap.isVictoryPortal
+                      ? 'border-amber-300/60 bg-amber-950/55'
+                      : 'border-sky-200/45 bg-sky-950/50'
+                  }`}
+                >
+                  <span className="font-bold text-amber-200">
+                    {portalSnap.isVictoryPortal ? '终章通关传送门已激活' : '秘境传送门已激活'}
+                  </span>
+                  <span className="mx-1.5 text-white/60">·</span>
+                  <span>
+                    {portalSnap.isVictoryPortal
+                      ? '步入北侧传送门完成通关并开启下一周目'
+                      : `前往「${portalSnap.nextRealmName}」`}
+                  </span>
+                  <span className="ml-1 font-semibold text-cyan-200 tabular-nums">
+                    ({portalSnap.distanceMeters}m)
+                  </span>
+                </div>
+              )}
+          </div>
+        )}
 
       {/* 顶部中央透明 BOSS 血条与招式预警（无厚重黑底） */}
       {!initError && bossSnap && bossSnap.visible && (
@@ -2202,8 +2284,26 @@ export function LakeExplorerView({
         </div>
       )}
 
-      {/* 击败首领后步入传送门触发的传送选项框 */}
-      {!initError && portalSnap?.activated && portalSnap.promptOpen && (
+      {/* 击败首领后靠近触碰宝箱触发的装备详情与拾取提示框 */}
+      {!initError && activeBossLootChest && rpgSnap && (
+        <BossLootChestModal
+          chest={activeBossLootChest.chest}
+          rpgSnap={rpgSnap}
+          onClaim={(chestId, autoEquip) => {
+            lifecycleRef.current?.claimBossLootChest(chestId, autoEquip);
+          }}
+          onDismiss={(chestId) => {
+            lifecycleRef.current?.dismissBossLootChestPrompt(chestId);
+          }}
+        />
+      )}
+
+      {/* 击败首领后步入传送门触发的传送选项框（S10 终章传送门改由下方通关与开启下一周目弹窗接管） */}
+      {!initError &&
+        !activeBossLootChest &&
+        portalSnap?.activated &&
+        portalSnap.promptOpen &&
+        !portalSnap.isVictoryPortal && (
         <div
           role="dialog"
           aria-modal="true"
@@ -2313,7 +2413,7 @@ export function LakeExplorerView({
               恭喜通关《幻境之旅》！
             </h2>
             <p className="mt-2.5 text-xs leading-relaxed text-slate-200">
-              你已肃清天空神殿三层平台全部 30 位高阶精英守卫，并三次击破终极首领「星穹神殿圣主」！
+              你已肃清天空神殿三层平台全部 90 位高阶精英守卫，并三次击破终极首领「星穹神殿圣主」！
             </p>
             <div className="mt-4 rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-left text-xs text-slate-300 space-y-1">
               <div className="font-semibold text-sky-200">
@@ -2321,7 +2421,11 @@ export function LakeExplorerView({
               </div>
               <div>· 完整继承当前等级、全部属性、技能与技能等级、装备背包与金币。</div>
               <div>· 全十境怪物与首领的血量、伤害、防御按难度曲线进一步攀升。</div>
-              <div>· 经验金币奖励、首领掉落与商店装备同步进阶，等级上限解锁至 Lv.{rpgSnap.maxLevel + 50}。</div>
+              <div>
+                {rpgSnap.newGamePlusCycle + 1 >= 2
+                  ? `· 三周目及后续周目角色与装备等级均封顶 Lv.${getNgPlusMaxLevel(rpgSnap.newGamePlusCycle + 1)}（不再升级），专注神装属性进阶与极限首领挑战。`
+                  : `· 经验金币奖励、首领掉落与商店装备同步进阶，角色等级上限解锁至 Lv.${getNgPlusMaxLevel(rpgSnap.newGamePlusCycle + 1)}。`}
+              </div>
             </div>
             <div className="mt-5 flex flex-col gap-2.5">
               {onStartNewGamePlus && (

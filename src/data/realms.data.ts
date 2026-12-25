@@ -208,7 +208,7 @@ export const DREAMLAND_REALMS: readonly RealmConfig[] = [
     bgmAssetKey: 'bgm_coral_coast',
     bossBgmAssetKey: 'bgm_boss_coral_coast',
     normalEnemyId: 'S07-MON-001',
-    bossEnemyId: 'ocean_emperor',
+    bossEnemyId: 'abyssal_mirror_hero',
     theme: {
       skyTop: '#1D9BF0',
       skyBottom: '#DDF6FF',
@@ -237,7 +237,7 @@ export const DREAMLAND_REALMS: readonly RealmConfig[] = [
     bgmAssetKey: 'bgm_starlight_ruins',
     bossBgmAssetKey: 'bgm_boss_starlight_ruins',
     normalEnemyId: 'S08-MON-001',
-    bossEnemyId: 'star_eclipse_blade',
+    bossEnemyId: 'stellar_sand_behemoth',
     theme: {
       skyTop: '#5FAEEB',
       skyBottom: '#EEF6FF',
@@ -266,7 +266,7 @@ export const DREAMLAND_REALMS: readonly RealmConfig[] = [
     bgmAssetKey: 'bgm_sky_realm',
     bossBgmAssetKey: 'bgm_boss_sky_realm',
     normalEnemyId: 'S09-MON-001',
-    bossEnemyId: 'thunder_mountain_king',
+    bossEnemyId: 'celestial_thunder_qilin',
     theme: {
       skyTop: '#2D9AEF',
       skyBottom: '#E0F5FF',

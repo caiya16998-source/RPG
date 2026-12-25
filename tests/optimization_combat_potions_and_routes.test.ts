@@ -433,12 +433,12 @@ describe('综合修正优化回归验证（水路通路 / 全HP药水衔接 / �
     controller.dispose();
   });
 
-  it('4 & 5. 突刺（20s CD，1.5s 初始眩晕每级 +0.1s，其余不变）与星辉暴击终结（4s 持续 + 固定 1s 眩晕）参数精确生效', () => {
+  it('4 & 5. 突刺（20s CD，无眩晕、不可打断前摇）与星辉暴击终结（4s 持续 + 固定 1s 眩晕）参数精确生效', () => {
     const thrust = HERO_SKILLS.find((s) => s.id === 'skill_azure_thrust')!;
     expect(thrust.cooldownSec).toBe(20);
     expect(thrust.cooldownReductionPerRankSec).toBe(0);
-    expect(thrust.baseStunSec).toBeCloseTo(1.5, 4);
-    expect(thrust.stunSecPerRank).toBeCloseTo(0.1, 4);
+    expect(thrust.baseStunSec ?? 0).toBe(0);
+    expect(thrust.stunSecPerRank ?? 0).toBe(0);
     expect(thrust.baseDamageMultiplier).toBeCloseTo(1.65, 4);
     expect(thrust.damageMultiplierPerRank).toBeCloseTo(0.24, 4);
     expect(thrust.range).toBeCloseTo(4.5, 4);
@@ -455,21 +455,21 @@ describe('综合修正优化回归验证（水路通路 / 全HP药水衔接 / �
 
     let thrustStatus = profile.getSnapshot().skills.find((s) => s.id === 'skill_azure_thrust')!;
     expect(thrustStatus.rank).toBe(1);
-    expect(thrustStatus.stunSec).toBeCloseTo(1.5, 4);
-    expect(thrustStatus.nextRankStunSec).toBeCloseTo(1.6, 4);
+    expect(thrustStatus.stunSec).toBe(0);
+    expect(thrustStatus.nextRankStunSec).toBeNull();
     expect(thrustStatus.cooldownSec).toBe(20);
 
     for (let targetRank = 2; targetRank <= 10; targetRank += 1) {
       expect(profile.upgradeSkill('skill_azure_thrust').ok).toBe(true);
       thrustStatus = profile.getSnapshot().skills.find((s) => s.id === 'skill_azure_thrust')!;
       expect(thrustStatus.rank).toBe(targetRank);
-      expect(thrustStatus.stunSec).toBeCloseTo(1.5 + (targetRank - 1) * 0.1, 4);
+      expect(thrustStatus.stunSec).toBe(0);
       expect(thrustStatus.cooldownSec).toBe(20);
     }
 
     const castThrustMax = profile.commitSkillCast('skill_azure_thrust');
     expect(castThrustMax.ok).toBe(true);
-    expect(castThrustMax.stunSec).toBeCloseTo(2.4, 4);
+    expect(castThrustMax.stunSec).toBe(0);
     expect(
       profile.getSnapshot().skills.find((s) => s.id === 'skill_azure_thrust')?.cooldownRemainingSec,
     ).toBeCloseTo(20, 1);

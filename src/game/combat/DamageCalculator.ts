@@ -6,8 +6,8 @@ import { SHIELD_BLOCK_CONFIG, type DamageCalculationInput, type DamageCalculatio
  * - 保证边界输入（零防御、超高防御、零倍率、负数防呆）行为确定可控。
  */
 export class DamageCalculator {
-  /** 防御减伤缩放常量：defense = 28 时约减伤 50%，平滑递增永不归零 */
-  public static readonly DEFENSE_K = 100;
+  /** 防御减伤缩放常量（紧凑 1/5 RPG 尺度）：defense = 6 时约减伤 51%，平滑递增永不归零 */
+  public static readonly DEFENSE_K = 20;
   public static readonly DEFENSE_WEIGHT = 3.5;
 
   static calculate(input: DamageCalculationInput): DamageCalculationResult {

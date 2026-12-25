@@ -44,9 +44,9 @@ export const S10_MONSTER_SPECIES: Readonly<Record<string, LateMonsterSpeciesDef>
     name: '星穹辉光枪骑',
     tier: 'elite',
     silhouette: 'halberdier',
-    maxHp: 2320,
-    attack: 150,
-    defense: 64,
+    maxHp: 464,
+    attack: 172,
+    defense: 13,
     moveSpeed: 4.5,
     patrolSpeed: 1.5,
     detectRange: 18.0,
@@ -93,9 +93,9 @@ export const S10_MONSTER_SPECIES: Readonly<Record<string, LateMonsterSpeciesDef>
     name: '古碑星轨圣卫',
     tier: 'elite',
     silhouette: 'knight',
-    maxHp: 2520,
-    attack: 154,
-    defense: 69,
+    maxHp: 504,
+    attack: 177,
+    defense: 14,
     moveSpeed: 4.1,
     patrolSpeed: 1.35,
     detectRange: 17.5,
@@ -143,9 +143,9 @@ export const S10_MONSTER_SPECIES: Readonly<Record<string, LateMonsterSpeciesDef>
     name: '天律星环祭司',
     tier: 'elite',
     silhouette: 'caster',
-    maxHp: 2220,
-    attack: 160,
-    defense: 61,
+    maxHp: 444,
+    attack: 183,
+    defense: 12,
     moveSpeed: 4.2,
     patrolSpeed: 1.4,
     detectRange: 19.0,
@@ -194,9 +194,9 @@ export const S10_MONSTER_SPECIES: Readonly<Record<string, LateMonsterSpeciesDef>
     name: '苍穹圣剑近卫',
     tier: 'elite',
     silhouette: 'duelist',
-    maxHp: 2580,
-    attack: 164,
-    defense: 67,
+    maxHp: 516,
+    attack: 188,
+    defense: 13,
     moveSpeed: 4.8,
     patrolSpeed: 1.6,
     detectRange: 18.5,
@@ -442,11 +442,11 @@ export const S10_FINAL_BOSS_NAME = '星穹神殿圣主' as const;
 
 /**
  * 天空神殿三阶递进 BOSS 配置（必须在三层平台连续击败三次才算最终消灭）：
- * - 对标 S09 雷霆山丘之王（maxHp: 19600, attack: 1344, defense: 196, damageMult: 1.30–2.20, scale: 7.85）；
+ * - 对标 S09 苍穹雷翼神兽（maxHp: 4120, attack: 271, defense: 41, damageMult: 1.30–2.20, scale: 7.85）；
  * - S10 场景倍率 8.80，一阶（初现）起即全面超越 S09 首领，一阶 → 二阶 → 三阶在基础攻击、技能倍率、生命、防御与出招节奏上梯次增强：
- *   - 第一阶（P1）：attack 1720 / damageMult 1.34–2.26 / maxHp 22400 / defense 214（不发经验与装备）；
- *   - 第二阶（P2）：attack 1850 / damageMult 1.42–2.38 / maxHp 25600 / defense 230（不发经验与装备）；
- *   - 第三阶（P3 终极形态）：attack 1980 / damageMult 1.50–2.50 / maxHp 29200 / defense 248（发放全额终章奖励并通关）。
+ *   - 第一阶（P1）：attack 1820 / damageMult 1.34–2.26 / maxHp 26000 / defense 216（不发经验与装备）；
+ *   - 第二阶（P2）：attack 1920 / damageMult 1.42–2.38 / maxHp 28600 / defense 232（不发经验与装备）；
+ *   - 第三阶（P3 终极形态）：attack 2020 / damageMult 1.50–2.50 / maxHp 31600 / defense 250（发放全额终章奖励并通关）。
  */
 export const S10_BOSS_STAGES: readonly SkyTempleBossStageConfig[] = [
   {
@@ -459,9 +459,9 @@ export const S10_BOSS_STAGES: readonly SkyTempleBossStageConfig[] = [
       name: '星穹神殿圣主 · 初现（一阶）',
       phase2Title: '星穹神殿圣主 · 初现【星环觉醒】',
       phase3Title: '星穹神殿圣主 · 初现【天律降临】',
-      maxHp: 26000,
-      attack: 1820,
-      defense: 216,
+      maxHp: 5200,
+      attack: 349,
+      defense: 43,
       detectRange: 27.0,
       moveSpeed: 4.95,
       patrolSpeed: 2.1,
@@ -490,9 +490,9 @@ export const S10_BOSS_STAGES: readonly SkyTempleBossStageConfig[] = [
       name: '星穹神殿圣主 · 凌霄（二阶）',
       phase2Title: '星穹神殿圣主 · 凌霄【双星共振】',
       phase3Title: '星穹神殿圣主 · 凌霄【穹顶震怒】',
-      maxHp: 28600,
-      attack: 1920,
-      defense: 232,
+      maxHp: 5720,
+      attack: 353,
+      defense: 46,
       detectRange: 28.0,
       moveSpeed: 5.2,
       patrolSpeed: 2.25,
@@ -521,9 +521,9 @@ export const S10_BOSS_STAGES: readonly SkyTempleBossStageConfig[] = [
       name: '星穹神殿圣主 · 终极裁决（三阶）',
       phase2Title: '星穹神殿圣主 · 终极裁决【创世圣环】',
       phase3Title: '星穹神殿圣主 · 终极裁决【苍穹神威】',
-      maxHp: 31600,
-      attack: 2020,
-      defense: 250,
+      maxHp: 6320,
+      attack: 357,
+      defense: 50,
       detectRange: 30.0,
       moveSpeed: 5.45,
       patrolSpeed: 2.4,

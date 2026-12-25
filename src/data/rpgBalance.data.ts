@@ -17,46 +17,45 @@ export interface SkillMasteryPerRankBonus {
 }
 
 /**
- * 技能加点永久属性成长表（替代装备强化）：
- * 每次消耗 1 技能点升级技能，除提升该技能的实战倍率外，还永久提供对应的剑术修为面板加成。
+ * 技能加点永久属性成长表（紧凑 1/5 RPG 尺度，技能实战倍率与机制保持不变）：
+ * 每次消耗 1 技能点升级技能，除提升该技能的实战效果外，还永久提供对应的剑术修为面板加成。
  * （Lv1 默认解锁等级为 1 级，额外加点次数 = rank - 1；暴击率加成保持不变）
- * - S10 毕业（Lv.48）时技能修为总占比约 25%，Lv.51+ 二周目及以后随等级平滑缩放以维持约 25% 占比。
  */
 export const SKILL_MASTERY_PER_UPGRADE: Readonly<Record<string, SkillMasteryPerRankBonus>> = {
   skill_shield_bash: {
-    attack: 5,
-    defense: 4,
-    maxHp: 30,
+    attack: 1,
+    defense: 1,
+    maxHp: 6,
     critRate: 0,
-    label: '每级永久 +5 攻击、+30 生命、+4 防御',
+    label: '每级永久 +1 攻击、+6 生命、+1 防御',
   },
   skill_azure_thrust: {
-    attack: 7,
-    defense: 1,
-    maxHp: 12,
+    attack: 2,
+    defense: 0,
+    maxHp: 3,
     critRate: 0.004,
-    label: '每级永久 +7 攻击、+12 生命、+1 防御、+0.4% 暴击',
+    label: '每级永久 +2 攻击、+3 生命、+0.4% 暴击',
   },
   skill_fortitude: {
-    attack: 3,
-    defense: 5,
-    maxHp: 50,
+    attack: 1,
+    defense: 1,
+    maxHp: 10,
     critRate: 0,
-    label: '每级永久 +50 生命、+5 防御、+3 攻击',
+    label: '每级永久 +10 生命、+1 防御、+1 攻击',
   },
   skill_berserk: {
-    attack: 6,
-    defense: 2,
-    maxHp: 20,
+    attack: 1,
+    defense: 0,
+    maxHp: 4,
     critRate: 0.005,
-    label: '每级永久 +6 攻击、+20 生命、+2 防御、+0.5% 暴击',
+    label: '每级永久 +1 攻击、+4 生命、+0.5% 暴击',
   },
   skill_dreamlight_finisher: {
-    attack: 6,
-    defense: 3,
-    maxHp: 32,
+    attack: 1,
+    defense: 1,
+    maxHp: 6,
     critRate: 0.005,
-    label: '每级永久 +6 攻击、+32 生命、+3 防御、+0.5% 暴击',
+    label: '每级永久 +1 攻击、+6 生命、+1 防御、+0.5% 暴击',
   },
 };
 
@@ -108,16 +107,16 @@ export const RPG_COMBAT_RULES = {
   critDamageMultiplier: 1.45,
   potionCooldownSec: 20,
   realmIncomingAttackScale: {
-    lake_secret: 1.2,
-    whisper_meadow: 1.85,
-    crystal_grove: 2.5,
-    amber_canyon: 3.2,
-    frost_mirror: 4.0,
-    moonlit_marsh: 4.85,
-    coral_coast: 5.75,
-    starlight_ruins: 6.75,
-    sky_realm: 7.85,
-    cloud_terrace: 8.8,
+    lake_secret: 1.55,
+    whisper_meadow: 4.8,
+    crystal_grove: 6.4,
+    amber_canyon: 6.5,
+    frost_mirror: 6.8,
+    moonlit_marsh: 8.2,
+    coral_coast: 8.8,
+    starlight_ruins: 9.2,
+    sky_realm: 14.2,
+    cloud_terrace: 14.5,
   } as Readonly<Record<RealmId, number>>,
 } as const;
 
@@ -239,7 +238,7 @@ export const RPG_ENEMY_REWARD_TABLE: Readonly<Record<string, RpgEnemyRewardSpec>
   'S07-ELITE-002': { xpReward: 2800, goldReward: 228, drops: [] },
   'S07-ELITE-003': { xpReward: 2850, goldReward: 235, drops: [] },
   'S07-ELITE-004': { xpReward: 2950, goldReward: 245, drops: [] },
-  ocean_emperor: {
+  abyssal_mirror_hero: {
     xpReward: 26000,
     goldReward: 940,
     isBoss: true,
@@ -257,7 +256,7 @@ export const RPG_ENEMY_REWARD_TABLE: Readonly<Record<string, RpgEnemyRewardSpec>
   'S08-ELITE-002': { xpReward: 3250, goldReward: 275, drops: [] },
   'S08-ELITE-003': { xpReward: 3350, goldReward: 285, drops: [] },
   'S08-ELITE-004': { xpReward: 3450, goldReward: 295, drops: [] },
-  star_eclipse_blade: {
+  stellar_sand_behemoth: {
     xpReward: 33500,
     goldReward: 1160,
     isBoss: true,
@@ -275,7 +274,7 @@ export const RPG_ENEMY_REWARD_TABLE: Readonly<Record<string, RpgEnemyRewardSpec>
   'S09-ELITE-002': { xpReward: 3700, goldReward: 333, drops: [] },
   'S09-ELITE-003': { xpReward: 3800, goldReward: 345, drops: [] },
   'S09-ELITE-004': { xpReward: 3950, goldReward: 358, drops: [] },
-  thunder_mountain_king: {
+  celestial_thunder_qilin: {
     xpReward: 42350,
     goldReward: 1430,
     isBoss: true,

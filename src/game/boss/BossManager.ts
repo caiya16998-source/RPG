@@ -74,8 +74,8 @@ export class BossManager {
     this.onAwakeningCompletedCb = options.onAwakeningCompleted;
     this.onBossDefeatedCb = options.onBossDefeated;
 
-    // 1. 先检查永久击败存档：若本区域深湖巨鳄已被击败，刷新或重进绝不再生成
-    if (options.saveManager.isBossDefeated(this.realmId, this.bossId)) {
+    // 1. 先检查首领 5 分钟重生冷却：冷却期内不生成 BOSS，5 分钟到期后重新生成可再战开箱
+    if (options.saveManager.isBossCurrentlyDefeated(this.realmId, this.bossId)) {
       this.permanentlyDefeated = true;
       this.awakeningTriggered = true;
       return;

@@ -295,6 +295,7 @@ export class S03MonsterEntity implements CombatTarget {
     sourcePos: { x: number; y: number; z: number },
     _knockback: number,
     isHeavy: boolean,
+    options?: { preventWindupInterrupt?: boolean },
   ): void {
     if (!this.isAlive()) return;
     const mult = isHeavy ? 1.0 : this.tuning.lightDamageFactor;
@@ -331,12 +332,14 @@ export class S03MonsterEntity implements CombatTarget {
       false,
     );
 
-    // 已取消怪物失衡状态
+    // 已取消怪物失衡状态；不可打断前摇的技能（如突刺）绝不打断攻击前摇
+    const canInterruptAttack =
+      !options?.preventWindupInterrupt && (this.tuning.lightHitInterruptsAttack || isHeavy);
     if (
       this.aiState !== 'Stagger' &&
-      (this.aiState !== 'Attack' || this.tuning.lightHitInterruptsAttack || isHeavy)
+      (this.aiState !== 'Attack' || canInterruptAttack)
     ) {
-      if (this.aiState === 'Attack' && (this.tuning.lightHitInterruptsAttack || isHeavy)) {
+      if (this.aiState === 'Attack' && canInterruptAttack) {
         this.attackCooldownSec = Math.max(this.attackCooldownSec, this.tuning.attackCooldownSec);
         this.attackSubPhase = 'idle';
         this.activeAttack = null;

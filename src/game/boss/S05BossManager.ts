@@ -66,7 +66,7 @@ export class S05BossManager {
     this.onAwakeningCompletedCb = options.onAwakeningCompleted;
     this.onBossDefeatedCb = options.onBossDefeated;
 
-    if (options.saveManager.isBossDefeated(this.realmId, this.bossId)) {
+    if (options.saveManager.isBossCurrentlyDefeated(this.realmId, this.bossId)) {
       this.permanentlyDefeated = true;
       this.awakeningTriggered = true;
       return;

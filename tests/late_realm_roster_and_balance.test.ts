@@ -217,11 +217,11 @@ describe('S06–S09 怪物增编（递增精英数量）与 S01–S09 锁定技�
     expect(HERO_SKILLS[3].buffValuePerRank).toBe(0.05);
     expect(HERO_SKILLS[4].baseDamageMultiplier).toBe(2.8);
     expect(HERO_SKILLS[4].damageMultiplierPerRank).toBe(0.2);
-    expect(SKILL_MASTERY_PER_UPGRADE.skill_shield_bash).toMatchObject({ attack: 5, defense: 4, maxHp: 30, critRate: 0 });
-    expect(SKILL_MASTERY_PER_UPGRADE.skill_azure_thrust).toMatchObject({ attack: 7, defense: 1, maxHp: 12, critRate: 0.004 });
-    expect(SKILL_MASTERY_PER_UPGRADE.skill_fortitude).toMatchObject({ attack: 3, defense: 5, maxHp: 50, critRate: 0 });
-    expect(SKILL_MASTERY_PER_UPGRADE.skill_berserk).toMatchObject({ attack: 6, defense: 2, maxHp: 20, critRate: 0.005 });
-    expect(SKILL_MASTERY_PER_UPGRADE.skill_dreamlight_finisher).toMatchObject({ attack: 6, defense: 3, maxHp: 32, critRate: 0.005 });
+    expect(SKILL_MASTERY_PER_UPGRADE.skill_shield_bash).toMatchObject({ attack: 1, defense: 1, maxHp: 6, critRate: 0 });
+    expect(SKILL_MASTERY_PER_UPGRADE.skill_azure_thrust).toMatchObject({ attack: 2, defense: 0, maxHp: 3, critRate: 0.004 });
+    expect(SKILL_MASTERY_PER_UPGRADE.skill_fortitude).toMatchObject({ attack: 1, defense: 1, maxHp: 10, critRate: 0 });
+    expect(SKILL_MASTERY_PER_UPGRADE.skill_berserk).toMatchObject({ attack: 1, defense: 0, maxHp: 4, critRate: 0.005 });
+    expect(SKILL_MASTERY_PER_UPGRADE.skill_dreamlight_finisher).toMatchObject({ attack: 1, defense: 1, maxHp: 6, critRate: 0.005 });
 
     // 验证 S02–S05 BOSS 技能倍率在数据层与运行层完全同步
     for (const atk of S02_BOSS_DEFINITION.attacks) {
@@ -269,13 +269,13 @@ describe('S06–S09 怪物增编（递增精英数量）与 S01–S09 锁定技�
     }
     const p1Before = boss.getHp();
     boss.applyDamage(
-      { rawDamage: 1000, mitigatedByDefense: 1000, finalDamage: 1000, wasBlocked: false, blockReductionRatio: 0, isCrit: false },
+      { rawDamage: 100, mitigatedByDefense: 100, finalDamage: 100, wasBlocked: false, blockReductionRatio: 0, isCrit: false },
       cfg.arenaCenter,
     );
-    expect(p1Before - boss.getHp()).toBe(1000);
+    expect(p1Before - boss.getHp()).toBe(100);
 
     // 压入 P2 (<= 70%)
-    const toP2 = Math.ceil(cfg.maxHp * 0.31);
+    const toP2 = Math.ceil(cfg.maxHp * 0.27);
     boss.applyDamage(
       { rawDamage: toP2, mitigatedByDefense: toP2, finalDamage: toP2, wasBlocked: false, blockReductionRatio: 0, isCrit: false },
       cfg.arenaCenter,
@@ -283,10 +283,10 @@ describe('S06–S09 怪物增编（递增精英数量）与 S01–S09 锁定技�
     expect(boss.getBossSnapshot(false).phase).toBe(2);
     const p2Before = boss.getHp();
     boss.applyDamage(
-      { rawDamage: 1000, mitigatedByDefense: 1000, finalDamage: 1000, wasBlocked: false, blockReductionRatio: 0, isCrit: false },
+      { rawDamage: 100, mitigatedByDefense: 100, finalDamage: 100, wasBlocked: false, blockReductionRatio: 0, isCrit: false },
       cfg.arenaCenter,
     );
-    expect(p2Before - boss.getHp()).toBe(860);
+    expect(p2Before - boss.getHp()).toBe(86);
 
     // 压入 P3 (<= 35%)
     const toP3 = Math.ceil(cfg.maxHp * 0.45);
@@ -297,10 +297,10 @@ describe('S06–S09 怪物增编（递增精英数量）与 S01–S09 锁定技�
     expect(boss.getBossSnapshot(false).phase).toBe(3);
     const p3Before = boss.getHp();
     boss.applyDamage(
-      { rawDamage: 1000, mitigatedByDefense: 1000, finalDamage: 1000, wasBlocked: false, blockReductionRatio: 0, isCrit: false },
+      { rawDamage: 100, mitigatedByDefense: 100, finalDamage: 100, wasBlocked: false, blockReductionRatio: 0, isCrit: false },
       cfg.arenaCenter,
     );
-    expect(p3Before - boss.getHp()).toBe(750);
+    expect(p3Before - boss.getHp()).toBe(75);
   });
 
   it('4. S01–S09 全程模拟：后期普通怪与精英怪越来越轻松，区域 BOSS 挑战难度严格逐关递增', () => {
@@ -647,24 +647,24 @@ describe('S06–S09 怪物增编（递增精英数量）与 S01–S09 锁定技�
       advanceLevel(RPG_ENEMY_REWARD_TABLE[r.bossId]?.xpReward ?? 0);
     }
 
-    // A. 普通怪与精英怪：越往后期越轻松（TTK 与承伤占比整体持续下降，S09 显著轻松于 S01/S05）
+    // A. 普通怪与精英怪：清怪效率平滑提升，同时维持健康实战伤害威胁（消除后期怪物零威胁问题）
     for (let i = 1; i < normalTtks.length; i += 1) {
       expect(normalTtks[i], `S0${i + 1} normal TTK <= S0${i}`).toBeLessThanOrEqual(normalTtks[i - 1] * 1.03);
-      expect(normalThreats[i], `S0${i + 1} normal threat <= S0${i}`).toBeLessThanOrEqual(normalThreats[i - 1] * 1.03);
       expect(eliteTtks[i], `S0${i + 1} elite TTK <= S0${i}`).toBeLessThanOrEqual(eliteTtks[i - 1] * 1.03);
-      expect(eliteThreats[i], `S0${i + 1} elite threat <= S0${i}`).toBeLessThanOrEqual(eliteThreats[i - 1] * 1.03);
     }
-    // 后期 S06–S09 严格逐关变轻松
     for (let i = 5; i < normalTtks.length; i += 1) {
       expect(normalTtks[i]).toBeLessThan(normalTtks[i - 1]);
-      expect(normalThreats[i]).toBeLessThan(normalThreats[i - 1]);
       expect(eliteTtks[i]).toBeLessThan(eliteTtks[i - 1]);
-      expect(eliteThreats[i]).toBeLessThan(eliteThreats[i - 1]);
     }
     expect(normalTtks[8]).toBeLessThan(normalTtks[0] * 0.7);
     expect(eliteTtks[8]).toBeLessThan(eliteTtks[0] * 0.7);
-    expect(normalThreats[8]).toBeLessThan(0.025);
-    expect(eliteThreats[8]).toBeLessThan(0.04);
+    // 后期普通怪与精英怪均维持真实可感知的承伤威胁（绝不跌至 0.5%–2% 刮痧区）
+    for (let i = 4; i < normalThreats.length; i += 1) {
+      expect(normalThreats[i], `S0${i + 1} normal threat >= 4.5%`).toBeGreaterThanOrEqual(0.045);
+      expect(normalThreats[i], `S0${i + 1} normal threat <= 18%`).toBeLessThanOrEqual(0.18);
+      expect(eliteThreats[i], `S0${i + 1} elite threat >= 7.5%`).toBeGreaterThanOrEqual(0.075);
+      expect(eliteThreats[i], `S0${i + 1} elite threat <= 25%`).toBeLessThanOrEqual(0.25);
+    }
 
     // B. 区域 BOSS（S01 → S09）：防御、受击倍率、有效击杀耗时、P1 基础伤害占比与 P3 终结技威胁度全部严格单调递增
     for (let i = 1; i < bossTtks.length; i += 1) {

@@ -60,17 +60,11 @@ const SLOT_LABELS: Readonly<Record<EquipmentSlot, string>> = {
 };
 
 const QUALITY_LABELS: Readonly<Record<EquipmentQuality, string>> = {
-  common: '普通',
-  uncommon: '优秀',
-  rare: '稀有',
   epic: '史诗',
   legendary: '传说',
 };
 
 const QUALITY_TEXT_CLASS: Readonly<Record<EquipmentQuality, string>> = {
-  common: 'text-slate-200',
-  uncommon: 'text-emerald-300',
-  rare: 'text-sky-300',
   epic: 'text-violet-300',
   legendary: 'text-amber-300',
 };
@@ -245,8 +239,18 @@ export function RpgManagementDrawer({
     showActionFeedback(
       res.ok,
       res.ok
-        ? `已出售「${def?.name ?? inst.itemId}」，获得 +${def?.sellPrice ?? 10} 金币`
-        : (res.reason ?? '出售失败'),
+        ? `已回收「${def?.name ?? inst.itemId}」，获得 +${def?.sellPrice ?? 1} 金币`
+        : (res.reason ?? '回收失败'),
+    );
+  };
+
+  const handleSellAllUnequipped = () => {
+    const res = heroProfile.sellAllUnequippedEquipment();
+    showActionFeedback(
+      res.ok,
+      res.ok
+        ? `已一键回收 ${res.soldCount} 件闲置装备，共获得 +${res.goldEarned} 金币`
+        : (res.reason ?? '无可回收的闲置装备'),
     );
   };
 
@@ -258,15 +262,6 @@ export function RpgManagementDrawer({
   const handleResetSkills = () => {
     const res = heroProfile.resetSkillPoints();
     showActionFeedback(res.ok, res.ok ? '已免费返还全部已投入技能点' : (res.reason ?? '无需重置'));
-  };
-
-  const handleBuyEquipment = (itemId: string) => {
-    const def = resolveEquipmentDefinition(itemId, snapshot.newGamePlusCycle);
-    const res = heroProfile.buyEquipment(itemId, realmId);
-    showActionFeedback(
-      res.ok,
-      res.ok ? `已购买「${def?.name ?? itemId}」并放入背包` : (res.reason ?? '购买失败'),
-    );
   };
 
   const handleBuyPotion = (potionId: string) => {
@@ -288,6 +283,10 @@ export function RpgManagementDrawer({
     .filter(([, count]) => count > 0)
     .map(([id, count]) => ({ def: POTION_BY_ID[id], count }))
     .filter((entry): entry is { def: NonNullable<typeof entry.def>; count: number } => Boolean(entry.def));
+
+  const unequippedBagItems = snapshot.equipmentBag.filter(
+    (inst) => !equippedIdSet.has(inst.instanceId),
+  );
 
   return (
     <div
@@ -706,7 +705,7 @@ export function RpgManagementDrawer({
                                   {skill.arcDegrees >= 360 ? '360°' : `${skill.arcDegrees}°`}
                                 </>
                               )}
-                              {skill.requiresFullCritGauge ? ' · 25次伤害集满暴击条必暴击' : ''}
+                              {skill.requiresFullCritGauge ? ' · 30次有效命中集满暴击条必暴击' : ''}
                             </span>
                           </div>
                           <p className="text-xs text-slate-300">{skill.description}</p>
@@ -851,7 +850,7 @@ export function RpgManagementDrawer({
 
                 {snapshot.equipmentBag.length === 0 ? (
                   <p className="mt-3 text-xs text-slate-400">
-                    背包暂无装备。击败怪物/首领或在商店购买装备即可提升基础战斗属性。
+                    背包暂无装备。击败各境首领并开启战利品宝箱即可获取史诗与传说装备（每箱随机 4 件，首领 5 分钟后重置刷新）。
                   </p>
                 ) : (
                   <div className="mt-1 divide-y divide-white/8">
@@ -922,7 +921,7 @@ export function RpgManagementDrawer({
                                   onClick={() => handleSell(inst)}
                                   className="rounded-lg bg-white/8 px-2.5 py-1.5 text-xs text-amber-200 hover:bg-white/15 cursor-pointer tabular-nums"
                                 >
-                                  出售 +{def.sellPrice}G
+                                  回收 +{def.sellPrice}G
                                 </button>
                               </>
                             )}
@@ -936,72 +935,19 @@ export function RpgManagementDrawer({
             </section>
           )}
 
-          {/* TAB 4: 区域商店 */}
+          {/* TAB 4: 区域商店（仅补给药水 + 1金币装备回收） */}
           {openTab === 'shop' && (
             <section className="space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
                 <div>
-                  <h3 className="text-sm font-bold text-white">{realmName} · 冒险补给商店</h3>
+                  <h3 className="text-sm font-bold text-white">{realmName} · 补给与装备回收商店</h3>
                   <p className="mt-0.5 text-xs text-slate-400">
-                    提供当前区域常规装备与补给药水；传说级盾牌、头盔、盔甲、鞋子仅限天空神殿（S10）商店高价购买（二周目同理），穿齐 6 件传说装备正面盾挡减伤由 65% 升至 75%。
+                    商店已停止出售装备，全部史诗与传说装备均通过击败各境首领开启战利品宝箱获取（每箱随机掉落 4 件，首领 5 分钟后重置刷新）；此处提供生命药水补给与闲置装备回收（统一 1 金币/件）。
                   </p>
                 </div>
                 <div className="inline-flex items-center gap-1.5 text-sm font-bold text-amber-300 tabular-nums">
                   <Coins className="h-4 w-4" aria-hidden="true" />
                   {snapshot.gold} 金币
-                </div>
-              </div>
-
-              {/* 区域装备货架 */}
-              <div>
-                <h4 className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-300 mb-2">
-                  <Shield className="h-3.5 w-3.5 text-sky-300" aria-hidden="true" />
-                  区域装备
-                </h4>
-                <div className="divide-y divide-white/8">
-                  {shopCatalog.equipment.map((item) => {
-                    const affordable = snapshot.gold >= item.buyPrice;
-                    const currentSlotInst = snapshot.equippedBySlot[item.slot];
-                    const currentSlotDef = currentSlotInst
-                      ? (resolveEquipmentDefinition(
-                          currentSlotInst.itemId,
-                          currentSlotInst.ngPlusCycle ?? 0,
-                        ) ?? null)
-                      : null;
-                    return (
-                      <div
-                        key={item.id}
-                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 py-2.5 text-xs"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <EquipmentIconBadge slot={item.slot} quality={item.quality} size="md" />
-                          <div className="min-w-0 space-y-0.5">
-                            <div className="flex flex-wrap items-center gap-x-2">
-                              <span className={`font-semibold ${QUALITY_TEXT_CLASS[item.quality]}`}>
-                                {item.name}
-                              </span>
-                              <span className="text-slate-400">
-                                {QUALITY_LABELS[item.quality]} · {SLOT_LABELS[item.slot]} · 需 Lv.{item.requiredLevel}
-                              </span>
-                            </div>
-                            <div className="text-[11px] text-slate-300 tabular-nums">
-                              {formatEquipmentStats(item)}
-                            </div>
-                            <EquipmentStatDiffRow incoming={item} equipped={currentSlotDef} />
-                          </div>
-                        </div>
-
-                        <button
-                          type="button"
-                          disabled={!affordable}
-                          onClick={() => handleBuyEquipment(item.id)}
-                          className="shrink-0 rounded-lg bg-amber-400 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-300 disabled:bg-white/10 disabled:text-slate-500 cursor-pointer tabular-nums"
-                        >
-                          购买 {item.buyPrice} 金币
-                        </button>
-                      </div>
-                    );
-                  })}
                 </div>
               </div>
 
@@ -1043,6 +989,68 @@ export function RpgManagementDrawer({
                     );
                   })}
                 </div>
+              </div>
+
+              {/* 闲置装备回收区（统一 1 金币/件） */}
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                  <h4 className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-300">
+                    <Shield className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                    闲置装备回收（统一 1 金币/件 · 当前可回收 {unequippedBagItems.length} 件）
+                  </h4>
+                  {unequippedBagItems.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleSellAllUnequipped}
+                      className="rounded-lg bg-amber-500/20 border border-amber-400/40 px-3 py-1 text-xs font-semibold text-amber-200 hover:bg-amber-500/30 cursor-pointer tabular-nums"
+                    >
+                      一键回收全部闲置 (+{unequippedBagItems.length}G)
+                    </button>
+                  )}
+                </div>
+                {unequippedBagItems.length === 0 ? (
+                  <p className="py-2 text-xs text-slate-400">
+                    当前背包没有闲置装备可回收。击败首领开启战利品宝箱获得的多余装备可在此统一按 1 金币/件回收。
+                  </p>
+                ) : (
+                  <div className="divide-y divide-white/8">
+                    {unequippedBagItems.map((inst) => {
+                      const def = resolveEquipmentDefinition(inst.itemId, inst.ngPlusCycle ?? 0);
+                      if (!def) return null;
+                      return (
+                        <div
+                          key={inst.instanceId}
+                          className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 py-2.5 text-xs"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <EquipmentIconBadge slot={def.slot} quality={def.quality} size="md" />
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-x-2">
+                                <span className={`font-semibold ${QUALITY_TEXT_CLASS[def.quality]}`}>
+                                  {def.name}
+                                </span>
+                                <span className="text-slate-400">
+                                  {QUALITY_LABELS[def.quality]} · {SLOT_LABELS[def.slot]} · 需 Lv.{def.requiredLevel}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-slate-300 tabular-nums">
+                                {formatEquipmentStats(def)}
+                              </div>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => handleSell(inst)}
+                            className="shrink-0 rounded-lg bg-white/10 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-white/18 cursor-pointer tabular-nums"
+                          >
+                            回收 +{def.sellPrice}G
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </section>
           )}

@@ -35,6 +35,7 @@ import {
   type CharacterArtAsset,
   type CharacterArtKind,
 } from './characterArtGallery.ts';
+import { S07_S09_BOSS_REDESIGN_SPECS } from './bossRedesignSpecs.data.ts';
 
 export type ConceptArtStatus = 'completed' | 'pending';
 export type ConceptArtSceneCode =
@@ -209,7 +210,7 @@ const VISUAL_BRIEFS: Readonly<Record<string, string>> = {
   'S07-ELITE-002': '沧澜潮灵卫：天蓝与碧青色重甲长戟潮灵卫，手持锋锐三叉戟护卫群岛。',
   'S07-ELITE-003': '珍珠海妖祭司：青蓝、珍珠白与粉珊瑚配色的海妖施法祭司，吟唱潮汐圣咏。',
   'S07-ELITE-004': '沉船礁锚巨灵：铁灰暗青重躯的沉船巨灵，挥舞附着荧光青蓝符文的巨型船锚。',
-  'S07-BOSS-001': '沧海神皇：碧海圣环台海洋霸主，鎏金珊瑚王冠、海皇三叉戟与三阶段怒涛神罚浪翼形态。',
+  'S07-BOSS-001': '沧澜幻影 · 渊海镜像（已接入替换原沧海神皇）：沿用主角 S07 碧海航风装身形与剑盾形制，改色为深渊靛紫板甲、暗金滚边与绯红珊瑚光纹，全技能参照主角普攻连斩与五大技能设计。',
   // S08 星沙圣域
   'S08-MON-001': '星金圣甲虫：琥珀鎏金甲壳与天蓝星核的沙漠圣甲虫，擅于星甲冲撞与耀金闪爆。',
   'S08-MON-002': '沙丘澜蜥：沙金土黄双足砂蜥，脊背闪烁青蓝星纹，能喷吐灼热砂流。',
@@ -218,7 +219,7 @@ const VISUAL_BRIEFS: Readonly<Record<string, string>> = {
   'S08-ELITE-002': '幻砂妖姬：琥珀与深紫金边纱袍的沙漠法系妖姬，操控幻砂星梭与流沙星璇。',
   'S08-ELITE-003': '青铜星盘执律官：古铜与亮青涂装的重装执律骑士，掌御旋转星盘战戟。',
   'S08-ELITE-004': '炽沙胡狼战将：玄黑金甲橙焰配色的敏捷胡狼双刃战将，手持炽沙双弯刀。',
-  'S08-BOSS-001': '蚀星魔刃君：星碑圣殿广场星蚀君主，深靛青铜星图重甲、琥珀日蚀光轮与双持蚀星弯刃。',
+  'S08-BOSS-001': '噬星沙海巨兽（已接入替换原蚀星魔刃君）：体长 12.5m 的超巨型沙漠远古怪兽，曜黑鎏金圣甲虫四足重躯、熔沙炎缝、胸背天蓝星盘晶核与高耸黄金黑日蚀光轮蝎尾。',
   // S09 天空之境
   'S09-MON-001': '苍穹羽灵：天蓝与纯白金边浮空光羽灵体，释放光羽飞矢与苍穹风环。',
   'S09-MON-002': '浮岩风鳐：蔚蓝冰白翠绿点缀的翼龙形浮空风鳐，擅长高空俯冲掠斩。',
@@ -227,7 +228,7 @@ const VISUAL_BRIEFS: Readonly<Record<string, string>> = {
   'S09-ELITE-002': '云岭山岳巨人：灰岩白雪金纹的巨型山岳构装巨人，双拳凝聚云岩重击。',
   'S09-ELITE-003': '天瀑圣琴织风者：靛蓝金白长袍的圣琴风律祭司，奏响音刃与天瀑和弦爆。',
   'S09-ELITE-004': '穹顶雷戟天骑：宝蓝鎏金重甲雷戟天骑，挥舞落雷重戟与天骑雷环。',
-  'S09-BOSS-001': '雷霆山丘之王：天空神殿圣环广场霸主，风暴岩钢鎏金板甲、狮纹云肩甲与符文雷霆巨锤。',
+  'S09-BOSS-001': '苍穹雷翼神兽（已接入替换原雷霆山丘之王）：体长 13.8m、四翼翼展 19.0m 的超巨型天穹云麒麟神兽，珍珠雪白圣鳞、皇家鎏金云铠、晶透电青雷电双角与踏云四蹄。',
   // S10 天空神殿（实装三层精英 + 三阶终局首领，对应四尊圣域守护神像）
   'S10-ELITE-001': '星穹辉光枪骑（对应北极星穹守护神像）：雪花白与宝蓝鎏金重装长枪精英，驻守天空神殿各层圣坛。',
   'S10-ELITE-002': '古碑星轨圣卫（对应南曜圣门守护神像）：象牙金与琥珀重甲守护骑士，掌御星轨盾击与圣门镇守。',
@@ -383,6 +384,37 @@ function toLateBossEntry(cfg: LateBossConfig): ConceptArtEntry {
   const meta = LATE_REALM_META[cfg.realmId];
   const galleryAssets = ASSETS_BY_CHARACTER_ID.get(meta.bossCode) ?? [];
   const primaryAsset = galleryAssets[0];
+  const redesign =
+    cfg.realmId === 'coral_coast' || cfg.realmId === 'starlight_ruins' || cfg.realmId === 'sky_realm'
+      ? S07_S09_BOSS_REDESIGN_SPECS[cfg.realmId]
+      : undefined;
+
+  if (redesign) {
+    return {
+      code: meta.bossCode,
+      id: redesign.id,
+      name: redesign.name,
+      species: `${redesign.archetypeLabel}（${redesign.speciesLabel}）`,
+      sceneCode: meta.sceneCode,
+      realmId: cfg.realmId,
+      realmName: meta.realmName,
+      tier: 'boss',
+      implementationStatus: 'implemented',
+      level: redesign.level,
+      maxHp: redesign.maxHp,
+      attack: redesign.attack,
+      defense: redesign.defense,
+      spawnCount: 1,
+      attackNames: redesign.attacks.map((a) => a.name),
+      status: primaryAsset ? 'completed' : 'pending',
+      imageUrl: primaryAsset?.url,
+      galleryAssets,
+      aspectNote: buildAspectNote(galleryAssets),
+      plannedGlbPath: `/assets/models/${meta.folder}/${redesign.id}.glb`,
+      visualBrief: VISUAL_BRIEFS[meta.bossCode] ?? redesign.appearanceBrief,
+    };
+  }
+
   return {
     code: meta.bossCode,
     id: cfg.id,
@@ -561,10 +593,10 @@ export function buildConceptArtCatalog(): ConceptArtCatalog {
     { sceneCode: 'S04', realmId: 'amber_canyon', realmName: '琥珀风谷', implementedInGame: true, implementationLabel: '已实装战斗与首领', list: s04Entries },
     { sceneCode: 'S05', realmId: 'frost_mirror', realmName: '冰雪王国', implementedInGame: true, implementationLabel: '已实装战斗与首领', list: s05Entries },
     { sceneCode: 'S06', realmId: 'moonlit_marsh', realmName: '冰冠堡垒', implementedInGame: true, implementationLabel: '已实装 36 怪 + 永冬巫王', list: s06Entries },
-    { sceneCode: 'S07', realmId: 'coral_coast', realmName: '碧海群岛', implementedInGame: true, implementationLabel: '已实装 38 怪 + 沧海神皇', list: s07Entries },
-    { sceneCode: 'S08', realmId: 'starlight_ruins', realmName: '星沙圣域', implementedInGame: true, implementationLabel: '已实装 40 怪 + 蚀星魔刃君', list: s08Entries },
-    { sceneCode: 'S09', realmId: 'sky_realm', realmName: '天空之境', implementedInGame: true, implementationLabel: '已实装 42 怪 + 雷霆山丘之王', list: s09Entries },
-    { sceneCode: 'S10', realmId: 'cloud_terrace', realmName: '天空神殿', implementedInGame: true, implementationLabel: '已实装 30 精英 + 三阶星穹神殿圣主', list: s10Entries },
+    { sceneCode: 'S07', realmId: 'coral_coast', realmName: '碧海群岛', implementedInGame: true, implementationLabel: '已实装 38 怪 + 首领重制定稿（渊海镜像）', list: s07Entries },
+    { sceneCode: 'S08', realmId: 'starlight_ruins', realmName: '星沙圣域', implementedInGame: true, implementationLabel: '已实装 40 怪 + 首领重制定稿（噬星沙海巨兽）', list: s08Entries },
+    { sceneCode: 'S09', realmId: 'sky_realm', realmName: '天空之境', implementedInGame: true, implementationLabel: '已实装 42 怪 + 首领重制定稿（苍穹雷翼神兽）', list: s09Entries },
+    { sceneCode: 'S10', realmId: 'cloud_terrace', realmName: '天空神殿', implementedInGame: true, implementationLabel: '已实装 90 精英 + 三阶星穹神殿圣主', list: s10Entries },
   ];
 
   const scenes: ConceptArtSceneSummary[] = sceneGroups.map(

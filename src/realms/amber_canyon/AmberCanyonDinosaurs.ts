@@ -34,50 +34,41 @@ interface PterosaurPlacement {
   readonly tintHex: number;
 }
 
-/** 16 只巨型地面恐龙（4 类物种均匀分布于琥珀风谷全图峡谷谷底与高地台地，零碰撞纯景观） */
-const GROUND_DINOS: readonly GroundDinoPlacement[] = [
-  // 巨型腕龙/雷龙（高耸 22~28m，极强远景地标感）
-  { species: 'brachiosaurus', x: -76, z: 162, yaw: 0.65, scale: 1.15, phase: 0.2, tintHex: 0xb58652 },
-  { species: 'brachiosaurus', x: 84, z: 148, yaw: -0.95, scale: 1.25, phase: 1.4, tintHex: 0x8e9a5b },
-  { species: 'brachiosaurus', x: -84, z: 6, yaw: 1.2, scale: 1.2, phase: 2.7, tintHex: 0xc29158 },
-  { species: 'brachiosaurus', x: 76, z: -64, yaw: -2.1, scale: 1.12, phase: 4.1, tintHex: 0x7a9464 },
-  { species: 'brachiosaurus', x: -64, z: -116, yaw: 0.45, scale: 1.18, phase: 5.2, tintHex: 0xa87e4e },
+/**
+ * 7 只巨型地面恐龙（4 类物种分布于琥珀风谷低地盆地与深邃峡谷谷底平坦开阔处，零穿模、纯景观；
+ * 严格避开全部山顶平台、风车平台、终点风台、石柱基座、栈道、吊桥与主路）
+ */
+export const AMBER_CANYON_GROUND_DINOS: readonly GroundDinoPlacement[] = [
+  // 巨型腕龙/雷龙（2 只：南侧山麓西侧盆地 + 西北深谷谷底）
+  { species: 'brachiosaurus', x: -58, z: 214, yaw: 0.72, scale: 0.92, phase: 0.2, tintHex: 0xb58652 },
+  { species: 'brachiosaurus', x: -64, z: -56, yaw: 0.52, scale: 0.96, phase: 2.7, tintHex: 0xc29158 },
 
-  // 巨型霸王龙（11~14m 高，威猛掠食者轮廓）
-  { species: 'trex', x: 24, z: 130, yaw: -0.7, scale: 1.15, phase: 0.8, tintHex: 0xa64b35 },
-  { species: 'trex', x: -88, z: 82, yaw: 1.15, scale: 1.08, phase: 2.1, tintHex: 0x8f3f2d },
-  { species: 'trex', x: 88, z: -6, yaw: -1.4, scale: 1.18, phase: 3.4, tintHex: 0xb8593c },
-  { species: 'trex', x: 74, z: -114, yaw: -2.4, scale: 1.22, phase: 4.8, tintHex: 0x99422e },
+  // 巨型霸王龙（1 只：中西深谷开阔谷底）
+  { species: 'trex', x: -64, z: 42, yaw: 0.95, scale: 0.95, phase: 1.8, tintHex: 0xa64b35 },
 
-  // 巨型三角龙（厚重盾角轮廓）
-  { species: 'triceratops', x: -42, z: 118, yaw: 0.85, scale: 1.22, phase: 1.1, tintHex: 0x8c7355 },
-  { species: 'triceratops', x: 86, z: 72, yaw: -1.3, scale: 1.25, phase: 2.6, tintHex: 0x766954 },
-  { species: 'triceratops', x: -72, z: -68, yaw: 0.6, scale: 1.18, phase: 4.4, tintHex: 0x9c7b56 },
-  { species: 'triceratops', x: -48, z: -30, yaw: 1.4, scale: 1.12, phase: 5.5, tintHex: 0x7d6b4f },
+  // 巨型三角龙（2 只：南侧山麓东侧盆地 + 中央峡谷谷底）
+  { species: 'triceratops', x: 62, z: 210, yaw: -1.1, scale: 0.95, phase: 1.1, tintHex: 0x8c7355 },
+  { species: 'triceratops', x: -16, z: 42, yaw: 0.45, scale: 0.94, phase: 3.4, tintHex: 0x9c7b56 },
 
-  // 巨型剑龙（双排菱形背板 + 尾刺）
-  { species: 'stegosaurus', x: 46, z: 48, yaw: -0.9, scale: 1.22, phase: 0.5, tintHex: 0x6b8456 },
-  { species: 'stegosaurus', x: -34, z: 42, yaw: 0.75, scale: 1.18, phase: 3.0, tintHex: 0x877b46 },
-  { species: 'stegosaurus', x: 38, z: -98, yaw: -1.8, scale: 1.25, phase: 4.9, tintHex: 0x6f8754 },
+  // 巨型剑龙（2 只：东南谷底 + 中东谷底）
+  { species: 'stegosaurus', x: 68, z: 162, yaw: -1.35, scale: 0.96, phase: 0.5, tintHex: 0x6b8456 },
+  { species: 'stegosaurus', x: 70, z: -18, yaw: -1.6, scale: 0.92, phase: 4.2, tintHex: 0x877b46 },
 ];
 
-/** 14 只巨型巡弋翼龙（全峡谷上空多高度均匀分布，振翅滑翔） */
-const SKY_PTEROSAURS: readonly PterosaurPlacement[] = [
-  { centerX: -52, centerZ: 170, rx: 46, rz: 36, altitudeY: 34, speed: 0.24, phase: 0.1, scale: 1.15, tintHex: 0xc26e42 },
-  { centerX: 60, centerZ: 156, rx: 50, rz: 40, altitudeY: 42, speed: 0.21, phase: 1.2, scale: 1.3, tintHex: 0x9c573c },
-  { centerX: -82, centerZ: 96, rx: 44, rz: 44, altitudeY: 48, speed: 0.22, phase: 2.3, scale: 1.2, tintHex: 0xd1864d },
-  { centerX: 14, centerZ: 92, rx: 56, rz: 38, altitudeY: 38, speed: 0.25, phase: 3.4, scale: 1.1, tintHex: 0xa8643a },
-  { centerX: 88, centerZ: 64, rx: 48, rz: 42, altitudeY: 54, speed: 0.19, phase: 4.5, scale: 1.35, tintHex: 0x8a523c },
-  { centerX: -46, centerZ: 28, rx: 52, rz: 42, altitudeY: 44, speed: 0.23, phase: 5.6, scale: 1.22, tintHex: 0xc97b49 },
-  { centerX: 54, centerZ: 12, rx: 46, rz: 48, altitudeY: 50, speed: 0.2, phase: 0.9, scale: 1.28, tintHex: 0xb3683b },
-  { centerX: -88, centerZ: -38, rx: 46, rz: 44, altitudeY: 56, speed: 0.21, phase: 1.9, scale: 1.32, tintHex: 0x96583a },
-  { centerX: 4, centerZ: -32, rx: 58, rz: 40, altitudeY: 46, speed: 0.24, phase: 2.9, scale: 1.18, tintHex: 0xd48d53 },
-  { centerX: 86, centerZ: -52, rx: 48, rz: 44, altitudeY: 60, speed: 0.18, phase: 3.9, scale: 1.38, tintHex: 0xa15a38 },
-  { centerX: -58, centerZ: -98, rx: 48, rz: 42, altitudeY: 52, speed: 0.22, phase: 4.8, scale: 1.25, tintHex: 0xc47344 },
-  { centerX: 56, centerZ: -108, rx: 50, rz: 40, altitudeY: 58, speed: 0.2, phase: 5.8, scale: 1.3, tintHex: 0x8f5038 },
-  { centerX: 0, centerZ: -136, rx: 64, rz: 36, altitudeY: 64, speed: 0.19, phase: 0.5, scale: 1.42, tintHex: 0xba6b40 },
-  { centerX: -14, centerZ: 148, rx: 62, rz: 38, altitudeY: 56, speed: 0.21, phase: 2.6, scale: 1.26, tintHex: 0xcc804c },
+/**
+ * 6 只高空巡弋翼龙（在峡谷低空开阔空域优雅盘旋，全程距地形 ≥ 23m 且远离山顶平台，零穿模）
+ */
+export const AMBER_CANYON_SKY_PTEROSAURS: readonly PterosaurPlacement[] = [
+  { centerX: -48, centerZ: 178, rx: 36, rz: 28, altitudeY: 38, speed: 0.22, phase: 0.2, scale: 1.05, tintHex: 0xc26e42 },
+  { centerX: 54, centerZ: 150, rx: 34, rz: 30, altitudeY: 44, speed: 0.2, phase: 1.5, scale: 1.12, tintHex: 0x9c573c },
+  { centerX: -44, centerZ: 58, rx: 32, rz: 32, altitudeY: 48, speed: 0.21, phase: 2.7, scale: 1.08, tintHex: 0xd1864d },
+  { centerX: 44, centerZ: 42, rx: 32, rz: 30, altitudeY: 50, speed: 0.19, phase: 3.8, scale: 1.15, tintHex: 0xa8643a },
+  { centerX: -48, centerZ: -44, rx: 34, rz: 30, altitudeY: 52, speed: 0.22, phase: 4.9, scale: 1.1, tintHex: 0xc97b49 },
+  { centerX: 4, centerZ: -16, rx: 38, rz: 26, altitudeY: 48, speed: 0.23, phase: 5.7, scale: 1.06, tintHex: 0xd48d53 },
 ];
+
+const GROUND_DINOS = AMBER_CANYON_GROUND_DINOS;
+const SKY_PTEROSAURS = AMBER_CANYON_SKY_PTEROSAURS;
 
 const _color = new THREE.Color();
 const _mat4 = new THREE.Matrix4();

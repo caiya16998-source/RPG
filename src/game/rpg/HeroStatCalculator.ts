@@ -72,7 +72,7 @@ export function computeHeroStats(params: {
     } else if (buff.kind === 'double_damage') {
       outgoingDamageMultiplier *= 1 + buff.multiplierBonus;
     } else if (buff.kind === 'damage_reduction') {
-      incomingDamageReduction = Math.min(0.95, Math.max(incomingDamageReduction, buff.multiplierBonus));
+      incomingDamageReduction = Math.min(1.0, Math.max(incomingDamageReduction, buff.multiplierBonus));
     }
   }
 
@@ -86,7 +86,7 @@ export function computeHeroStats(params: {
     Math.round((base.defense + eqDef + skillMasteryBonus.defense) * buffDefenseMultiplier),
   );
   const totalCritRate = Number(
-    Math.min(0.55, Math.max(0, base.critRate + eqCrit + skillMasteryBonus.critRate)).toFixed(4),
+    Math.min(0.9, Math.max(0, base.critRate + eqCrit + skillMasteryBonus.critRate)).toFixed(4),
   );
 
   const combatPower = Math.round(

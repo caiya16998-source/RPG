@@ -957,13 +957,13 @@ function buildEnemiesBossesChapter(artCatalog: ConceptArtCatalog): DesignDocChap
     return {
       realm: realmLabel,
       id: spec.id,
-      name: `${spec.name}（新版定稿 · 待替换原${spec.replacesLegacyBossName}）`,
+      name: `${spec.name}（已接入 · 替换原${spec.replacesLegacyBossName}）`,
       level: spec.level,
       maxHp: spec.maxHp,
       attack: spec.attack,
       incomingScale,
       defense: spec.defense,
-      phases: `三阶段：${spec.phase1Title.split('·')[1]?.trim() ?? 'P1'} (100–70%) / ${spec.phase2Title.split('·')[1]?.trim() ?? 'P2'} (70–35%，减伤 14%) / ${spec.phase3Title.split('·')[1]?.trim() ?? 'P3'} (≤35%，减伤 25%)`,
+      phases: `三阶段：${spec.phase1Title.split('·')[1]?.trim() ?? 'P1'} (100–70%) / ${spec.phase2Title.split('·')[1]?.trim() ?? 'P2'} (70–35%，减伤 19%) / ${spec.phase3Title.split('·')[1]?.trim() ?? 'P3'} (≤35%，减伤 35%)`,
       arena: `${spec.arenaName} ${fmtVec3(arenaCenter)} · ${guardTotal}/${guardTotal} 清怪解锁`,
       behaviorSpec: `${spec.bodyDimensions} · 移速 ${spec.moveSpeed}（巡逻 ${spec.patrolSpeed} / 返程 ${spec.returnSpeed}）· 索敌 ${spec.detectRange}m · 碰撞 R${spec.colliderRadius}m / 受击 R${spec.hitRadius}m·H${spec.hitHeight}m · 战圈 R${spec.arenaRadius}m`,
       xpReward: spec.xpReward,
@@ -1139,7 +1139,7 @@ function buildEnemiesBossesChapter(artCatalog: ConceptArtCatalog): DesignDocChap
       const rs: BossRedesignSpec | undefined =
         'redesignSpec' in b ? (b.redesignSpec as BossRedesignSpec | undefined) : undefined;
       const redesignExtra = rs
-        ? `\n- **重制定位与形象配色**：${rs.archetypeLabel}（物种：${rs.speciesLabel}，已接入 3D 实战替换原「${rs.replacesLegacyBossName}」\`${rs.replacesLegacyBossId}\`）\n  - **色彩方案**：${rs.colorPalette}\n  - **造型设定**：${rs.appearanceBrief}\n- **新版设计中心原画 / 三视图 / 动作技能图**：\n\n![${rs.bossCode} ${rs.name} · 全身原画与正侧背三视图](${rs.artTurnaroundUrl})\n\n![${rs.bossCode} ${rs.name} · 关键动作、技能与阶段形态图](${rs.artActionUrl})`
+        ? `\n- **重制定位与形象配色**：${rs.archetypeLabel}（物种：${rs.speciesLabel}，已正式接入 3D 实战替换原「${rs.replacesLegacyBossName}」\`${rs.replacesLegacyBossId}\`）\n  - **色彩方案**：${rs.colorPalette}\n  - **造型设定**：${rs.appearanceBrief}\n- **新版原画 / 三视图 / 动作技能图**：\n\n![${rs.bossCode} ${rs.name} · 全身原画与正侧背三视图](${rs.artTurnaroundUrl})\n\n![${rs.bossCode} ${rs.name} · 关键动作、技能与阶段形态图](${rs.artActionUrl})`
         : '';
       return `### ${b.realm} 首领：**${b.name}**（\`${b.id}\`）
 - **基础面板与缩放**：Lv.${b.level} · HP ${b.maxHp} / 防御 ${b.defense} / 基础攻 ${b.attack}（×${b.incomingScale.toFixed(2)} = ${Math.round(b.attack * b.incomingScale)}）
@@ -1265,7 +1265,7 @@ ${cardLines}`;
   - 全部 10 位实战 BOSS（含 S10 三阶星穹神殿圣主）正常响应主角「盾击」「星辉暴击终结」施加的 **精准眩晕与打断时长**，提供战术打断窗口；技能 2「突刺」定位为纯高速突进穿刺，不附带眩晕且不打断敌人前摇。
   - 全部 10 位 BOSS 接入 \`MonsterHitReaction\` 局部加性受击反馈（依攻击类型与方向产生倾角、挤压及受击闪白，平滑恢复至当前骨骼动画姿态，不改变真实坐标与碰撞体，亦不触发额外失衡硬直锁死）。
   - 击败每境 BOSS 后在首领倒地处生成 3D 金色战利品宝箱，靠近触碰弹出掉落装备详情与拾取提示框，单次随机产出当境 **4 件装备**（2 件 100% 传说 + 2 件 50% 史诗 / 50% 传说），同时启动 **5 分钟实时刷新倒计时**（传送门永久保持开启，刷新后可重复挑战再领宝箱与金币）；其中 S10 需完成一阶→二阶→三阶三轮首领决战后方生成终章战利品宝箱并激活北侧终章传送门。
-  - **S07–S09 首领重制方案（设计中心定稿 · 待接入游戏替换）**：场景 7「碧海群岛」BOSS 重制为主角深渊镜像「**沧澜幻影 · 渊海镜像**」（沿用主角造型与 S07 现有数值、全套技能参照主角普攻连斩与五大技能设计）；场景 8「星沙圣域」重制为超巨型沙漠怪兽「**噬星沙海巨兽**」（体长 12.5m）；场景 9「天空之境」重制为超巨型四翼神兽「**苍穹雷翼神兽**」（体长 13.8m / 翼展 19.0m）。三大首领均已生成全套原画、正侧背三视图及动作技能图并归档至本章与原画中心。
+  - **S07–S09 新版首领（已正式接入游戏）**：场景 7「碧海群岛」BOSS 已正式接入为主角深渊镜像「**沧澜幻影 · 渊海镜像**」（沿用主角造型与 S07 现有数值、全套技能参照主角普攻连斩与五大技能设计）；场景 8「星沙圣域」已正式接入超巨型沙漠怪兽「**噬星沙海巨兽**」（体长 12.5m）；场景 9「天空之境」已正式接入超巨型四翼神兽「**苍穹雷翼神兽**」（体长 13.8m / 翼展 19.0m）。三大首领均已完成 3D 实战替换，配套全套原画、正侧背三视图及动作技能图已归档至本章与原画中心。
   - **全十境及多周目怪物伤害威胁标定**：针对中后期角色防御与生命同步膨胀的特性，S02–S10 普通怪/精英怪基础攻击与各境来袭缩放倍率已重新拉齐——一周目普通怪未格挡单次命中约造成 **6%–9% MaxHP**、精英怪约 **9%–15% MaxHP**、首领重击约 **20%–53% MaxHP**；二周目及 Lv.100 封顶的三周目+ 沿周目曲线持续攀升且零倒挂。
 
 ## 5.2 S01–S10 全 ${totals.speciesCount} 个战斗怪物物种详细图鉴（共 ${totals.placedEnemyCount} 只）

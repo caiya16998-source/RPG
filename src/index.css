@@ -370,4 +370,28 @@
     animation-name: cf-popup-reduced !important;
     animation-timing-function: ease-out !important;
   }
+
+  .scene-loading-pan {
+    animation: none !important;
+    transform: scale(1) !important;
+  }
 }
+
+@keyframes scene-loading-pan {
+  0% {
+    transform: scale(1.01) translate3d(0, 0, 0);
+  }
+  100% {
+    transform: scale(1.06) translate3d(-0.8%, -0.4%, 0);
+  }
+}
+
+.scene-loading-pan {
+  animation: scene-loading-pan 16s ease-out both;
+  will-change: transform;
+}
+
+.scene-loading-bar {
+  will-change: transform;
+}
+

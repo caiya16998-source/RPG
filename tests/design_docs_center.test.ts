@@ -68,7 +68,11 @@ describe('《幻境之旅》设计文档下载中心生成器', () => {
     expect(bundle.fullMarkdown).toContain('范围 2.4m');
     expect(bundle.fullMarkdown).toContain('范围 13.5m');
 
-    // S01–S10 全部 10 位 BOSS（含 S07/S08/S09 新版重制设计定稿与旧版替换映射、S10 三阶星穹神殿圣主）
+    // S01–S10 全部 10 位 BOSS（含 S07/S08/S09 已接入的新版首领与旧版替换归档、S10 三阶星穹神殿圣主）
+    expect(bundle.fullMarkdown).not.toContain('待替换');
+    expect(bundle.fullMarkdown).not.toContain('待接入游戏替换');
+    expect(bundle.fullMarkdown).not.toContain('新版定稿');
+    expect(bundle.fullMarkdown).toContain('S07–S09 新版首领（已正式接入游戏）');
     for (const bossName of [
       '深湖巨鳄',
       '瀑灵水蛟',

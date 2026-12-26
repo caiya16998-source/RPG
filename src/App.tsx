@@ -18,6 +18,7 @@ import {
   type GameUserSettings,
 } from './game/save/LocalSaveManager.ts';
 import { StartScreen } from './ui/start/StartScreen.tsx';
+import { SceneLoadingScreen } from './ui/world/SceneLoadingScreen.tsx';
 
 const LakeExplorerView = lazy(() =>
   import('./ui/world/LakeExplorerView.tsx').then((m) => ({ default: m.LakeExplorerView })),
@@ -381,11 +382,12 @@ function FoundationShell() {
   if (screenMode === 'realm' && activeWorldRealmId && (!assetManagerReady || !assetManagerRef.current)) {
     return (
       <div className={landscape.isForceRotated ? 'landscape-force-stage' : 'fixed inset-0 h-dvh w-dvw overflow-hidden'}>
-        <div className="flex h-full w-full items-center justify-center bg-slate-950 text-sky-100">
-          <div className="rounded-2xl border border-sky-400/25 bg-slate-900/95 px-6 py-4 text-sm font-medium shadow-xl">
-            正在载入 3D 幻境引擎与场景模块…
-          </div>
-        </div>
+        <SceneLoadingScreen
+          realmId={activeWorldRealmId}
+          progress={5}
+          stageLabel="正在载入 3D 幻境引擎与资源清单…"
+          compactLandscape={compactLandscape}
+        />
       </div>
     );
   }
@@ -401,11 +403,12 @@ function FoundationShell() {
       <div className={landscape.isForceRotated ? 'landscape-force-stage' : 'fixed inset-0 h-dvh w-dvw overflow-hidden'}>
         <Suspense
           fallback={
-            <div className="flex h-full w-full items-center justify-center bg-slate-950 text-sky-100">
-              <div className="rounded-2xl border border-sky-400/25 bg-slate-900/95 px-6 py-4 text-sm font-medium shadow-xl">
-                正在载入 3D 幻境引擎与场景模块…
-              </div>
-            </div>
+            <SceneLoadingScreen
+              realmId={activeWorldRealmId}
+              progress={7}
+              stageLabel="正在载入 3D 幻境引擎与场景模块…"
+              compactLandscape={compactLandscape}
+            />
           }
         >
           <LakeExplorerView

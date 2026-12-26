@@ -124,6 +124,15 @@ export default defineConfig(() => {
             optimizeJpegBatch(conceptJpgs, '1280x1280', '72');
           }
 
+          const distGeneratedImages = path.resolve(rootDir, 'dist/src/assets/images');
+          if (fs.existsSync(distGeneratedImages)) {
+            const loadingJpgs = fs
+              .readdirSync(distGeneratedImages)
+              .filter((name) => /\.(?:jpe?g)$/i.test(name))
+              .map((name) => path.join(distGeneratedImages, name));
+            optimizeJpegBatch(loadingJpgs, '1440x1440', '76');
+          }
+
           const distAiStudio = path.resolve(rootDir, 'dist/assets/aistudio');
           if (fs.existsSync(distAiStudio)) {
             const aiEntries = fs.readdirSync(distAiStudio);

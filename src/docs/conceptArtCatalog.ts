@@ -593,9 +593,9 @@ export function buildConceptArtCatalog(): ConceptArtCatalog {
     { sceneCode: 'S04', realmId: 'amber_canyon', realmName: '琥珀风谷', implementedInGame: true, implementationLabel: '已实装战斗与首领', list: s04Entries },
     { sceneCode: 'S05', realmId: 'frost_mirror', realmName: '冰雪王国', implementedInGame: true, implementationLabel: '已实装战斗与首领', list: s05Entries },
     { sceneCode: 'S06', realmId: 'moonlit_marsh', realmName: '冰冠堡垒', implementedInGame: true, implementationLabel: '已实装 36 怪 + 永冬巫王', list: s06Entries },
-    { sceneCode: 'S07', realmId: 'coral_coast', realmName: '碧海群岛', implementedInGame: true, implementationLabel: '已实装 38 怪 + 首领重制定稿（渊海镜像）', list: s07Entries },
-    { sceneCode: 'S08', realmId: 'starlight_ruins', realmName: '星沙圣域', implementedInGame: true, implementationLabel: '已实装 40 怪 + 首领重制定稿（噬星沙海巨兽）', list: s08Entries },
-    { sceneCode: 'S09', realmId: 'sky_realm', realmName: '天空之境', implementedInGame: true, implementationLabel: '已实装 42 怪 + 首领重制定稿（苍穹雷翼神兽）', list: s09Entries },
+    { sceneCode: 'S07', realmId: 'coral_coast', realmName: '碧海群岛', implementedInGame: true, implementationLabel: '已实装 38 怪 + 沧澜幻影 · 渊海镜像', list: s07Entries },
+    { sceneCode: 'S08', realmId: 'starlight_ruins', realmName: '星沙圣域', implementedInGame: true, implementationLabel: '已实装 40 怪 + 噬星沙海巨兽', list: s08Entries },
+    { sceneCode: 'S09', realmId: 'sky_realm', realmName: '天空之境', implementedInGame: true, implementationLabel: '已实装 42 怪 + 苍穹雷翼神兽', list: s09Entries },
     { sceneCode: 'S10', realmId: 'cloud_terrace', realmName: '天空神殿', implementedInGame: true, implementationLabel: '已实装 90 精英 + 三阶星穹神殿圣主', list: s10Entries },
   ];
 

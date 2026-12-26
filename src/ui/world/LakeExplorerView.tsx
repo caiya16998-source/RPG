@@ -59,6 +59,7 @@ import { PotionIconBadge, SkillIconBadge } from '../rpg/RpgItemIcons.tsx';
 import type { RpgDrawerTab } from '../rpg/RpgManagementDrawer.tsx';
 import { BossLootChestModal } from './BossLootChestModal.tsx';
 import { BossTacticalModal } from './BossTacticalModal.tsx';
+import { SceneLoadingScreen } from './SceneLoadingScreen.tsx';
 
 const HEAL_POTION_DEFS = POTION_CATALOG.filter((p) => p.effect === 'heal');
 
@@ -210,6 +211,17 @@ export function LakeExplorerView({
   const [initError, setInitError] = useState<string | null>(null);
   const [initErrorTitle, setInitErrorTitle] = useState<string>('3D 渲染引擎无法启动');
   const [initRetryKey, setInitRetryKey] = useState(0);
+  const [loadingState, setLoadingState] = useState<{
+    visible: boolean;
+    exiting: boolean;
+    percent: number;
+    stageLabel: string;
+  }>(() => ({
+    visible: true,
+    exiting: false,
+    percent: 8,
+    stageLabel: `正在载入${activeRealmConfig.name}场景模块…`,
+  }));
   const [topMenuOpen, setTopMenuOpen] = useState(false);
   const [rpgDrawerTab, setRpgDrawerTab] = useState<RpgDrawerTab | null>(null);
   const [audioMuted, setAudioMuted] = useState(initialAudioMuted);
@@ -259,7 +271,15 @@ export function LakeExplorerView({
 
     setInitError(null);
     setInitErrorTitle('3D 渲染引擎无法启动');
+    setLoadingState({
+      visible: true,
+      exiting: false,
+      percent: 8,
+      stageLabel: `正在载入${activeRealmConfig.name}场景模块…`,
+    });
     let disposed = false;
+    let fadeOutTimer: number | null = null;
+    let hideTimer: number | null = null;
     let lifecycle: SceneLifecycle | null = null;
 
     try {
@@ -312,10 +332,41 @@ export function LakeExplorerView({
       void loadRealmSceneBuilder(realmId)
         .then((sceneBuilder) => {
           if (disposed || !lifecycle) return;
-          return lifecycle.loadRealm(sceneBuilder, activeRealmConfig);
+          setLoadingState((prev) =>
+            prev.visible
+              ? { ...prev, percent: Math.max(prev.percent, 14), stageLabel: '正在初始化渲染环境…' }
+              : prev,
+          );
+          return lifecycle.loadRealm(sceneBuilder, activeRealmConfig, ({ percent, stageLabel }) => {
+            if (disposed) return;
+            setLoadingState((prev) => ({
+              visible: true,
+              exiting: false,
+              percent: Math.max(prev.percent, percent),
+              stageLabel,
+            }));
+          });
+        })
+        .then(() => {
+          if (disposed) return;
+          setLoadingState({
+            visible: true,
+            exiting: false,
+            percent: 100,
+            stageLabel: '准备就绪，踏入幻境…',
+          });
+          fadeOutTimer = window.setTimeout(() => {
+            if (disposed) return;
+            setLoadingState((prev) => ({ ...prev, exiting: true }));
+            hideTimer = window.setTimeout(() => {
+              if (disposed) return;
+              setLoadingState((prev) => ({ ...prev, visible: false, exiting: false }));
+            }, 320);
+          }, 180);
         })
         .catch((err: unknown) => {
           if (!disposed) {
+            setLoadingState({ visible: false, exiting: false, percent: 0, stageLabel: '' });
             setInitErrorTitle('3D 场景加载失败');
             setInitError(
               err instanceof Error
@@ -327,6 +378,8 @@ export function LakeExplorerView({
 
       return () => {
         disposed = true;
+        if (fadeOutTimer !== null) window.clearTimeout(fadeOutTimer);
+        if (hideTimer !== null) window.clearTimeout(hideTimer);
         unsubscribe();
         desktopInputRef.current?.reset();
         mobileInputRef.current?.reset();
@@ -336,6 +389,7 @@ export function LakeExplorerView({
         lifecycleRef.current = null;
       };
     } catch (err: unknown) {
+      setLoadingState({ visible: false, exiting: false, percent: 0, stageLabel: '' });
       setInitErrorTitle('3D 渲染引擎无法启动');
       setInitError(
         err instanceof Error ? err.message : '当前浏览器不支持 WebGL2 渲染，请切换至 Chrome/Safari 或启用硬件加速后重试。',
@@ -617,6 +671,17 @@ export function LakeExplorerView({
         onWheel={handleCanvasWheel}
         className="absolute inset-0 h-full w-full cursor-crosshair active:cursor-grabbing touch-none"
       />
+
+      {/* 场景切换与初始化加载画面（专属配图 + 真实阶段进度条 + 平滑淡出） */}
+      {!initError && loadingState.visible && (
+        <SceneLoadingScreen
+          realmId={realmId}
+          progress={loadingState.percent}
+          stageLabel={loadingState.stageLabel}
+          exiting={loadingState.exiting}
+          compactLandscape={isTouchDevice}
+        />
+      )}
 
       {/* WebGL 初始化失败兜底 */}
       {initError && (

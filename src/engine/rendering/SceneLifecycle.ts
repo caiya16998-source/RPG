@@ -518,10 +518,24 @@ export class SceneLifecycle {
   async loadRealm(
     builder: (ctx: RealmSceneBuildContext) => Promise<RealmSceneInstance> | RealmSceneInstance,
     realmConfig: RealmConfig,
+    onProgress?: (progress: { percent: number; stageLabel: string }) => void,
   ): Promise<void> {
     if (this.state === 'disposed') return;
+    const report = (percent: number, stageLabel: string) => {
+      onProgress?.({ percent, stageLabel });
+    };
+    const yieldFrame = () =>
+      new Promise<void>((resolve) => {
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(() => resolve());
+        } else {
+          setTimeout(resolve, 0);
+        }
+      });
+
     const t0 = performance.now();
     this.state = 'loading';
+    report(16, '正在清理上一场景并初始化渲染管线…');
     this.unloadCurrentRealm();
     const myLoadSeq = ++this.loadSeq;
 
@@ -541,6 +555,12 @@ export class SceneLifecycle {
       { sunDirection },
     );
 
+    report(30, `正在构建${realmConfig.name}地形与光影环境…`);
+    await yieldFrame();
+    if ((this.state as LifecycleState) === 'disposed' || myLoadSeq !== this.loadSeq) {
+      return;
+    }
+
     const builtRealm = await builder({
       sceneManager: this.sceneManager,
       collisionWorld: this.collisionWorld,
@@ -555,6 +575,7 @@ export class SceneLifecycle {
       }
       return;
     }
+    report(58, '正在安置主角与战斗控制器…');
 
     this.activeRealm = builtRealm;
     const latestQualityInfo = this.qualityManager.getInfo();
@@ -689,6 +710,7 @@ export class SceneLifecycle {
 
     // 阶段 5-A / 5-B + S06–S09：接入各区域正式普通怪、精英怪与专属首领
     // 若该境 BOSS 的 5 分钟刷新冷却在离场期间已到期，先清理过期时间戳（绝不触碰已击败普通/精英怪记录），防止入场后重复刷新首领
+    report(72, '正在集结区域怪物与专属首领…');
     this.saveManager.clearExpiredBossRespawn(canonicalRealmId);
     this.dummyCount = 0;
     const extraTempAssets: TemporaryAssetRecord[] = [];
@@ -777,6 +799,12 @@ export class SceneLifecycle {
       initialShadowMetrics.casterCullRadius,
     );
 
+    report(90, '正在预编译材质着色器与首帧光影…');
+    await yieldFrame();
+    if ((this.state as LifecycleState) === 'disposed' || myLoadSeq !== this.loadSeq) {
+      return;
+    }
+
     this.gameRenderer.precompile(this.sceneManager.scene, this.cameraManager.camera);
     this.loadTimeMs = Math.round(performance.now() - t0);
     this.state = 'running';
@@ -784,6 +812,7 @@ export class SceneLifecycle {
     this.audioSystem.playForRealm(canonicalRealmId);
     this.renderLoop.start();
     this.emitTelemetry();
+    report(100, '准备就绪，踏入幻境…');
   }
 
   pause(): void {

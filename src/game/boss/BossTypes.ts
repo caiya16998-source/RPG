@@ -22,6 +22,21 @@ export type BossAIState =
   | 'Return'
   | 'Dead';
 
+/**
+ * 严格判定首领是否已进入正式接战状态（玩家已步入战斗范围并与首领交战）：
+ * - Dormant / Awakening / Idle / Patrol / Return / Dead 均视为未接战，不得触发 BOSS 战音乐、专属战术机制、弹窗或演出。
+ */
+export function isBossEngagedInCombatState(state: BossAIState | null | undefined): boolean {
+  return (
+    state === 'Alert' ||
+    state === 'Chase' ||
+    state === 'Attack' ||
+    state === 'HitReact' ||
+    state === 'Stagger' ||
+    state === 'PhaseTransition'
+  );
+}
+
 export type BossAttackId = 'boss_bite' | 'boss_tail_sweep' | 'boss_water_wave';
 
 export type BossAttackSubPhase = 'idle' | 'telegraph' | 'active' | 'recovery';

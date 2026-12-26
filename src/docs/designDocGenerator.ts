@@ -59,6 +59,8 @@ import {
 } from '../engine/audio/AudioBusSystem.ts';
 import { BGM_MIX_STATE_SPECS } from '../engine/audio/BgmDuckingController.ts';
 import { REALM_BGM_TRACKS } from '../engine/audio/RealmBgmPlayer.ts';
+import { BOSS_TACTICAL_PROFILES } from '../game/boss/BossMechanicCatalog.ts';
+import type { BossSignatureMechanicKind } from '../game/boss/BossMechanicTypes.ts';
 import { BOSS_AI_STATE_RULES, DEEP_LAKE_CROC_CONFIG } from '../game/boss/BossTypes.ts';
 import { S02_WATER_WYRM_CONFIG } from '../game/boss/S02WaterWyrm.ts';
 import { S03_TREANT_CONFIG } from '../game/boss/S03Treant.ts';
@@ -1198,6 +1200,58 @@ ${b.attacks.map((x) => `  - ${x}`).join('\n')}`;
     )
     .join('\n');
 
+  const mechanicKindLabels: Record<BossSignatureMechanicKind, string> = {
+    safe_zone_kill: '青绿安全圈防秒杀（safe_zone_kill）',
+    swallow_capture: '不可打断吞噬压制（swallow_capture）',
+    sky_dive: '不可打断高空俯冲（sky_dive）',
+    burrow_eruption: '钻地隐匿三连破土（burrow_eruption）',
+    mirage_clones: '真假分身快速识破（mirage_clones）',
+  };
+
+  const bossMechanicMatrixRows = BOSS_TACTICAL_PROFILES.flatMap((profile) =>
+    profile.mechanics.map((m) => {
+      const card = profile.briefingCards.find((c) => c.id === m.id) ?? profile.briefingCards[0];
+      const dmgRule = m.trueInstantKill
+        ? '圈外严格真伤秒杀（无视格挡与坚毅）'
+        : m.kind === 'swallow_capture'
+          ? `不可打断，被吞压制 ${m.captureDurationSec ?? 1.8}s，固定扣 ${Math.round((m.fixedMaxHpRatio ?? 0.3) * 100)}% MaxHP`
+          : m.kind === 'sky_dive'
+            ? `不可打断，命中固定扣 ${Math.round((m.fixedMaxHpRatio ?? 0.3) * 100)}% MaxHP（升空 ${m.flightAltitudeY ?? 14}m${m.preludeHazardCount ? ` + ${m.preludeHazardCount} 道前导红圈` : ''}）`
+            : m.kind === 'burrow_eruption'
+              ? `潜地不可选中，共 ${m.waveCount ?? 3} 波，每波固定扣 ${Math.round((m.fixedMaxHpRatio ?? 0.22) * 100)}% MaxHP`
+              : `${m.cloneCount ?? 3} 假身（零攻击、300% 承伤），超时扣 ${Math.round((m.fixedMaxHpRatio ?? 0.3) * 100)}% MaxHP，击破真身 ${Math.round((m.trueBodyBreakHpRatio ?? 0.08) * 100)}% 护盾即破防`;
+      const timingSummary = `预警 ${m.telegraphSec}s / 首放 ${m.initialDelaySec}s / 冷却 ${m.cooldownSec}s / 破绽 ${m.exposeStaggerSec ?? 0}s`;
+      const interruptTag = m.uninterruptible ? '不可打断' : '可识破打断';
+      return `| S${String(profile.realmOrder).padStart(2, '0')} ${profile.realmName} | **${profile.bossName}** | **${m.name}** | ${mechanicKindLabels[m.kind]} | ${card?.warningColorLabel ?? '地面预警圈'} | ${timingSummary} | ${interruptTag} | ${dmgRule} |`;
+    }),
+  ).join('\n');
+
+  const bossTacticalDetailBlocks = BOSS_TACTICAL_PROFILES.map((profile) => {
+    const cardLines = profile.briefingCards
+      .map(
+        (c) =>
+          `  - **${c.name}**（${c.badgeLabel} · ${c.telegraphSecLabel} · 预警识别：${c.warningColorLabel}）\n    - **伤害与判定**：${c.damageSummary}\n    - **推荐反制**：${c.counterplay}`,
+      )
+      .join('\n');
+    return `#### S${String(profile.realmOrder).padStart(2, '0')} · ${profile.bossName}（\`${profile.profileKey}\`）
+- **核心战术口诀**：${profile.tagline}
+- **战前提醒**：${profile.summaryTip}
+- **专属技能战术卡片**：
+${cardLines}`;
+  }).join('\n\n');
+
+  const bossProgressiveScaleRows = DREAMLAND_REALMS.map((realm, idx) => {
+    const atkScale = RPG_COMBAT_RULES.realmIncomingAttackScale[realm.id];
+    const statScale = RPG_COMBAT_RULES.realmBossStatScale[realm.id];
+    const phaseArmor =
+      idx === 0
+        ? '二阶段减伤 5%（共 2 阶段）'
+        : idx <= 4
+          ? '二阶段减伤 17% / 三阶段减伤 32%'
+          : '二阶段减伤 19% / 三阶段减伤 35%';
+    return `| S${String(idx + 1).padStart(2, '0')} ${realm.name} | \`${realm.id}\` | ×${atkScale.toFixed(2)} | ×${statScale.hpMult.toFixed(2)} | ×${statScale.defMult.toFixed(2)} | ${phaseArmor} |`;
+  }).join('\n');
+
   const artArchiveMarkdown = buildMonsterArtArchiveMarkdown(artCatalog);
 
   const markdown = `# 第五章：全境怪物图鉴、十大首领战与原画档案馆
@@ -1296,7 +1350,51 @@ ${s10BossStageRows}
 | --- | --- | --- | --- | --- |
 ${s10GuardianRows}
 
-## 5.4 首领 12 状态 AI 状态机契约
+## 5.4 十境首领（S01–S10）差异化专属机制与战术预警系统
+
+> **设计目标**：打破传统“仅靠打断、格挡或坚毅硬扛”的单一 BOSS 战套路，为 S01–S10 全部十位首领（含 S10 一/二/三阶共 **${BOSS_TACTICAL_PROFILES.length} 套差异化战术档案**）赋予鲜明的空间博弈与机制辨识度，同时在 PC、平板与手机端均保证清晰预警与充裕反应窗口。
+
+### 1. 全局核心规则与交互契约
+
+- **严格接战范围触发机制**：首领处于 \`Dormant / Awakening / Idle / Patrol / Return / Dead\` 状态或主角尚未步入首领战斗范围时，**绝不**触发 BOSS 战专属音乐、**绝不**启动首领专属战术机制、**绝不**弹出战前战术简报或三段式登场演出；仅当主角真正进入首领战斗范围（首领进入 \`Alert / Chase / Attack / HitReact / Stagger / PhaseTransition\` 接战态）后方才无缝切换 5 首轮换 BOSS 战音乐并激活整套机制；若主角脱离首领追击范围使首领脱战返航，则立即中止当前机制、清除预警圈并恢复当前秘境原配音乐。
+- **全周目充裕预警窗口**：所有地面走位机制在全周目（含二周目及高周目）均严格保持 **2.5s–3.2s** 充裕预警时长（真假分身识破窗口 **10.0s**），且**不启用二/三阶段机制冷却加速**，确保手机与平板触控玩家同样拥有公平反应空间。
+- **高对比度预警视觉语言**：
+  - **青绿色安全庇护圈 + 垂直光柱**（\`safe_zone_kill\`）：倒计时归零时圈内完全无伤并使首领陷入破绽硬直；圈外触发**严格真伤秒杀，无视盾牌格挡与坚毅减伤**。
+  - **橙红双环不可打断锁定圈**（\`swallow_capture\` / \`sky_dive\`）：技能不可被盾击或终结技打断，命中固定扣除 **30% 最大生命**（吞噬额外压制 1.8s 后安全吐出；高空俯冲升空至 14–16m 期间不可选中），但预警期内跑出范围或翻滚即可**完全无伤躲开**并换取破绽反打窗口。
+  - **红色潜地破土预警圈**（\`burrow_eruption\`）：首领整躯潜入水底或沙海不可选中，连续发动 3 波追踪红圈破土突袭（每波命中扣 22% MaxHP），第 3 波钻出后露出明显硬直破绽。
+  - **真假分身识破机制**（\`mirage_clones\`）：分身**零攻击力**且**承伤高达 300%**（一两刀即可斩碎），真身脚下带有明显**金红蓄力纹环**；10 秒内对真身造成 ≥8% 最大生命伤害即可碎裂全部分身并令首领陷入 **3.0s 破绽眩晕**，超时未破盾则遭受 30% MaxHP 全屏镜像冲击。
+- **战前战术简报弹窗与随时复看**：主角首次步入该首领正式战斗范围并在登场专属表演结束后，自动暂停战斗并弹出《首领战术简报》告警窗，完整列出首领专属技能、预警色标、不可打断提示与应对要领，点击「迎战」后立即开打；战斗过程中顶部首领血条右侧常驻「首领战术」复看按钮，玩家可随时暂停查阅。
+- **首领方案 A 渐进强化与阶段护甲减伤**：
+  - 全十境首领采用渐进倍率强化（攻击 +15%–+20%、生命 ×1.20–×1.48、防御 ×1.15–×1.25），普通怪与精英怪不受影响；
+  - 首领阶段护甲减伤全量上调（二阶段统一再 +5%、三阶段统一再 +10%）：S01 二阶段减伤 **5%**；S02–S05 二阶段减伤 **17%** / 三阶段减伤 **32%**；S06–S10 二阶段减伤 **19%** / 三阶段减伤 **35%**。
+
+### 2. 五大差异化专属机制原语规范
+
+| 机制原语 | 代表首领 | 视觉预警与表现 | 不可打断与减伤判定 | 核心反制与破绽奖励 |
+| --- | --- | --- | --- | --- |
+| \`safe_zone_kill\` | S03 古松守卫、S05 冰川巨灵王、S06 永冬巫王、S10 三阶圣主 | 青绿色安全庇护圈 + 14m 垂直发光光柱（S05/S06/S10 叠加前导红圈干扰） | 不可打断；圈外严格真伤秒杀，无视格挡与坚毅 | 停手疾跑/翻滚进入青绿光柱圈，引爆后无伤并触发首领硬直 |
+| \`swallow_capture\` | S01 深湖巨鳄、S08 噬星沙海巨兽 | 橙红双环正面锁定区；命中后隐藏主角 1.8s 模拟吞入腹中再吐出 | 严格不可打断，命中固定扣 30% MaxHP（无视格挡与坚毅） | 预警 2.6s 内侧跑或翻滚出圈即可无伤规避并触发硬直 |
+| \`sky_dive\` | S04 琥珀岩龙、S09 苍穹雷翼神兽、S10 二/三阶圣主 | 首领展翼升至 14–16m 高空（不可选中），地面生成橙红俯冲大圈（S09/S10 叠加落雷/星陨红圈） | 严格不可打断，命中固定扣 30% MaxHP（无视格挡与坚毅） | 预警 2.8s 内穿过前导红圈并跑出/翻滚出俯冲大圈，落地后猛攻破绽 |
+| \`burrow_eruption\` | S02 瀑灵水蛟、S08 噬星沙海巨兽 | 首领潜入水潭/黄沙地底隐匿不可选中，连续 3 波红色破土预警圈 + 水沙波纹 | 不可打断，每波命中固定扣 22% MaxHP（可被格挡/坚毅减免） | 保持移动依次躲开 3 波红圈，第 3 波钻出地面后露出破绽 |
+| \`mirage_clones\` | S07 沧澜幻影、S10 一阶圣主 | 生成 2–3 个高脆半透明幻影分身，真身脚下周期刷新金红蓄力纹环 | 可通过识破并击破真身 8% HP 护盾打断；超时全屏扣 30% MaxHP | 假身无攻且承伤 300%，迅速锁定金红纹环真身集火破盾，换取 3.0s 眩晕 |
+
+### 3. S01–S10 全首领差异化专属机制总览表（共 ${BOSS_TACTICAL_PROFILES.length} 套配置）
+
+| 所属秘境 | 首领名称 | 专属战术技能 | 机制类型 | 预警色标 | 节奏参数（预警/首放/冷却/破绽） | 打断判定 | 伤害与机制规则 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+${bossMechanicMatrixRows}
+
+### 4. 十境首领渐进强化与阶段护甲减伤一览表
+
+| 所属秘境 | 境域 ID | 首领来袭攻击缩放 | 首领生命渐进倍率 | 首领防御渐进倍率 | 阶段护甲减伤（P2 / P3） |
+| --- | --- | --- | --- | --- | --- |
+${bossProgressiveScaleRows}
+
+### 5. 各首领战前战术简报与应对细则
+
+${bossTacticalDetailBlocks}
+
+## 5.5 首领 12 状态 AI 状态机契约
 
 | 状态名称 | 优先级 | 移动权限 | 伤害权限 | 行为定义 |
 | --- | --- | --- | --- | --- |
@@ -1310,9 +1408,15 @@ ${artArchiveMarkdown}
     order: 5,
     slug: 'enemies-and-bosses',
     title: '怪物图鉴、十大首领与原画档案',
-    subtitle: `${totals.speciesCount} 个物种（${totals.placedEnemyCount} 只配置）、${totals.bossCount} 大 BOSS（含 S10 三阶圣主）与 ${CHARACTER_ART_ASSETS.length} 张原画三视图全档`,
-    summary: `覆盖 S01–S10 全部 ${totals.placedEnemyCount} 只守卫、10 大实战 BOSS（含天空神殿三阶递进圣主）、S10 4 尊神像及全项目 ${CHARACTER_ART_ASSETS.length} 张原画/三视图/动作图资产。`,
-    tags: [`${totals.speciesCount}物种图鉴`, `${totals.bossCount}大BOSS`, 'S10三阶圣主', `${CHARACTER_ART_ASSETS.length}张原画档案`],
+    subtitle: `${totals.speciesCount} 个物种（${totals.placedEnemyCount} 只配置）、${totals.bossCount} 大 BOSS（含差异化专属机制与 S10 三阶圣主）与 ${CHARACTER_ART_ASSETS.length} 张原画三视图全档`,
+    summary: `覆盖 S01–S10 全部 ${totals.placedEnemyCount} 只守卫、10 大实战 BOSS（含差异化专属机制与战术预警系统、天空神殿三阶递进圣主）、S10 4 尊神像及全项目 ${CHARACTER_ART_ASSETS.length} 张原画/三视图/动作图资产。`,
+    tags: [
+      `${totals.speciesCount}物种图鉴`,
+      `${totals.bossCount}大BOSS`,
+      '差异化专属机制',
+      'S10三阶圣主',
+      `${CHARACTER_ART_ASSETS.length}张原画档案`,
+    ],
     markdown,
   };
 }
@@ -1856,6 +1960,8 @@ ${chapters.map((c) => c.markdown).join('\n\n---\n\n')}
       cloud_terrace: S10_BOSS_STAGES,
     },
     bossAiStateRules: BOSS_AI_STATE_RULES,
+    bossTacticalProfiles: BOSS_TACTICAL_PROFILES,
+    bossProgressiveStatScale: RPG_COMBAT_RULES.realmBossStatScale,
     bossRedesignSpecs: S07_S09_BOSS_REDESIGN_LIST,
     skyTempleBossStages: S10_BOSS_STAGES,
     skyTempleGuardians: SKY_TEMPLE_GUARDIAN_SPECS,

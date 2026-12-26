@@ -413,9 +413,11 @@ export class DeepLakeCrocodile implements CombatTarget {
       Number.isFinite(damage.finalDamage) && damage.finalDamage > 0
         ? Math.round(damage.finalDamage)
         : 1;
+    const phaseArmorFactor = this.phase === 2 ? 0.95 : 1.0;
+    const appliedDamage = Math.max(1, Math.round(rawAmount * phaseArmorFactor));
 
-    this.hp = Math.max(0, this.hp - rawAmount);
-    this.lastDamage = rawAmount;
+    this.hp = Math.max(0, this.hp - appliedDamage);
+    this.lastDamage = appliedDamage;
     this.hitFlashSec = isHeavy ? 0.26 : 0.16;
     this.forceReturnUntilHome = false;
 
@@ -572,7 +574,7 @@ export class DeepLakeCrocodile implements CombatTarget {
 
     switch (this.aiState) {
       case 'Awakening':
-        this.stepAwakening(dt, distToPlayer, ctx);
+        this.stepAwakening(dt, distToPlayer, playerDistFromArena, ctx);
         break;
       case 'Idle':
         this.stepIdle(distToPlayer, playerDistFromArena, ctx);
@@ -720,7 +722,12 @@ export class DeepLakeCrocodile implements CombatTarget {
     // GPU 模型生命周期由 BossManager 统一释放
   }
 
-  private stepAwakening(dt: number, distToPlayer: number, ctx: BossAIStepContext): void {
+  private stepAwakening(
+    dt: number,
+    distToPlayer: number,
+    playerDistFromArena: number,
+    ctx: BossAIStepContext,
+  ): void {
     const cfg = DEEP_LAKE_CROC_CONFIG;
     const targetYaw = Math.atan2(
       ctx.playerPos.x - this.position.x,
@@ -744,7 +751,7 @@ export class DeepLakeCrocodile implements CombatTarget {
       this.position.y = ground.height;
       this.onAwakeningCompletedCb?.(this);
 
-      if (distToPlayer <= cfg.detectRange) {
+      if (this.canEngagePlayer(distToPlayer, playerDistFromArena, ctx)) {
         this.transitionTo('Alert');
       } else {
         this.idleWaitSec = 1.6;

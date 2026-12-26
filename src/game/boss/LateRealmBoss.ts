@@ -224,7 +224,7 @@ export class LateRealmBoss implements CombatTarget {
       return;
     }
 
-    const phaseArmorFactor = this.phase === 3 ? 0.75 : this.phase === 2 ? 0.86 : 1.0;
+    const phaseArmorFactor = this.phase === 3 ? 0.65 : this.phase === 2 ? 0.81 : 1.0;
     const dmg = Math.max(1, Math.round(damage.finalDamage * phaseArmorFactor));
     this.hp = Math.max(0, this.hp - dmg);
     this.lastDamage = dmg;
@@ -325,7 +325,11 @@ export class LateRealmBoss implements CombatTarget {
         this.facingYaw = lerpAngle(this.facingYaw, yawToPlayer, dt * 3);
         if (this.stateTimeSec >= 2.2) {
           this.onAwakeningCompletedCb?.();
-          this.transitionTo('Alert');
+          if (sameArenaHeight && playerArenaDist <= this.arenaRadius + 6 && distToPlayer <= this.config.detectRange) {
+            this.transitionTo('Alert');
+          } else {
+            this.transitionTo('Idle');
+          }
         }
         break;
       }

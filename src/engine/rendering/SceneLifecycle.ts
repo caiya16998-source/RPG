@@ -69,7 +69,10 @@ import {
   type RealmPortalSnapshot,
 } from '../../game/world/RealmPortalVfx.ts';
 import type { BossManager } from '../../game/boss/BossManager.ts';
-import type { BossRuntimeSnapshot } from '../../game/boss/BossTypes.ts';
+import {
+  isBossEngagedInCombatState,
+  type BossRuntimeSnapshot,
+} from '../../game/boss/BossTypes.ts';
 import type { BossCameraAvoidanceAnchor } from '../../game/boss/DeepLakeCrocodile.ts';
 import type { LateBossRuntimeSnapshot } from '../../game/boss/LateRealmBoss.ts';
 import type { LateRealmBossManager } from '../../game/boss/LateRealmBossManager.ts';
@@ -317,6 +320,7 @@ export class SceneLifecycle {
   private activeBossTacticalProfile: BossTacticalProfile | null = null;
   private bossBriefingOpen = false;
   private bossBriefingPausedByModal = false;
+  private wasBossEngagedInCombat = false;
   private readonly shownBossBriefingKeys = new Set<string>();
   private heroSwallowedCaptured = false;
   private bossVisualOverrideApplied = false;
@@ -675,6 +679,7 @@ export class SceneLifecycle {
     this.activeBossTacticalProfile = null;
     this.bossBriefingOpen = false;
     this.bossBriefingPausedByModal = false;
+    this.wasBossEngagedInCombat = false;
     this.shownBossBriefingKeys.clear();
     this.heroSwallowedCaptured = false;
     this.bossVisualOverrideApplied = false;
@@ -1539,6 +1544,7 @@ export class SceneLifecycle {
     this.activeBossTacticalProfile = null;
     this.bossBriefingOpen = false;
     this.bossBriefingPausedByModal = false;
+    this.wasBossEngagedInCombat = false;
     this.shownBossBriefingKeys.clear();
     this.heroBuffVfx?.dispose();
     this.heroBuffVfx = null;
@@ -1854,20 +1860,43 @@ export class SceneLifecycle {
       this.skyTempleCombatManager?.getBossRenderRoot() ??
       null;
 
-    // 4.02 十境 BOSS 三段式专属表演触发检测与帧推进（登场 5–8s + 实际存在的阶段转换 3–6s）
+    // 4.01 统一判定主角是否已真实步入 BOSS 战斗范围并接战（Dormant/Awakening/Idle/Patrol/Return/Dead 绝不触发音乐、专属机制、弹窗或登场演出）
+    const bossAiState = activeBossEntity?.getAIState() ?? null;
+    const bossAliveVisible = Boolean(
+      this.activeRealm &&
+        activeBossSnap &&
+        activeBossSnap.visible &&
+        !activeBossSnap.permanentlyDefeated &&
+        activeBossEntity &&
+        activeBossEntity.isAlive(),
+    );
+    const bossHorizDistToHero = activeBossEntity
+      ? Math.hypot(
+          this.explorerPos.x - activeBossEntity.position.x,
+          this.explorerPos.z - activeBossEntity.position.z,
+        )
+      : Number.POSITIVE_INFINITY;
+    const bossVertDistToHero = activeBossEntity
+      ? Math.abs(this.explorerPos.y - activeBossEntity.position.y)
+      : Number.POSITIVE_INFINITY;
+    const bossWithinCombatEnvelope =
+      this.heroSwallowedCaptured ||
+      (bossHorizDistToHero <= 52 && bossVertDistToHero <= 12);
+    const bossEngagedInCombat =
+      bossAliveVisible &&
+      isBossEngagedInCombatState(bossAiState) &&
+      bossWithinCombatEnvelope;
+
+    // 4.02 十境 BOSS 三段式专属表演触发检测与帧推进（登场 5–8s + 实际存在的阶段转换 3–6s，严格在玩家进入接战范围后触发）
     let bossPerfMotionOverride: BossPerformanceMotionOverride | null = null;
     if (
       this.activeRealm &&
       this.bossPerformanceController &&
       activeBossSnap &&
-      activeBossSnap.visible &&
-      !activeBossSnap.permanentlyDefeated &&
       activeBossEntity &&
-      activeBossEntity.isAlive()
+      bossEngagedInCombat
     ) {
       const canonicalRealmId = this.resolveCanonicalRealmId(this.activeRealm.realmConfig);
-      const bossAiState = activeBossEntity.getAIState();
-      const bossReadyForFight = bossAiState !== 'Dormant' && bossAiState !== 'Dead';
       const rawPhase = activeBossSnap.phase === 3 ? 3 : activeBossSnap.phase === 2 ? 2 : 1;
 
       if (this.trackedBossPerformanceEntityId !== activeBossEntity.id) {
@@ -1875,9 +1904,8 @@ export class SceneLifecycle {
         this.trackedBossPerformancePhase = rawPhase;
       }
 
-      // 触发 1：首次进入正式战斗唤醒流程，立即播放登场专属表演（每场仅播一次）
+      // 触发 1：主角首次进入该 BOSS 正式战斗范围并接战，立即播放登场专属表演（每场仅播一次）
       if (
-        bossReadyForFight &&
         !isHeroDead &&
         !this.bossBriefingOpen &&
         !this.activeFinisherCinematic &&
@@ -1964,19 +1992,17 @@ export class SceneLifecycle {
       );
     }
 
-    // 4.05 解析当前活跃首领战术配置；登场专属表演结束后首次自动暂停并弹出战术简报窗口
+    // 4.05 解析当前活跃首领战术配置；仅当主角进入 BOSS 战斗范围后，才自动弹出战术简报并驱动专属机制
     let bossMechanicOverride: BossMechanicVisualOverride | null = null;
-    if (this.activeRealm && activeBossSnap && activeBossSnap.visible && !activeBossSnap.permanentlyDefeated && activeBossEntity && activeBossEntity.isAlive()) {
+    if (bossAliveVisible && this.activeRealm && activeBossSnap && activeBossEntity) {
       const canonicalRealmId = this.resolveCanonicalRealmId(this.activeRealm.realmConfig);
       const s10Stage = this.skyTempleCombatManager?.getStageProgress().activeBossStage ?? null;
       const profile = resolveBossTacticalProfile(activeBossEntity.id, canonicalRealmId, s10Stage);
       this.activeBossTacticalProfile = profile;
 
-      const bossAiState = activeBossEntity.getAIState();
-      const bossReadyForFight = bossAiState !== 'Dormant' && bossAiState !== 'Dead';
       if (
+        bossEngagedInCombat &&
         profile &&
-        bossReadyForFight &&
         !performanceFreezeActive &&
         !this.shownBossBriefingKeys.has(profile.profileKey) &&
         !this.bossBriefingOpen &&
@@ -1988,13 +2014,13 @@ export class SceneLifecycle {
       }
 
       if (
+        bossEngagedInCombat &&
         profile &&
         this.bossMechanicController &&
         this.combatController &&
-        !freezeMonstersForFinisher &&
-        bossReadyForFight &&
-        bossAiState !== 'Awakening'
+        !freezeMonstersForFinisher
       ) {
+        this.wasBossEngagedInCombat = true;
         const rawPhase = activeBossSnap.phase;
         const bossPhase: 1 | 2 | 3 = rawPhase === 3 ? 3 : rawPhase === 2 ? 2 : 1;
         const bossFacingYaw = Math.atan2(
@@ -2016,9 +2042,17 @@ export class SceneLifecycle {
           combatController: this.combatController,
           collisionWorld: this.collisionWorld,
         });
+      } else if (
+        !bossEngagedInCombat &&
+        (this.wasBossEngagedInCombat || this.bossMechanicController?.isMechanicActive())
+      ) {
+        this.wasBossEngagedInCombat = false;
+        this.bossMechanicController?.reset();
+        this.restoreBossVisualOverride(activeBossEntity.position.y);
       }
-    } else if (this.bossMechanicController?.isMechanicActive()) {
-      this.bossMechanicController.reset();
+    } else if (this.wasBossEngagedInCombat || this.bossMechanicController?.isMechanicActive()) {
+      this.wasBossEngagedInCombat = false;
+      this.bossMechanicController?.reset();
       this.restoreBossVisualOverride();
     }
 
@@ -2240,19 +2274,30 @@ export class SceneLifecycle {
       this.skyTempleCombatManager?.getBoss() ??
       null;
     const bossAiStateForAudio = boss?.getAIState() ?? null;
-    // 严格以真实存活状态与非 Awakening 判定 BOSS 战斗镜头（不使用包含 Awakening / 死亡消散的宽泛 isBossActive()）
-    const hasActiveBossCombat =
-      boss !== null && boss.isAlive() && bossAiStateForAudio !== 'Awakening';
-    const isBossTelegraphing =
-      hasActiveBossCombat && boss.getAttackSubPhase() === 'telegraph';
-    // 玩家进入任意场景 BOSS 战（从首次觉醒/登场表演起直至首领击败或主角倒地前），无缝切换为 5 首轮换 BOSS 战专属音乐
-    const isBossEncounterMusicActive =
+    const bossAudioHorizDist = boss
+      ? Math.hypot(
+          this.explorerPos.x - boss.position.x,
+          this.explorerPos.z - boss.position.z,
+        )
+      : Number.POSITIVE_INFINITY;
+    const bossAudioVertDist = boss
+      ? Math.abs(this.explorerPos.y - boss.position.y)
+      : Number.POSITIVE_INFINITY;
+    const bossAudioWithinRange =
+      this.heroSwallowedCaptured ||
+      (bossAudioHorizDist <= 52 && bossAudioVertDist <= 12);
+    // 严格以真实接战状态与作战范围判定 BOSS 战斗镜头与 BOSS 战专属音乐（未进入首领战斗范围时保持场景原配音乐）
+    const isBossEngagedForAudioAndCamera =
       !isHeroDead &&
       boss !== null &&
       boss.isAlive() &&
-      bossAiStateForAudio !== 'Dormant' &&
-      bossAiStateForAudio !== 'Dead' &&
-      !(activeBossSnap?.permanentlyDefeated ?? false);
+      !(activeBossSnap?.permanentlyDefeated ?? false) &&
+      isBossEngagedInCombatState(bossAiStateForAudio) &&
+      bossAudioWithinRange;
+    const hasActiveBossCombat = isBossEngagedForAudioAndCamera;
+    const isBossTelegraphing =
+      hasActiveBossCombat && boss.getAttackSubPhase() === 'telegraph';
+    const isBossEncounterMusicActive = isBossEngagedForAudioAndCamera;
     const bossEncounterKey =
       isBossEncounterMusicActive && boss && this.activeRealm
         ? `${this.resolveCanonicalRealmId(this.activeRealm.realmConfig)}:${boss.id}`

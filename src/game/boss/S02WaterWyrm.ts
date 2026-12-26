@@ -335,7 +335,7 @@ export class S02WaterWyrm implements CombatTarget {
     }
 
     const rawAmount = Number.isFinite(damage.finalDamage) && damage.finalDamage > 0 ? damage.finalDamage : 1;
-    const phaseArmorFactor = this.phase === 3 ? 0.78 : this.phase === 2 ? 0.88 : 1.0;
+    const phaseArmorFactor = this.phase === 3 ? 0.68 : this.phase === 2 ? 0.83 : 1.0;
     const appliedDamage = Math.max(1, Math.round(rawAmount * phaseArmorFactor));
     this.hp = Math.max(0, this.hp - appliedDamage);
     this.lastDamage = appliedDamage;
@@ -466,7 +466,11 @@ export class S02WaterWyrm implements CombatTarget {
         this.facingYaw = lerpAngle(this.facingYaw, yawToPlayer, dt * 3);
         if (this.stateTimeSec >= S02_WATER_WYRM_CONFIG.awakeningDurationSec) {
           this.onAwakeningCompletedCb?.();
-          this.transitionTo('Alert');
+          if (playerArenaDist <= this.arenaRadius + 10 && distToPlayer <= S02_WATER_WYRM_CONFIG.detectRange) {
+            this.transitionTo('Alert');
+          } else {
+            this.transitionTo('Idle');
+          }
         }
         break;
       }
@@ -502,7 +506,9 @@ export class S02WaterWyrm implements CombatTarget {
 
       case 'Alert': {
         this.facingYaw = lerpAngle(this.facingYaw, yawToPlayer, dt * 6);
-        if (this.stateTimeSec >= S02_WATER_WYRM_CONFIG.alertDurationSec) {
+        if (playerArenaDist > this.arenaRadius + 14) {
+          this.transitionTo('Return');
+        } else if (this.stateTimeSec >= S02_WATER_WYRM_CONFIG.alertDurationSec) {
           this.transitionTo('Chase');
         }
         break;
